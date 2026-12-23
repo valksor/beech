@@ -8,8 +8,11 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/connect"
 )
 
 type shown struct {
@@ -20,6 +23,8 @@ type shown struct {
 	Problems      []string    `json:"problems"`
 	Offered       []shownItem `json:"offered"`
 	NotOffered    []shownItem `json:"not_offered"`
+	// Profiles are the connected client profiles. They do not depend on the directory.
+	Profiles []connect.State `json:"profiles"`
 }
 
 type shownItem struct {
@@ -63,6 +68,7 @@ func runShow(args []string) error {
 
 	view := catalog.Resolve(caller)
 	out := shownFrom(view)
+	addProfiles(&out, view.Home)
 	if *asJSON {
 		return printJSON(os.Stdout, out)
 	}
@@ -75,7 +81,7 @@ func shownFrom(view catalog.View) shown {
 		Directory: view.Directory, MainDirectory: view.MainDirectory, Role: view.Role,
 		Rules:    append([]string{}, view.Rules...),
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
-		Offered:  []shownItem{}, NotOffered: []shownItem{},
+		Offered:  []shownItem{}, NotOffered: []shownItem{}, Profiles: []connect.State{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -87,6 +93,21 @@ func shownFrom(view catalog.View) shown {
 		}
 	}
 	return out
+}
+
+func addProfiles(out *shown, home string) {
+	if home == "" {
+		return
+	}
+	// reason: the view has already reported a broken file, and the same copy applies here
+	settings, _ := config.Load(home)
+	for _, profile := range settings.Profiles {
+		state, err := connect.Inspect(home, profile)
+		if err != nil {
+			out.Problems = append(out.Problems, err.Error())
+		}
+		out.Profiles = append(out.Profiles, state)
+	}
 }
 
 func printShown(out io.Writer, view shown) {
@@ -110,5 +131,19 @@ func printShown(out io.Writer, view shown) {
 	line(out, "not offered:")
 	for _, item := range view.NotOffered {
 		line(out, "  %s %s (%s): %s", item.Kind, item.Name, item.Package, item.Reason)
+	}
+	line(out, "profiles:")
+	for _, profile := range view.Profiles {
+		status := profile.Status
+		if profile.Detail != "" {
+			status += ": " + profile.Detail
+		}
+		line(out, "  %s %s (%s): %s", profile.Client, profile.Folder, profile.ID, status)
+		line(out, "    file: %s", profile.File)
+		if start := profile.LastStart; start != nil {
+			line(out, "    last start: %s, %s %s", start.Time.Format(time.RFC3339), start.Client, start.Version)
+		} else {
+			line(out, "    last start: never seen")
+		}
 	}
 }

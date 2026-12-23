@@ -29,6 +29,8 @@ type Config struct {
 	Roles   map[string]Role `json:"roles,omitzero"`
 	// Runtimes are the programs that packages need, by name.
 	Runtimes map[string]Runtime `json:"runtimes,omitzero"`
+	// Profiles are the client profiles that were connected.
+	Profiles []Profile `json:"profiles,omitzero"`
 }
 
 // Rule turns packages and items on in a directory tree, or everywhere.
@@ -114,6 +116,9 @@ func (c Config) Validate() error {
 		); err != nil {
 			return err
 		}
+	}
+	if err := checkProfiles(c.Profiles); err != nil {
+		return err
 	}
 	return checkRuntimes(c.Runtimes)
 }

@@ -82,16 +82,16 @@ func (v View) runLine(item Item) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("find the Beech program: %w", err)
 	}
-	words := []string{shellWord(filepath.Clean(program)), "run"}
+	words := []string{ShellWord(filepath.Clean(program)), "run"}
 	// A role that the caller did not give could differ from the one in the environment of its shell.
 	if v.roleGiven {
-		words = append(words, "--role", shellWord(v.Role))
+		words = append(words, "--role", ShellWord(v.Role))
 	}
-	words = append(words, "--project", shellWord(v.Directory))
-	line := strings.Join(append(words, shellWord(item.PackageName()), "--", "<command>"), " ")
+	words = append(words, "--project", ShellWord(v.Directory))
+	line := strings.Join(append(words, ShellWord(item.PackageName()), "--", "<command>"), " ")
 	// An entry can set it for the server only, and the shell of the agent would then use another store.
 	if _, set := os.LookupEnv(store.HomeEnv); set {
-		line = store.HomeEnv + "=" + shellWord(v.Home) + " " + line
+		line = store.HomeEnv + "=" + ShellWord(v.Home) + " " + line
 	}
 	return line, nil
 }

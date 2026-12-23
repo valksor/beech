@@ -63,6 +63,19 @@ func TestBrokenFile(t *testing.T) {
 		"a bad kind":           {`{"version":1,"roles":{"r":{"items":["a@b/hook/c"]}}}`, "roles.r.items"},
 		"a bad role name":      {`{"version":1,"roles":{"a b":{}}}`, "roles.a b"},
 		"all and lists":        {`{"version":1,"roles":{"r":{"all":true,"items":["a@b/skill/c"]}}}`, "roles.r"},
+		"an unknown client": {`{"version":1,"profiles":[{"client":"other","directory":"/p"}]}`,
+			"profiles[0].client"},
+		"a relative profile": {`{"version":1,"profiles":[{"client":"codex","directory":"p"}]}`, "profiles[0].directory"},
+		"a profile twice": {`{"version":1,"profiles":[{"client":"codex","directory":"/p"},` +
+			`{"client":"codex","directory":"/p","run_tool":true}]}`, "profiles[1]"},
+		"a role of a host": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","role":"r",` +
+			`"mcp_from_host":true}]}`, "profiles[0]"},
+		"a tool of a host": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","run_tool":true,` +
+			`"mcp_from_host":true}]}`, "profiles[0]"},
+		"a bad profile role": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","role":"a b"}]}`,
+			"profiles[0].role"},
+		"an unknown profile key": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","hook":true}]}`,
+			"hook"},
 	}
 	check := func(how, wantCopy string, want Config) {
 		t.Helper()
@@ -216,5 +229,24 @@ func TestRuntimes(t *testing.T) {
 		if got := (Runtime{Minimum: test.minimum}).Below(test.version); got != test.below {
 			t.Errorf("%s below %s: %v", test.version, test.minimum, got)
 		}
+	}
+}
+
+// The same folder for two clients, and two folders for one client, are different profiles.
+func TestProfilesThatDiffer(t *testing.T) {
+	_, beech := open(t)
+	testrepo.Write(t, beech, map[string]string{"config.json": `{"version":1,"profiles":[` +
+		`{"client":"claude-code","directory":"/p","role":"r","run_tool":true},` +
+		`{"client":"codex","directory":"/p","mcp_from_host":true},{"client":"codex","directory":"/q"}]}`})
+	got, err := Load(beech)
+	if err != nil || len(got.Profiles) != 3 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	seen := map[string]bool{}
+	for _, profile := range got.Profiles {
+		seen[profile.ID()] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("%v", seen)
 	}
 }

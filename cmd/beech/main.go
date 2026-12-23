@@ -17,8 +17,13 @@ import (
 )
 
 const usage = `usage:
-  beech mcp [--role <name>] [--run-tool]      MCP server on standard input and output, with --run-tool
+  beech mcp [--role <name>] [--run-tool] [--profile <id>]
+                                              MCP server on standard input and output, with --run-tool
                                               also a tool that runs programs outside the client's sandbox
+  beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--mcp-from-host]
+                                              the entry for a client profile, and remember the profile
+  beech disconnect <claude-code|codex> [--profile <path>]
+                                              forget a profile, and say which entry to remove
   beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
@@ -68,6 +73,10 @@ func run(ctx context.Context, args []string) error {
 			return runProgram(args[1:])
 		case "runtime":
 			return runRuntime(ctx, args[1:])
+		case "connect":
+			return runConnect(ctx, args[1:])
+		case "disconnect":
+			return runDisconnect(ctx, args[1:])
 		}
 	}
 	if len(args) == 0 || args[0] != "mcp" {
@@ -77,6 +86,7 @@ func run(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	role := flags.String("role", "", "")
 	runTool := flags.Bool("run-tool", false, "")
+	profile := flags.String("profile", "", "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
 	}
@@ -90,7 +100,7 @@ func run(ctx context.Context, args []string) error {
 		}
 	})
 	caller := callerFrom(given)
-	caller.RunTool = *runTool
+	caller.RunTool, caller.Profile = *runTool, *profile
 	// A write to a client that is gone must fail and not end Beech, which has programs to end.
 	broken := make(chan os.Signal, 1)
 	signal.Notify(broken, syscall.SIGPIPE)

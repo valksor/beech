@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
+	profiles "github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 )
@@ -89,6 +91,7 @@ func (i input) Read(p []byte) (int, error) {
 // Run serves the caller until the client or ctx ends, and returns after each program that it started has ended.
 // It contacts nothing and waits for nothing at startup, and a broken file is a problem in the answers of the tools.
 func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.WriteCloser) error {
+	started := time.Now()
 	// Read before the view, so that a change between the two is seen at the next look.
 	seen := watched(caller)
 	view := catalog.Resolve(caller)
@@ -111,6 +114,10 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 		Meta:        alwaysLoad(),
 	}, s.load)
 	s.register(view)
+	var recording sync.WaitGroup
+	if caller.Profile != "" {
+		s.server.AddReceivingMiddleware(recordStart(caller.Profile, started, &recording))
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -133,7 +140,34 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	err := s.server.Run(ctx, &mcp.IOTransport{Reader: input{in, end}, Writer: out})
 	cancel()
 	<-done
+	recording.Wait()
 	return err
+}
+
+// recordStart keeps the start of a profile once, when a client has connected, and delays no answer.
+func recordStart(profile string, started time.Time, recording *sync.WaitGroup) mcp.Middleware {
+	var once sync.Once
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, request)
+			// Both protocols of MCP know the client after the first request that succeeds.
+			client, ok := request.GetSession().(*mcp.ServerSession)
+			if err != nil || !ok || client.InitializeParams() == nil {
+				return result, err
+			}
+			once.Do(func() {
+				start := profiles.Start{Time: started}
+				if info := client.InitializeParams().ClientInfo; info != nil {
+					start.Client, start.Version = info.Name, info.Version
+				}
+				recording.Go(func() {
+					// reason: the server works without the record, and a read-only home cannot have it
+					_ = profiles.Record(profile, start)
+				})
+			})
+			return result, err
+		}
+	}
 }
 
 // alwaysLoad keeps Claude Code from hiding the tool behind its own tool search.

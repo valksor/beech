@@ -255,7 +255,8 @@ func TestShow(t *testing.T) {
       "description": "",
       "reason": "BROKEN"
     }
-  ]
+  ],
+  "profiles": []
 }
 `, "DIR", dir)
 	output, err := plain(t, "", "show", dir, "--role", "sowing", "--json")

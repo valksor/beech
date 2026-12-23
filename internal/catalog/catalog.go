@@ -24,6 +24,8 @@ type Caller struct {
 	RoleGiven bool
 	// RunTool means that the caller has the tool that runs programs.
 	RunTool bool
+	// Profile is the ID of the client profile in the entry, or nothing. It changes nothing that the caller gets.
+	Profile string
 }
 
 const personOnly = "only a person may run it"
@@ -455,15 +457,16 @@ func (v View) where() string {
 func (v View) ShowCommand() string {
 	command := "beech show"
 	if v.Directory != "" {
-		command += " " + shellWord(v.Directory)
+		command += " " + ShellWord(v.Directory)
 	}
 	if v.Role != "" {
-		command += " --role " + shellWord(v.Role)
+		command += " --role " + ShellWord(v.Role)
 	}
 	return command
 }
 
-func shellWord(text string) string {
+// ShellWord writes text as one word of a shell command.
+func ShellWord(text string) string {
 	safe := func(c rune) bool {
 		return c == '/' || c == '.' || c == '_' || c == '-' ||
 			(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
