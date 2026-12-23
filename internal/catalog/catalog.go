@@ -20,6 +20,8 @@ type Caller struct {
 	DirErr  error
 	Role    string
 	RoleErr error
+	// RoleGiven means that the caller named the role, and did not get the default one.
+	RoleGiven bool
 }
 
 const personOnly = "only a person may run it"
@@ -58,6 +60,15 @@ type View struct {
 	// Notes are for the person who configures. They can name what the role hides.
 	Notes []string
 	Items []Item
+	// Write means that the role lets the caller run programs.
+	Write bool
+	// Home is the Beech home folder.
+	Home string
+	// RuntimeProblems are wrong runtime links, and versions below their minimum.
+	RuntimeProblems []string
+
+	packages  map[string]installed
+	roleGiven bool
 }
 
 type installed struct {
@@ -77,7 +88,7 @@ type resolution struct {
 
 // Resolve reads the files again on each call, so a change applies at once.
 func Resolve(caller Caller) View {
-	view := View{Directory: caller.Dir, Role: caller.Role}
+	view := View{Directory: caller.Dir, Role: caller.Role, roleGiven: caller.RoleGiven}
 	problem := func(err error) {
 		if err != nil {
 			view.Problems = append(view.Problems, err.Error())
@@ -101,8 +112,10 @@ func Resolve(caller Caller) View {
 		problem(err)
 		return view
 	}
+	view.Home = home.Dir()
 	settings, err := config.Load(home.Dir())
 	problem(err)
+	view.RuntimeProblems = settings.RuntimeProblems(home.Dir())
 	sources, err := home.Sources()
 	problem(err)
 
@@ -123,8 +136,10 @@ func Resolve(caller Caller) View {
 
 	role, known := settings.Roles[view.Role]
 	if !known && view.Role == scope.DefaultRole {
-		role, known = config.Role{All: true}, true
+		role, known = config.Role{All: true, Write: true}, true
 	}
+	view.Write = role.Write && caller.RoleErr == nil
+	view.packages = r.packages
 	if caller.RoleErr == nil && !known {
 		problem(fmt.Errorf("no role has the name %q, so it gets nothing", view.Role))
 	}
@@ -151,7 +166,7 @@ func Resolve(caller Caller) View {
 			item := Item{
 				Name: entry.pkg.Name + ":" + info.Name, Package: entry.pkg.Name, Marketplace: entry.market, Info: info,
 				Dir:     entry.pkg.Dir,
-				Root:    filepath.Join(entry.dir, "cache", entry.market, entry.pkg.Name, entry.pkg.Version),
+				Root:    store.PackageDir(entry.dir, entry.market, entry.pkg.Name, entry.pkg.Version),
 				Data:    filepath.Join(home.Dir(), "data", entry.market, entry.pkg.Name),
 				Matched: r.named[key],
 			}
@@ -419,8 +434,12 @@ func (v View) Find(name, kind string) (Item, error) {
 	case len(full) > 0:
 		return Item{}, fmt.Errorf("you cannot load %q: %s", full[0].Name, full[0].Reason)
 	}
-	// A hidden item and an item that does not exist get this same answer.
-	return Item{}, fmt.Errorf("%q is not available %s. To see why, run: %s", name, v.where(), v.ShowCommand())
+	return Item{}, v.unavailable(name)
+}
+
+// unavailable is the one answer for a name that is hidden and for one that does not exist.
+func (v View) unavailable(name string) error {
+	return fmt.Errorf("%q is not available %s. To see why, run: %s", name, v.where(), v.ShowCommand())
 }
 
 func (v View) where() string {

@@ -17,6 +17,7 @@ func TestChangesNeedATerminal(t *testing.T) {
 	for _, args := range [][]string{
 		{"rule", "set", "a", "--global"}, {"rule", "remove", "a"},
 		{"role", "set", "a", "--all"}, {"role", "remove", "a"},
+		{"runtime", "set", "a", "/bin/sh"}, {"runtime", "remove", "a"},
 	} {
 		output, err := plain(t, "yes\nyes\n", args...)
 		if err == nil || !strings.Contains(output, "needs an interactive terminal") {
@@ -27,7 +28,7 @@ func TestChangesNeedATerminal(t *testing.T) {
 		t.Errorf("nothing may change: %v", err)
 	}
 	// Reading needs none.
-	for _, args := range [][]string{{"rule", "list"}, {"role", "list"}, {"show"}} {
+	for _, args := range [][]string{{"rule", "list"}, {"role", "list"}, {"runtime", "list"}, {"show"}} {
 		if output, err := plain(t, "", args...); err != nil {
 			t.Errorf("%v: %v: %s", args, err, output)
 		}
@@ -102,13 +103,18 @@ func TestRules(t *testing.T) {
 	}
 }
 
-func roles(t *testing.T, beech string) map[string]config.Role {
+func settings(t *testing.T, beech string) config.Config {
 	t.Helper()
-	settings, _, err := config.Read(beech)
+	read, _, err := config.Read(beech)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return settings.Roles
+	return read
+}
+
+func roles(t *testing.T, beech string) map[string]config.Role {
+	t.Helper()
+	return settings(t, beech).Roles
 }
 
 func TestRolesAndTheDefault(t *testing.T) {

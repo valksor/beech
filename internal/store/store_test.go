@@ -88,7 +88,7 @@ func TestSnapshotLayout(t *testing.T) {
 			return err
 		}
 		want := fs.FileMode(0o444)
-		if found.IsDir() || filepath.Ext(name) == ".sh" {
+		if found.IsDir() || filepath.Ext(name) == ".sh" || filepath.Base(name) == "rows" {
 			want = 0o555
 		}
 		if info.Mode().Perm() != want {

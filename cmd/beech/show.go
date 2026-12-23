@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/valksor/beech/internal/catalog"
@@ -72,8 +73,9 @@ func runShow(args []string) error {
 func shownFrom(view catalog.View) shown {
 	out := shown{
 		Directory: view.Directory, MainDirectory: view.MainDirectory, Role: view.Role,
-		Rules: append([]string{}, view.Rules...), Problems: append(append([]string{}, view.Problems...), view.Notes...),
-		Offered: []shownItem{}, NotOffered: []shownItem{},
+		Rules:    append([]string{}, view.Rules...),
+		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
+		Offered:  []shownItem{}, NotOffered: []shownItem{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}

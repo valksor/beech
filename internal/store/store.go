@@ -212,6 +212,7 @@ func (s Store) Prepare(ctx context.Context, address, ref string) (_ *Candidate, 
 	if err != nil {
 		return nil, err
 	}
+	candidate.Snapshot.Dir = dest
 	if err := conflict(current, candidate.Snapshot.Marketplace.Name); err != nil {
 		return nil, err
 	}

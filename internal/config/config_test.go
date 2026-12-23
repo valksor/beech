@@ -186,3 +186,35 @@ func TestParseRef(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimes(t *testing.T) {
+	good := Runtime{Path: "/opt/bin/node", Version: "22.1.0", Minimum: "20"}
+	for name, runtimes := range map[string]map[string]Runtime{
+		"a name with a slash":  {"a/b": good},
+		"a name of dots":       {"..": good},
+		"two letter cases":     {"node": good, "Node": good},
+		"a relative path":      {"node": {Path: "node", Version: "1.0"}},
+		"no version":           {"node": {Path: "/n"}},
+		"a version with words": {"node": {Path: "/n", Version: "v1.0"}},
+		"a wrong minimum":      {"node": {Path: "/n", Version: "1.0", Minimum: ">=1"}},
+	} {
+		if err := (Config{Version: 1, Runtimes: runtimes}).Validate(); err == nil {
+			t.Errorf("%s must be refused", name)
+		}
+	}
+	if err := (Config{Version: 1, Runtimes: map[string]Runtime{"node": good}}).Validate(); err != nil {
+		t.Error(err)
+	}
+	for _, test := range []struct {
+		version, minimum string
+		below            bool
+	}{
+		{"22.1.0", "", false}, {"22.1.0", "20", false}, {"20.0.0", "20", false}, {"19.9.9", "20", true},
+		{"9.0", "10", true}, {"3.9.1", "3.10", true}, {"3.10.0", "3.9", false}, {"3", "3.0.1", true},
+		{"007.1", "7.1", false}, {"99999999999999999999.0", "100000000000000000000", true},
+	} {
+		if got := (Runtime{Minimum: test.minimum}).Below(test.version); got != test.below {
+			t.Errorf("%s below %s: %v", test.version, test.minimum, got)
+		}
+	}
+}

@@ -26,7 +26,7 @@ const (
 // Snapshot is the content of snapshot.json.
 type Snapshot struct {
 	Format int `json:"format"`
-	// Dir is where the snapshot is in the store.
+	// Dir is where the snapshot is on disk.
 	Dir         string                `json:"-"`
 	ID          string                `json:"id"`
 	Source      string                `json:"source"`
@@ -132,7 +132,7 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 		if pkg.Version == "" {
 			pkg.Version = shortCommit(old.Commits[0].Commit)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "cache", name, pkg.Name, pkg.Version)); err != nil {
+		if _, err := os.Stat(PackageDir(dir, name, pkg.Name, pkg.Version)); err != nil {
 			*pkg = pkgformat.Package{Name: pkg.Name, Version: pkg.Version, Description: pkg.Description,
 				Unavailable: "the snapshot has no copy of this package: add the source again"}
 		}

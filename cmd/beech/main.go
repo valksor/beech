@@ -23,6 +23,11 @@ const usage = `usage:
   beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
+  beech run [--role <name>] [--project <directory>] <package> -- <command> [<argument>...]
+                                              a program with the environment of a package
+  beech runtime list [--json]                 the runtimes, and their versions now
+  beech runtime set <name> <path> [--minimum <version>]
+  beech runtime remove <name>
   beech rule list [--json]                    the rules
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
   beech rule remove <name>
@@ -35,7 +40,11 @@ const usage = `usage:
 <p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent>/<name>, and <x> is <p> or <i>`
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.Background(), context.CancelFunc(func() {})
+	// "run" replaces this process, and without a handler an ignored interrupt stays ignored in its program.
+	if len(os.Args) < 2 || os.Args[1] != "run" {
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	}
 	err := run(ctx, os.Args[1:])
 	stop()
 	if err != nil {
@@ -56,6 +65,10 @@ func run(ctx context.Context, args []string) error {
 			return runRole(ctx, args[1:])
 		case "show":
 			return runShow(args[1:])
+		case "run":
+			return runProgram(args[1:])
+		case "runtime":
+			return runRuntime(ctx, args[1:])
 		}
 	}
 	if len(args) == 0 || args[0] != "mcp" {
@@ -92,6 +105,7 @@ func callerFrom(flagRole *string) catalog.Caller {
 func callerWith(flagRole, envRole *string) catalog.Caller {
 	var caller catalog.Caller
 	caller.Role, caller.RoleErr = scope.Role(flagRole, envRole)
+	caller.RoleGiven = flagRole != nil || envRole != nil
 	caller.Dir, caller.DirErr = os.Getwd()
 	return caller
 }

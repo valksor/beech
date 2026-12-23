@@ -18,7 +18,10 @@ import (
 
 const maxFileBytes = 1 << 20
 
-// Text is what an agent reads for an item: two header lines, and the body with arguments and variables filled in.
+// RunHeader starts the line of an item text that has the command for the programs of its package.
+const RunHeader = "Run a program of this package in your shell: "
+
+// Text is what an agent reads for an item: header lines, and the body with arguments and variables filled in.
 func (v View) Text(item Item, arguments string) (_ string, err error) {
 	root, err := os.OpenRoot(item.Root)
 	if err != nil {
@@ -38,6 +41,13 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Folder of this %s: %s\n", item.Info.Kind, folder)
 	text.WriteString("Use the Beech tools search and load to reach other skills, commands and agents.\n")
+	run, err := v.runLine(item)
+	if err != nil {
+		return "", err
+	}
+	if run != "" {
+		fmt.Fprintf(&text, "%s%s\n", RunHeader, run)
+	}
 	if item.Info.InlineShell {
 		text.WriteString("Beech did not run the inline shell in this text. Run that command in your own shell.\n")
 	}

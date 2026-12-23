@@ -74,6 +74,8 @@ func TestParseExample(t *testing.T) {
 				{Kind: "command", Name: "water", Description: "Water one bed", ArgumentHint: "<bed> [minutes]",
 					UserInvocable: true, File: "commands/water.md"},
 			},
+			Components: []Component{{Kind: "program", Name: "rows", File: "bin/rows",
+				Digest: digestOf(t, "plugins/tools/bin/rows")}},
 		}, {
 			Name: "seeds", Description: "Sow and harvest", Dir: "plugins/seeds",
 			Dependencies: []Dependency{{Name: "tools", Marketplace: "garden"}},

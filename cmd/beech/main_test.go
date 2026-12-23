@@ -32,6 +32,9 @@ func TestRunRefusesUnknownInput(t *testing.T) {
 		{"rule"}, {"rule", "other"}, {"rule", "list", "a"}, {"rule", "set"}, {"rule", "remove"}, {"rule", "remove", "a", "b"},
 		{"role"}, {"role", "other"}, {"role", "list", "a"}, {"role", "set"}, {"role", "set", "a", "--global"},
 		{"show", "a", "b"}, {"show", "--other"}, {"show", ""},
+		{"run"}, {"run", "a"}, {"run", "a", "--"}, {"run", "--", "c"}, {"run", "a", "b", "--", "c"}, {"run", "a", "c"},
+		{"run", "--other", "a", "--", "c"}, {"run", "a", "--", ""},
+		{"runtime"}, {"runtime", "other"}, {"runtime", "list", "a"}, {"runtime", "set", "a"}, {"runtime", "remove"},
 	} {
 		if err := run(context.Background(), args); err == nil {
 			t.Errorf("%q must be refused", args)

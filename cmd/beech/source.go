@@ -100,6 +100,10 @@ func addSource(ctx context.Context, address, ref string) (err error) {
 
 	describe(os.Stdout, candidate.Snapshot)
 	name := candidate.Snapshot.Marketplace.Name
+	found, err := newRuntimes(ctx, os.Stdout, home, candidate.Snapshot)
+	if err != nil {
+		return err
+	}
 	if err := confirm(ctx, "Type yes to approve and activate this snapshot: "); err != nil {
 		return err
 	}
@@ -107,6 +111,9 @@ func addSource(ctx context.Context, address, ref string) (err error) {
 		return err
 	}
 	line(os.Stdout, "Added the marketplace %s.", name)
+	if err := recordRuntimes(ctx, home, found); err != nil {
+		return fmt.Errorf("the marketplace is added, but its runtimes are not recorded: %w", err)
+	}
 	return nil
 }
 
@@ -201,7 +208,7 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	}
 	for _, component := range pkg.Components {
 		if slices.Contains(runnable, component.Kind) {
-			line(out, "  can run, not supported yet: %s", describeComponent(component))
+			line(out, "  can run%s: %s", support(component.Kind), describeComponent(component))
 		}
 	}
 	for _, item := range pkg.Items {
@@ -236,6 +243,13 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 			line(out, "  not supported: %s", describeComponent(component))
 		}
 	}
+}
+
+func support(kind string) string {
+	if kind == "program" {
+		return "" // reason: "beech run" starts it
+	}
+	return ", not supported yet"
 }
 
 func describeComponent(component pkgformat.Component) string {

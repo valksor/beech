@@ -163,7 +163,7 @@ func TestAddAsks(t *testing.T) {
 	for _, shown := range []string{
 		"Package tools@garden, version 1.2.0", "license: MIT", "license: not declared", "depends on: tools@garden",
 		"hook PreToolUse Bash", "check-frost.sh", "mcp-server almanac", "inline shell in the command seeds:harvest",
-		"unknown-key gardenNotes",
+		"unknown-key gardenNotes", "  can run: program rows (bin/rows)",
 		"can run: executable file skills/pruning/scripts/count.sh in the skill tools:pruning", "broken, not offered: skill tools:tangled", "[only a person can run it]",
 		"Added the marketplace garden",
 	} {

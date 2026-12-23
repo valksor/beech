@@ -1,0 +1,173 @@
+// Package launch is the one place that starts the programs of packages and their runtimes.
+package launch
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/store"
+)
+
+// inherited are the values of the client that a package program gets, next to each LC_ value.
+var inherited = []string{"HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ", "TMPDIR", "SSH_AUTH_SOCK"}
+
+var systemDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+
+// Paths are the folders of one package program.
+type Paths struct {
+	// Runtimes is the folder of the runtime links, Root the package and Requires the packages that it needs.
+	Runtimes, Root        string
+	Requires              []string
+	Data, Project, Config string
+}
+
+// Environment builds the environment of a package program from nothing. Only the listed values of client pass.
+func Environment(client []string, paths Paths) ([]string, error) {
+	values := map[string]string{}
+	var names []string
+	for _, entry := range client {
+		name, value, ok := strings.Cut(entry, "=")
+		if _, seen := values[name]; !ok || seen {
+			continue
+		}
+		values[name] = value
+		if slices.Contains(inherited, name) || strings.HasPrefix(name, "LC_") {
+			names = append(names, name)
+		}
+	}
+	var result []string
+	for _, name := range names {
+		result = append(result, name+"="+values[name])
+	}
+
+	path := []string{paths.Runtimes, filepath.Join(paths.Root, "bin")}
+	for _, root := range paths.Requires {
+		path = append(path, filepath.Join(root, "bin"))
+	}
+	for _, dir := range path {
+		// PATH would split such a folder into parts, and a relative part is looked up in the project.
+		if strings.ContainsRune(dir, filepath.ListSeparator) {
+			return nil, fmt.Errorf("the folder %q cannot be on PATH, because it has a %q", dir, filepath.ListSeparator)
+		}
+	}
+	for _, dir := range filepath.SplitList(values["PATH"]) {
+		if filepath.IsAbs(dir) {
+			path = append(path, dir)
+		}
+	}
+	for _, system := range systemDirs {
+		if !slices.ContainsFunc(path, func(dir string) bool { return filepath.Clean(dir) == system }) {
+			path = append(path, system)
+		}
+	}
+	return append(result,
+		"PATH="+strings.Join(path, string(filepath.ListSeparator)),
+		"CLAUDE_PLUGIN_ROOT="+paths.Root,
+		"CLAUDE_PLUGIN_DATA="+paths.Data,
+		"CLAUDE_PROJECT_DIR="+paths.Project,
+		"CLAUDE_CONFIG_DIR="+paths.Config,
+	), nil
+}
+
+// Find looks a program up in the absolute folders of a PATH. A relative folder would give what the project holds.
+func Find(name, path string) (string, error) {
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if found, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return found, nil
+		}
+	}
+	return "", fmt.Errorf("%q is not on PATH", name)
+}
+
+// Command is one program of a package that is ready to start.
+type Command struct {
+	Path      string
+	Args, Env []string
+	// Snapshots are the snapshot folders that the program uses.
+	Snapshots []string
+	// Warnings are for standard error, because standard output belongs to the program.
+	Warnings []string
+}
+
+// Prepare builds the start of a command, if the caller may run programs of the package. client is its environment.
+func Prepare(view catalog.View, name string, command, client []string) (Command, error) {
+	if len(command) == 0 || command[0] == "" {
+		return Command{}, errors.New("the command is empty")
+	}
+	pkg, err := view.Package(name)
+	if err != nil {
+		return Command{}, err
+	}
+	project := claudeProject{Directory: view.Directory, Rules: slices.Sorted(slices.Values(view.Rules))}
+	identity, err := json.Marshal(project, json.Deterministic(true))
+	if err != nil {
+		return Command{}, fmt.Errorf("encode the project of the Claude folder: %w", err)
+	}
+	sum := sha256.Sum256(identity)
+	paths := Paths{
+		Runtimes: config.RuntimeDir(view.Home), Root: pkg.Root, Requires: pkg.Requires,
+		Data: pkg.Data, Project: view.Directory, Config: filepath.Join(view.Home, "claude", hex.EncodeToString(sum[:16])),
+	}
+	result := Command{
+		Path: command[0], Args: command, Snapshots: pkg.Snapshots,
+		Warnings: slices.Concat(view.Problems, view.RuntimeProblems),
+	}
+	if result.Env, err = Environment(client, paths); err != nil {
+		return Command{}, err
+	}
+	if !strings.Contains(command[0], "/") {
+		for _, entry := range result.Env {
+			if path, ok := strings.CutPrefix(entry, "PATH="); ok {
+				if result.Path, err = Find(command[0], path); err != nil {
+					return Command{}, err
+				}
+			}
+		}
+	}
+	if err := makeFolders(paths, append(identity, '\n')); err != nil {
+		result.Warnings = append(result.Warnings, "cannot make the folders of the package, so it may fail to write there: "+
+			strings.ReplaceAll(err.Error(), "\n", "; "))
+	}
+	return result, nil
+}
+
+// claudeProject says what a Claude-shaped folder belongs to, so that it can be removed later.
+type claudeProject struct {
+	Directory string   `json:"directory"`
+	Rules     []string `json:"rules"`
+}
+
+// makeFolders makes the data folder and the Claude folder. It writes nothing that is already there.
+func makeFolders(paths Paths, identity []byte) error {
+	data := os.MkdirAll(paths.Data, 0o700)
+	if err := os.MkdirAll(paths.Config, 0o700); err != nil {
+		return errors.Join(data, err)
+	}
+	file := filepath.Join(paths.Config, "beech.json")
+	if found, err := os.ReadFile(file); err == nil && string(found) == string(identity) {
+		return data
+	}
+	return errors.Join(data, store.WriteFile(file, identity))
+}
+
+// Exec replaces this process with the program, so that it behaves as in a direct start. It returns only on failure.
+func (c Command) Exec() error {
+	for _, snapshot := range c.Snapshots {
+		_ = store.Hold(snapshot) // reason: the program runs also without the lock
+	}
+	return fmt.Errorf("start %q: %w", c.Path, syscall.Exec(c.Path, c.Args, c.Env))
+}

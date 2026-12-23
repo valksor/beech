@@ -27,6 +27,8 @@ type Config struct {
 	Version int             `json:"version"`
 	Rules   []Rule          `json:"rules,omitzero"`
 	Roles   map[string]Role `json:"roles,omitzero"`
+	// Runtimes are the programs that packages need, by name.
+	Runtimes map[string]Runtime `json:"runtimes,omitzero"`
 }
 
 // Rule turns packages and items on in a directory tree, or everywhere.
@@ -113,7 +115,7 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return checkRuntimes(c.Runtimes)
 }
 
 func checkRefs(key string, refs []string, items, packages bool) error {
@@ -176,10 +178,15 @@ func Load(dir string) (Config, error) {
 	return Config{}, fmt.Errorf("%w: there is no valid copy, so nothing is offered", err)
 }
 
-// Write replaces config.json, if it still has the bytes that Read returned.
+// Write replaces config.json, if it still has the bytes that Read returned, and the runtime links with it.
 func Write(ctx context.Context, home store.Store, before []byte, next Config) (err error) {
 	if err := next.Validate(); err != nil {
 		return err
+	}
+	for name, runtime := range next.Runtimes {
+		if filepath.Dir(runtime.Path) == RuntimeDir(home.Dir()) {
+			return fmt.Errorf("the runtime %q cannot point into %s", name, RuntimeDir(home.Dir()))
+		}
 	}
 	unlock, err := home.Lock(ctx)
 	if err != nil {
@@ -195,6 +202,9 @@ func Write(ctx context.Context, home store.Store, before []byte, next Config) (e
 		return errors.New("config.json changed while you answered: nothing changed")
 	}
 	if err := store.WriteJSON(filepath.Join(home.Dir(), configFile), next); err != nil {
+		return err
+	}
+	if err := writeLinks(home.Dir(), next.Runtimes); err != nil {
 		return err
 	}
 	// The copy must not stay older than a change of the CLI.
