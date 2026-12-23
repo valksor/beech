@@ -12,7 +12,6 @@ import (
 const (
 	// maxDescription is what Claude Code shows of a tool description and of server instructions.
 	maxDescription = 2048
-	maxShort       = 100
 	// maxFirstLine is what Codex shows: only the first line, and at most this many characters.
 	maxFirstLine = 250
 	basicIntro   = "Find skills, commands and agents. " +
@@ -26,7 +25,20 @@ type entry struct {
 }
 
 // describe is the catalog that the description of search and the server instructions hold.
+// It shortens the descriptions before it leaves out items, because a name alone can still match a task.
 func describe(view catalog.View) string {
+	var text string
+	for _, width := range []int{100, 70, 50, 30} {
+		var hidden int
+		if text, hidden = describeWith(view, width); hidden == 0 {
+			break
+		}
+	}
+	return text
+}
+
+// describeWith gives each description at most width bytes, and returns the number of items that do not fit.
+func describeWith(view catalog.View, width int) (string, int) {
 	var skills, packages []entry
 	counts := map[string]map[string]int{}
 	var labels []string
@@ -38,7 +50,7 @@ func describe(view catalog.View) string {
 		total++
 		labels = append(labels, strings.TrimSuffix(item.Name, ":"+item.Info.Name))
 		if item.Info.Kind == "skill" {
-			skills = append(skills, entry{"- " + item.Name + ": " + short(item.Info.Description), 1})
+			skills = append(skills, entry{"- " + item.Name + ": " + short(item.Info.Description, width), 1})
 			continue
 		}
 		label := strings.TrimSuffix(item.Name, ":"+item.Info.Name)
@@ -49,7 +61,7 @@ func describe(view catalog.View) string {
 		counts[label][item.Info.Kind]++
 	}
 	if total == 0 {
-		return basicIntro + "\nNothing is available here."
+		return basicIntro + "\nNothing is available here.", 0
 	}
 	slices.SortFunc(packages, func(a, b entry) int { return strings.Compare(a.line, b.line) })
 	for i, pkg := range packages {
@@ -77,7 +89,7 @@ func describe(view catalog.View) string {
 		full += "\n" + e.line
 	}
 	if len(full) <= maxDescription {
-		return full
+		return full, 0
 	}
 
 	note := func(hidden int) string {
@@ -96,7 +108,7 @@ func describe(view catalog.View) string {
 		}
 		text, heading, shown = text+next, "", shown+e.items
 	}
-	return text + note(total-shown)
+	return text + note(total-shown), total - shown
 }
 
 // firstLine names as many packages as fit.
@@ -122,13 +134,13 @@ func plural(count int, word string) string {
 	return fmt.Sprintf("%d %ss", count, word)
 }
 
-// short is one line of at most maxShort bytes, cut between characters.
-func short(text string) string {
+// short is one line of at most width bytes, cut between characters.
+func short(text string, width int) string {
 	text = strings.Join(strings.Fields(text), " ")
-	if len(text) <= maxShort {
+	if len(text) <= width {
 		return text
 	}
-	end := maxShort - len("...")
+	end := width - len("...")
 	for !utf8.RuneStart(text[end]) {
 		end--
 	}

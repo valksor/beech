@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
@@ -903,5 +904,20 @@ func TestFirstLine(t *testing.T) {
 	}
 	if got := firstLine([]string{strings.Repeat("x", 300)}); got != basicIntro {
 		t.Errorf("a name that does not fit: %q", got)
+	}
+}
+
+// Real packages have long descriptions, and a skill that is not named is hard to find.
+func TestDescribeShortensBeforeItHides(t *testing.T) {
+	var view catalog.View
+	for i := range 30 {
+		view.Items = append(view.Items, catalog.Item{
+			Name: fmt.Sprintf("tools:skill-%02d", i), Package: "tools", Marketplace: "garden",
+			Info: pkgformat.Item{Kind: "skill", Name: fmt.Sprintf("skill-%02d", i), Description: strings.Repeat("grow ", 40)},
+		})
+	}
+	got := describe(view)
+	if len(got) > maxDescription || !strings.Contains(got, "tools:skill-29: grow") || strings.Contains(got, "Not listed") {
+		t.Errorf("%d bytes:\n%s", len(got), got)
 	}
 }
