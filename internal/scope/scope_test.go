@@ -114,6 +114,10 @@ func TestLocateRefusesOneSidedLinks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			main, tree := repo(t)
+			// The real worktree is accepted first, so a later change in the same process must take effect.
+			if got := locate(t, tree); got.MainDir != main {
+				t.Fatalf("before the change: got %+v, want the main checkout %s", got, main)
+			}
 			dir := setup(t, main, tree)
 			if got := locate(t, dir); got != (Location{Dir: dir}) {
 				t.Errorf("got %+v, want only %s", got, dir)
