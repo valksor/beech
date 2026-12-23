@@ -33,7 +33,8 @@ func command(t *testing.T, args ...string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	result := exec.Command(program, args...)
-	result.Env = append(os.Environ(), runAsMain+"=1")
+	// A program with the race detector sleeps one second before it ends, and the tests start it many times.
+	result.Env = append(os.Environ(), runAsMain+"=1", "GORACE=atexit_sleep_ms=0")
 	return result
 }
 
@@ -66,6 +67,12 @@ const endOfInput = "\x04" // Ctrl-D at the start of a line
 
 func inTerminal(t *testing.T, answer string, args ...string) (string, error) {
 	t.Helper()
+	return answering(t, []string{answer}, args...)
+}
+
+// answering gives one answer to each question, in order.
+func answering(t *testing.T, answers []string, args ...string) (string, error) {
+	t.Helper()
 	master, slave := openPTY(t)
 	run := command(t, args...)
 	run.Stdin, run.Stdout, run.Stderr = slave, slave, slave
@@ -85,7 +92,7 @@ func inTerminal(t *testing.T, answer string, args ...string) (string, error) {
 	go func() { ended <- run.Wait() }()
 
 	deadline := time.After(time.Minute)
-	for asked := false; ; {
+	for given := 0; ; {
 		select {
 		case err := <-ended:
 			<-copied
@@ -97,11 +104,11 @@ func inTerminal(t *testing.T, answer string, args ...string) (string, error) {
 			t.Fatalf("no end: %s", shown.String())
 		case <-time.After(20 * time.Millisecond):
 		}
-		if !asked && strings.Contains(shown.String(), "Type yes") {
-			asked = true
-			if _, err := io.WriteString(master, answer); err != nil {
+		if given < len(answers) && strings.Count(shown.String(), "Type yes") > given {
+			if _, err := io.WriteString(master, answers[given]); err != nil {
 				t.Fatal(err)
 			}
+			given++
 		}
 	}
 }
@@ -156,7 +163,8 @@ func TestAddAsks(t *testing.T) {
 	for _, shown := range []string{
 		"Package tools@garden, version 1.2.0", "license: MIT", "license: not declared", "depends on: tools@garden",
 		"hook PreToolUse Bash", "check-frost.sh", "mcp-server almanac", "inline shell in the command seeds:harvest",
-		"unknown-key gardenNotes", "broken, not offered: skill tools:tangled", "[only a person can run it]",
+		"unknown-key gardenNotes",
+		"can run: executable file skills/pruning/scripts/count.sh in the skill tools:pruning", "broken, not offered: skill tools:tangled", "[only a person can run it]",
 		"Added the marketplace garden",
 	} {
 		if !strings.Contains(output, shown) {
@@ -175,7 +183,7 @@ func TestAddAsks(t *testing.T) {
 		t.Errorf("%v: %s", err, list)
 	}
 	show, err := plain(t, "", "source", "show", "garden")
-	if err != nil || !strings.Contains(show, "Package seeds@garden") {
+	if err != nil || !strings.Contains(show, "Package seeds@garden") || !strings.Contains(show, "executable file skills/") {
 		t.Errorf("%v: %s", err, show)
 	}
 	show, err = plain(t, "", "source", "show", "--json", "garden")

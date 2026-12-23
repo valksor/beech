@@ -4,53 +4,328 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/store"
 )
 
-// Caller is what the client passed at start. A caller with an error gets nothing.
-type Caller struct {
-	Dir     string
-	DirErr  error
-	Role    string
-	RoleErr error
+const (
+	defaultLimit = 20
+	maxLimit     = 100
+)
+
+// A test shortens this.
+var watchInterval = 2 * time.Second
+
+type searchInput struct {
+	Query string `json:"query,omitempty" jsonschema:"words that must all be in the name, package or description"`
+	Kind  string `json:"kind,omitempty" jsonschema:"skill, command or agent"`
+	Limit int    `json:"limit,omitempty" jsonschema:"most matches to return: 20 by default, at most 100"`
 }
 
-type status struct {
-	Directory     string `json:"directory" jsonschema:"project directory, with symlinks resolved"`
-	MainDirectory string `json:"main_directory,omitempty" jsonschema:"the same directory in the main checkout, for a Git worktree"`
-	Role          string `json:"role,omitempty"`
-	Problem       string `json:"problem,omitempty" jsonschema:"why nothing is available"`
+type match struct {
+	Name            string   `json:"name"`
+	Kind            string   `json:"kind"`
+	Description     string   `json:"description"`
+	Package         string   `json:"package"`
+	ArgumentHint    string   `json:"argument_hint,omitempty"`
+	AllowedTools    []string `json:"allowed_tools,omitempty"`
+	DisallowedTools []string `json:"disallowed_tools,omitempty"`
 }
 
-// New makes the server. It contacts nothing and reads no configuration, so startup always completes.
-func New(caller Caller) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, nil)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "status",
-		Description: "Show the directory and the role that Beech uses for this session.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, status, error) {
-		return nil, caller.status(), nil
+type searchOutput struct {
+	Matches  []match  `json:"matches"`
+	Total    int      `json:"total" jsonschema:"number of matches, also those above the limit"`
+	Problems []string `json:"problems,omitempty"`
+}
+
+type loadInput struct {
+	Name      string `json:"name" jsonschema:"full name <package>:<name>, as search returns it"`
+	Arguments string `json:"arguments,omitempty" jsonschema:"arguments of the command or skill, as a person types them"`
+	File      string `json:"file,omitempty" jsonschema:"one supporting file of the item, instead of its text"`
+	Kind      string `json:"kind,omitempty" jsonschema:"skill, command or agent, if two items have the name"`
+}
+
+type session struct {
+	caller      catalog.Caller
+	server      *mcp.Server
+	description string
+	prompts     map[string]prompt
+}
+
+type prompt struct{ kind, description string }
+
+// Run serves the caller until the client or ctx ends. It contacts nothing and waits for nothing at startup,
+// and a broken file is a problem in the answers of the tools.
+func Run(ctx context.Context, caller catalog.Caller, transport mcp.Transport) error {
+	// Read before the view, so that a change between the two is seen at the next look.
+	seen := watched(caller)
+	view := catalog.Resolve(caller)
+	s := &session{caller: caller, prompts: map[string]prompt{}}
+	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, &mcp.ServerOptions{
+		Instructions: describe(view),
+		// A server that starts with no prompts can get some later.
+		Capabilities: &mcp.ServerCapabilities{
+			Tools:   &mcp.ToolCapabilities{ListChanged: true},
+			Prompts: &mcp.PromptCapabilities{ListChanged: true},
+		},
 	})
-	return server
+	mcp.AddTool(s.server, &mcp.Tool{
+		Name: "load",
+		Description: "Read a skill or command, or the brief of an agent, by a name from search. " +
+			"With file, read one supporting file of it.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		Meta:        alwaysLoad(),
+	}, s.load)
+	s.register(view)
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	ticker := time.NewTicker(watchInterval)
+	go func() {
+		defer close(done)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if now := watched(caller); now != seen {
+					seen = now
+					s.register(catalog.Resolve(caller))
+				}
+			}
+		}
+	}()
+	err := s.server.Run(ctx, transport)
+	cancel()
+	<-done
+	return err
 }
 
-// status locates the directory again on each call, because a worktree can change during a session.
-func (c Caller) status() status {
-	result := status{Directory: c.Dir, Role: c.Role}
-	err := errors.Join(c.DirErr, c.RoleErr)
-	if c.DirErr == nil {
-		location, locateErr := scope.Locate(c.Dir)
-		if locateErr == nil {
-			result.Directory, result.MainDirectory = location.Dir, location.MainDir
-		}
-		err = errors.Join(err, locateErr)
+// alwaysLoad keeps Claude Code from hiding the tool behind its own tool search.
+func alwaysLoad() mcp.Meta { return mcp.Meta{"anthropic/alwaysLoad": true} }
+
+type files struct {
+	location        scope.Location
+	config, sources string
+}
+
+// watched is what can change the catalog: the two files, and the worktree link of the directory.
+func watched(caller catalog.Caller) files {
+	var result files
+	if caller.DirErr == nil {
+		// reason: a directory that cannot be resolved has no location, and the catalog reports why
+		result.location, _ = scope.Locate(caller.Dir)
 	}
+	home, err := store.Open()
 	if err != nil {
-		result.Problem = err.Error()
+		return result
+	}
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(home.Dir(), name))
+		if err != nil {
+			return err.Error()
+		}
+		return string(data)
+	}
+	result.config, result.sources = read("config.json"), read("state.json")
+	return result
+}
+
+// register changes the tool and the prompts only when they differ, because each change tells the client.
+func (s *session) register(view catalog.View) {
+	if description := describe(view); description != s.description {
+		s.description = description
+		mcp.AddTool(s.server, &mcp.Tool{
+			Name:        "search",
+			Description: description,
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			Meta:        alwaysLoad(),
+		}, s.search)
+	}
+	next := prompts(view)
+	gone := slices.DeleteFunc(slices.Collect(maps.Keys(s.prompts)), func(name string) bool {
+		_, ok := next[name]
+		return ok
+	})
+	if len(gone) > 0 {
+		s.server.RemovePrompts(gone...)
+	}
+	for name, added := range next {
+		if s.prompts[name] != added {
+			s.addPrompt(name, added)
+		}
+	}
+	s.prompts = next
+}
+
+// prompts are the items that a person can start by name.
+func prompts(view catalog.View) map[string]prompt {
+	result := map[string]prompt{}
+	for _, item := range view.Items {
+		if item.Offered() && item.Info.UserInvocable && item.Info.Kind != "agent" {
+			result[item.Name] = prompt{item.Info.Kind, item.Info.Description}
+		}
 	}
 	return result
+}
+
+// promptWords is how many typed words a prompt accepts. Claude Code splits what a person types into words,
+// gives one to each declared argument, and drops the rest.
+// shortcut: a longer text loses its end here, but the model also sees the whole typed text. Raise it if that is not enough.
+const promptWords = 20
+
+func promptArguments() []*mcp.PromptArgument {
+	result := []*mcp.PromptArgument{{Name: "arguments", Description: "all arguments, or the first word"}}
+	// Short names, because Claude Code lists them all in its menu.
+	for i := 2; i <= promptWords; i++ {
+		result = append(result, &mcp.PromptArgument{Name: strconv.Itoa(i), Description: "one more word"})
+	}
+	return result
+}
+
+// typedText joins the words again. A lone value stays as it is, because it can be the whole text.
+func typedText(values map[string]string) string {
+	var words []string
+	for _, argument := range promptArguments() {
+		if value, ok := values[argument.Name]; ok {
+			words = append(words, value)
+		}
+	}
+	if len(words) == 1 {
+		return words[0]
+	}
+	for i, word := range words {
+		switch {
+		case word != "" && !strings.ContainsFunc(word, unicode.IsSpace):
+		case !strings.Contains(word, `"`):
+			words[i] = `"` + word + `"`
+		case !strings.Contains(word, "'"):
+			words[i] = "'" + word + "'"
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+func (s *session) addPrompt(name string, added prompt) {
+	s.server.AddPrompt(&mcp.Prompt{
+		Name:        name,
+		Description: added.description,
+		Arguments:   promptArguments(),
+	}, func(_ context.Context, request *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		view := catalog.Resolve(s.caller)
+		item, err := view.Find(name, added.kind)
+		var text string
+		if err == nil {
+			text, err = view.Text(item, typedText(request.Params.Arguments))
+		}
+		if err != nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: withProblems(err, view).Error()}
+		}
+		return &mcp.GetPromptResult{
+			Description: added.description,
+			Messages:    []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: text}}},
+		}, nil
+	})
+}
+
+func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInput) (
+	*mcp.CallToolResult, searchOutput, error,
+) {
+	view := catalog.Resolve(s.caller)
+	out := searchOutput{Matches: []match{}, Problems: view.Problems}
+	if err := checkKind(in.Kind); err != nil {
+		return nil, out, withProblems(err, view)
+	}
+	words := strings.Fields(strings.ToLower(in.Query))
+	contains := func(texts ...string) bool {
+		all := strings.ToLower(strings.Join(texts, "\n"))
+		return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(all, word) })
+	}
+	var byName, others []match
+	for _, item := range view.Items {
+		if !item.Offered() || (in.Kind != "" && item.Info.Kind != in.Kind) ||
+			!contains(item.Name, item.PackageName(), item.Info.Description) {
+			continue
+		}
+		found := match{
+			Name: item.Name, Kind: item.Info.Kind, Description: item.Info.Description, Package: item.PackageName(),
+			ArgumentHint: item.Info.ArgumentHint,
+			AllowedTools: item.Info.AllowedTools, DisallowedTools: item.Info.DisallowedTools,
+		}
+		if contains(item.Name) {
+			byName = append(byName, found)
+		} else {
+			others = append(others, found)
+		}
+	}
+	all := append(byName, others...)
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	out.Total = len(all)
+	out.Matches = append(out.Matches, all[:min(limit, maxLimit, len(all))]...)
+	return nil, out, nil
+}
+
+func (s *session) load(_ context.Context, _ *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
+	view := catalog.Resolve(s.caller)
+	text, err := load(view, in)
+	if err != nil {
+		return nil, nil, withProblems(err, view)
+	}
+	result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+	// A second block, so that the text of the item stays as it is.
+	if len(view.Problems) > 0 {
+		result.Content = append(result.Content, &mcp.TextContent{Text: problemText(view)})
+	}
+	return result, nil, nil
+}
+
+func load(view catalog.View, in loadInput) (string, error) {
+	if err := checkKind(in.Kind); err != nil {
+		return "", err
+	}
+	item, err := view.Find(in.Name, in.Kind)
+	if err != nil {
+		return "", err
+	}
+	if in.File != "" {
+		return view.File(item, in.File)
+	}
+	return view.Text(item, in.Arguments)
+}
+
+func checkKind(kind string) error {
+	switch kind {
+	case "", "skill", "command", "agent":
+		return nil
+	}
+	return fmt.Errorf("%q is not a kind: use skill, command or agent", kind)
+}
+
+func problemText(view catalog.View) string {
+	return "Problems of Beech:\n- " + strings.Join(view.Problems, "\n- ")
+}
+
+func withProblems(err error, view catalog.View) error {
+	if len(view.Problems) == 0 {
+		return err
+	}
+	return errors.Join(err, errors.New(problemText(view)))
 }

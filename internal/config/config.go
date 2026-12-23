@@ -1,0 +1,203 @@
+// Package config reads and writes config.json, the choices of the person who uses Beech.
+package config
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/store"
+)
+
+const (
+	configFile = "config.json"
+	validFile  = "config.valid.json"
+	version    = 1
+)
+
+// Config is the content of config.json.
+type Config struct {
+	Version int             `json:"version"`
+	Rules   []Rule          `json:"rules,omitzero"`
+	Roles   map[string]Role `json:"roles,omitzero"`
+}
+
+// Rule turns packages and items on in a directory tree, or everywhere.
+type Rule struct {
+	Name      string   `json:"name"`
+	Directory string   `json:"directory,omitzero"`
+	Global    bool     `json:"global,omitzero"`
+	Packages  []string `json:"packages,omitzero"`
+	Items     []string `json:"items,omitzero"`
+	Off       []string `json:"off,omitzero"`
+}
+
+// Role limits what a caller gets from what the rules turn on.
+type Role struct {
+	All      bool     `json:"all,omitzero"`
+	Packages []string `json:"packages,omitzero"`
+	Items    []string `json:"items,omitzero"`
+	Write    bool     `json:"write"`
+}
+
+// Ref names a package, "<package>@<marketplace>", or one item of it, ".../<kind>/<name>".
+type Ref struct{ Package, Marketplace, Kind, Name string }
+
+// PackageRef is the reference without the item.
+func (r Ref) PackageRef() string { return r.Package + "@" + r.Marketplace }
+
+// ParseRef reads a reference. Kind and Name are empty for a package.
+func ParseRef(text string) (Ref, error) {
+	var ref Ref
+	head, rest, isItem := strings.Cut(text, "/")
+	var found bool
+	ref.Package, ref.Marketplace, found = strings.Cut(head, "@")
+	valid := found && pkgformat.ValidName(ref.Package) && pkgformat.ValidName(ref.Marketplace)
+	if isItem {
+		ref.Kind, ref.Name, _ = strings.Cut(rest, "/")
+		valid = valid && (ref.Kind == "skill" || ref.Kind == "command" || ref.Kind == "agent")
+		for part := range strings.SplitSeq(ref.Name, ":") {
+			valid = valid && pkgformat.ValidName(part)
+		}
+	}
+	if !valid {
+		return ref, fmt.Errorf("%q is not <package>@<marketplace> or <package>@<marketplace>/<kind>/<name>", text)
+	}
+	return ref, nil
+}
+
+// Validate checks what the JSON types cannot say.
+func (c Config) Validate() error {
+	if c.Version != version {
+		return fmt.Errorf("\"version\" is %d, and this Beech reads %d", c.Version, version)
+	}
+	seen := map[string]bool{}
+	for i, rule := range c.Rules {
+		key := fmt.Sprintf("rules[%d]", i)
+		switch {
+		case !pkgformat.ValidName(rule.Name) || seen[rule.Name]:
+			return fmt.Errorf("%q: %q is not a valid or unique rule name", key+".name", rule.Name)
+		case (rule.Directory != "") == rule.Global:
+			return fmt.Errorf("%q: a rule has exactly one of \"directory\" and \"global\": true", key)
+		case !rule.Global && !filepath.IsAbs(rule.Directory):
+			return fmt.Errorf("%q: %q is not an absolute path", key+".directory", rule.Directory)
+		}
+		seen[rule.Name] = true
+		if err := errors.Join(
+			checkRefs(key+".packages", rule.Packages, false, true),
+			checkRefs(key+".items", rule.Items, true, false),
+			checkRefs(key+".off", rule.Off, true, true),
+		); err != nil {
+			return err
+		}
+	}
+	for name, role := range c.Roles {
+		key := "roles." + name
+		if _, err := scope.Role(&name, nil); err != nil {
+			return fmt.Errorf("%q: %w", key, err)
+		}
+		if role.All && len(role.Packages)+len(role.Items) > 0 {
+			return fmt.Errorf("%q: a role has either \"all\": true or lists", key)
+		}
+		if err := errors.Join(
+			checkRefs(key+".packages", role.Packages, false, true),
+			checkRefs(key+".items", role.Items, true, false),
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkRefs(key string, refs []string, items, packages bool) error {
+	for _, text := range refs {
+		ref, err := ParseRef(text)
+		switch {
+		case err != nil:
+			return fmt.Errorf("%q: %w", key, err)
+		case ref.Kind != "" && !items:
+			return fmt.Errorf("%q: %q names an item, not a package", key, text)
+		case ref.Kind == "" && !packages:
+			return fmt.Errorf("%q: %q names a package, not an item", key, text)
+		}
+	}
+	return nil
+}
+
+func parse(file string, data []byte) (Config, error) {
+	var read Config
+	if err := store.DecodeJSON(file, data, &read); err != nil {
+		return Config{}, err
+	}
+	if err := read.Validate(); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", file, err)
+	}
+	return read, nil
+}
+
+// Read reads config.json and refuses a broken one. The bytes are nil when there is no file.
+func Read(dir string) (Config, []byte, error) {
+	file := filepath.Join(dir, configFile)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Config{Version: version}, nil, nil
+	}
+	if err != nil {
+		return Config{}, nil, fmt.Errorf("read %s: %w", file, err)
+	}
+	read, err := parse(file, data)
+	return read, data, err
+}
+
+// Load returns the configuration that applies. With an error, it is the last valid copy, or an empty one.
+func Load(dir string) (Config, error) {
+	read, data, err := Read(dir)
+	valid := filepath.Join(dir, validFile)
+	kept, keptErr := os.ReadFile(valid)
+	if err == nil {
+		if data != nil && !bytes.Equal(data, kept) {
+			// reason: a read-only sandbox cannot keep the copy, and the configuration applies without it
+			_ = store.WriteFile(valid, data)
+		}
+		return read, nil
+	}
+	if keptErr == nil {
+		if copied, copyErr := parse(valid, kept); copyErr == nil {
+			return copied, fmt.Errorf("%w: Beech uses the last valid copy", err)
+		}
+	}
+	return Config{}, fmt.Errorf("%w: there is no valid copy, so nothing is offered", err)
+}
+
+// Write replaces config.json, if it still has the bytes that Read returned.
+func Write(ctx context.Context, home store.Store, before []byte, next Config) (err error) {
+	if err := next.Validate(); err != nil {
+		return err
+	}
+	unlock, err := home.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	_, now, err := Read(home.Dir())
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(now, before) {
+		return errors.New("config.json changed while you answered: nothing changed")
+	}
+	if err := store.WriteJSON(filepath.Join(home.Dir(), configFile), next); err != nil {
+		return err
+	}
+	// The copy must not stay older than a change of the CLI.
+	_, err = Load(home.Dir())
+	return err
+}

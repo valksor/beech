@@ -389,7 +389,7 @@ func TestLockWaitsAndStops(t *testing.T) {
 	testrepo.Isolate(t)
 	home := open(t)
 	add(t, home, testrepo.New(t, testrepo.Market("one")))
-	unlock, err := home.lock(context.Background())
+	unlock, err := home.Lock(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

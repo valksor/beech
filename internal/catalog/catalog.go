@@ -1,0 +1,454 @@
+// Package catalog resolves a caller to the installed items. Each entry point asks only this package.
+package catalog
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/store"
+)
+
+// Caller is what a client passed at start. A caller with an error gets nothing.
+type Caller struct {
+	Dir     string
+	DirErr  error
+	Role    string
+	RoleErr error
+}
+
+const personOnly = "only a person may run it"
+
+// Item is one installed skill, command or agent, and what it is for one caller.
+type Item struct {
+	// Name is "<package>:<item>", with "@<marketplace>" after the package when two packages share its name.
+	Name        string
+	Package     string
+	Marketplace string
+	Info        pkgformat.Item
+	// Dir is the package folder in the marketplace, Root its copy on disk and Data its data folder.
+	Dir, Root, Data string
+	// Allowed means that the rules and the role give the item, also one that only a person may run.
+	Allowed bool
+	// Matched means that a matching rule names the package, or one that depends on it.
+	Matched bool
+	// Reason says why an agent does not get the item. It is empty when the item is offered.
+	Reason string
+}
+
+// Offered reports whether an agent gets the item.
+func (i Item) Offered() bool { return i.Reason == "" }
+
+// PackageName is "<package>@<marketplace>".
+func (i Item) PackageName() string { return i.Package + "@" + i.Marketplace }
+
+// View is what one caller gets at this moment.
+type View struct {
+	Directory     string
+	MainDirectory string
+	Role          string
+	Rules         []string
+	// Problems concern the caller or a file of Beech, so each answer to the caller has them.
+	Problems []string
+	// Notes are for the person who configures. They can name what the role hides.
+	Notes []string
+	Items []Item
+}
+
+type installed struct {
+	market, dir string
+	pkg         pkgformat.Package
+}
+
+type resolution struct {
+	packages map[string]installed
+	// on, off and items are the union of the matching rules. off keeps the rule that says it.
+	on      map[string]bool
+	off     map[string]string
+	items   map[string]bool
+	named   map[string]bool
+	reasons map[string]string
+}
+
+// Resolve reads the files again on each call, so a change applies at once.
+func Resolve(caller Caller) View {
+	view := View{Directory: caller.Dir, Role: caller.Role}
+	problem := func(err error) {
+		if err != nil {
+			view.Problems = append(view.Problems, err.Error())
+		}
+	}
+	problem(caller.DirErr)
+	problem(caller.RoleErr)
+	var location scope.Location
+	if caller.DirErr == nil {
+		var err error
+		location, err = scope.Locate(caller.Dir)
+		problem(err)
+		if err == nil {
+			view.Directory, view.MainDirectory = location.Dir, location.MainDir
+		}
+	}
+	blocked := caller.RoleErr != nil || location.Dir == ""
+
+	home, err := store.Open()
+	if err != nil {
+		problem(err)
+		return view
+	}
+	settings, err := config.Load(home.Dir())
+	problem(err)
+	sources, err := home.Sources()
+	problem(err)
+
+	r := resolution{
+		packages: map[string]installed{}, on: map[string]bool{}, off: map[string]string{},
+		items: map[string]bool{}, named: map[string]bool{}, reasons: map[string]string{},
+	}
+	for _, market := range slices.Sorted(maps.Keys(sources)) {
+		snapshot, err := home.Snapshot(market, sources[market])
+		if err != nil {
+			problem(err)
+			continue
+		}
+		for _, pkg := range snapshot.Marketplace.Packages {
+			r.packages[pkg.Name+"@"+market] = installed{market, snapshot.Dir, pkg}
+		}
+	}
+
+	role, known := settings.Roles[view.Role]
+	if !known && view.Role == scope.DefaultRole {
+		role, known = config.Role{All: true}, true
+	}
+	if caller.RoleErr == nil && !known {
+		problem(fmt.Errorf("no role has the name %q, so it gets nothing", view.Role))
+	}
+
+	var matching []config.Rule
+	if location.Dir != "" {
+		for _, rule := range settings.Rules {
+			if rule.Global || contains(rule.Directory, location.Dir) ||
+				(location.MainDir != "" && contains(rule.Directory, location.MainDir)) {
+				matching = append(matching, rule)
+				view.Rules = append(view.Rules, rule.Name)
+			}
+		}
+	}
+	r.apply(matching)
+	view.Notes = r.notes(matching, role)
+
+	for _, key := range slices.Sorted(maps.Keys(r.packages)) {
+		entry := r.packages[key]
+		if entry.pkg.Unavailable != "" {
+			continue
+		}
+		for _, info := range entry.pkg.Items {
+			item := Item{
+				Name: entry.pkg.Name + ":" + info.Name, Package: entry.pkg.Name, Marketplace: entry.market, Info: info,
+				Dir:     entry.pkg.Dir,
+				Root:    filepath.Join(entry.dir, "cache", entry.market, entry.pkg.Name, entry.pkg.Version),
+				Data:    filepath.Join(home.Dir(), "data", entry.market, entry.pkg.Name),
+				Matched: r.named[key],
+			}
+			ref := key + "/" + info.Kind + "/" + info.Name
+			switch {
+			case info.Broken != "":
+				item.Reason = "it is broken: " + info.Broken
+			case blocked:
+				item.Reason = "the caller gets nothing"
+			default:
+				item.Reason = r.byRules(key, ref)
+			}
+			if item.Reason == "" && !role.All && !slices.Contains(role.Packages, key) && !slices.Contains(role.Items, ref) {
+				item.Reason = fmt.Sprintf("the role %q does not allow it", view.Role)
+			}
+			if item.Reason == "" {
+				item.Allowed = true
+				if info.PersonOnly {
+					item.Reason = personOnly
+				}
+			}
+			view.Items = append(view.Items, item)
+		}
+	}
+	qualify(view.Items)
+	slices.SortFunc(view.Items, func(a, b Item) int {
+		if byName := strings.Compare(a.Name, b.Name); byName != 0 {
+			return byName
+		}
+		return strings.Compare(a.Info.Kind+a.Marketplace, b.Info.Kind+b.Marketplace)
+	})
+	return view
+}
+
+// byRules says why the rules and the dependencies do not give an item, or nothing.
+func (r *resolution) byRules(key, ref string) string {
+	switch {
+	case r.off[key] != "":
+		return fmt.Sprintf("the rule %q turns its package off", r.off[key])
+	case r.off[ref] != "":
+		return fmt.Sprintf("the rule %q turns it off", r.off[ref])
+	case !r.on[key] && !r.items[ref]:
+		return "no matching rule turns it on"
+	case r.broken(key) != "":
+		return "the package is off: " + r.broken(key)
+	}
+	return ""
+}
+
+// contains compares each parent as a folder and not as text, so links and letter case cannot mislead.
+func contains(dir, path string) bool {
+	for {
+		if scope.SameDir(dir, path) {
+			return true
+		}
+		if path == filepath.Dir(path) {
+			return false
+		}
+		path = filepath.Dir(path)
+	}
+}
+
+// qualify looks only at allowed items, so that a hidden package cannot change the name of a visible one.
+func qualify(items []Item) {
+	markets := map[string]map[string]bool{}
+	for _, item := range items {
+		if !item.Allowed {
+			continue
+		}
+		if markets[item.Package] == nil {
+			markets[item.Package] = map[string]bool{}
+		}
+		markets[item.Package][item.Marketplace] = true
+	}
+	for i, item := range items {
+		if len(markets[item.Package]) > 1 {
+			items[i].Name = item.PackageName() + ":" + item.Info.Name
+		}
+	}
+}
+
+// apply turns on what the rules name, with the dependencies.
+func (r *resolution) apply(rules []config.Rule) {
+	var whole, items []config.Ref
+	for _, rule := range rules {
+		for _, text := range rule.Off {
+			r.off[text] = rule.Name
+		}
+		for _, text := range slices.Concat(rule.Packages, rule.Items, rule.Off) {
+			ref, err := config.ParseRef(text)
+			if err != nil {
+				continue // reason: the configuration was validated
+			}
+			r.name(ref.PackageRef())
+			switch {
+			case slices.Contains(rule.Off, text):
+			case ref.Kind == "":
+				whole = append(whole, ref)
+			default:
+				r.items[text] = true
+				items = append(items, ref)
+			}
+		}
+	}
+	for _, ref := range whole {
+		r.turnOn(ref.PackageRef())
+	}
+	// One item turns on only the dependencies of its package, not the whole package.
+	for _, ref := range items {
+		key := ref.PackageRef()
+		text := key + "/" + ref.Kind + "/" + ref.Name
+		exists := slices.ContainsFunc(r.packages[key].pkg.Items, func(i pkgformat.Item) bool {
+			return i.Kind == ref.Kind && i.Name == ref.Name
+		})
+		if exists && r.off[key] == "" && r.off[text] == "" && r.broken(key) == "" {
+			for _, dependency := range r.packages[key].pkg.Dependencies {
+				r.turnOn(dependencyKey(dependency))
+			}
+		}
+	}
+}
+
+func (r *resolution) name(key string) {
+	if r.named[key] {
+		return
+	}
+	r.named[key] = true
+	for _, dependency := range r.packages[key].pkg.Dependencies {
+		r.name(dependencyKey(dependency))
+	}
+}
+
+func (r *resolution) turnOn(key string) {
+	if r.on[key] || r.off[key] != "" {
+		return
+	}
+	// A package that is named and broken stays "on", so that its items can say why they are off.
+	r.on[key] = true
+	if r.broken(key) != "" {
+		return
+	}
+	for _, dependency := range r.packages[key].pkg.Dependencies {
+		r.turnOn(dependencyKey(dependency))
+	}
+}
+
+func dependencyKey(d pkgformat.Dependency) string { return d.Name + "@" + d.Marketplace }
+
+// broken says why the dependencies of a package keep it off, or nothing.
+func (r *resolution) broken(key string) string {
+	if reason, ok := r.reasons[key]; ok {
+		return reason
+	}
+	reason := ""
+	if r.inCycle(key) {
+		reason = "it is part of a dependency cycle"
+	} else {
+		for _, dependency := range r.packages[key].pkg.Dependencies {
+			other := dependencyKey(dependency)
+			target, ok := r.packages[other]
+			switch {
+			case !ok || target.pkg.Unavailable != "":
+				reason = fmt.Sprintf("its dependency %s is not installed", other)
+			case r.off[other] != "":
+				reason = fmt.Sprintf("its dependency %s is off", other)
+			case r.broken(other) != "":
+				reason = fmt.Sprintf("its dependency %s is off: %s", other, r.broken(other))
+			default:
+				continue
+			}
+			break
+		}
+	}
+	r.reasons[key] = reason
+	return reason
+}
+
+func (r *resolution) inCycle(key string) bool {
+	seen := map[string]bool{}
+	next := slices.Clone(r.packages[key].pkg.Dependencies)
+	for len(next) > 0 {
+		other := dependencyKey(next[0])
+		next = next[1:]
+		if other == key {
+			return true
+		}
+		if !seen[other] {
+			seen[other] = true
+			next = append(next, r.packages[other].pkg.Dependencies...)
+		}
+	}
+	return false
+}
+
+// notes reports what the items cannot show: references to nothing, and packages that are off.
+func (r *resolution) notes(rules []config.Rule, role config.Role) []string {
+	var notes []string
+	check := func(where string, refs []string) {
+		for _, text := range refs {
+			ref, err := config.ParseRef(text)
+			if err != nil {
+				continue // reason: the configuration was validated
+			}
+			pkg, ok := r.packages[ref.PackageRef()]
+			if ok && (ref.Kind == "" || slices.ContainsFunc(pkg.pkg.Items, func(i pkgformat.Item) bool {
+				return i.Kind == ref.Kind && i.Name == ref.Name
+			})) {
+				continue
+			}
+			notes = append(notes, fmt.Sprintf("%s names %s, which is not installed", where, text))
+		}
+	}
+	for _, rule := range rules {
+		check(fmt.Sprintf("the rule %q", rule.Name), slices.Concat(rule.Packages, rule.Items, rule.Off))
+	}
+	check("the role", slices.Concat(role.Packages, role.Items))
+	for _, key := range slices.Sorted(maps.Keys(r.named)) {
+		entry, ok := r.packages[key]
+		switch {
+		case !ok:
+			continue
+		case entry.pkg.Unavailable != "":
+			notes = append(notes, fmt.Sprintf("the package %s is not available: %s", key, entry.pkg.Unavailable))
+		case r.broken(key) != "":
+			notes = append(notes, fmt.Sprintf("the package %s is off: %s", key, r.broken(key)))
+		}
+		for _, dependency := range entry.pkg.Dependencies {
+			if dependency.Version != "" {
+				notes = append(notes, fmt.Sprintf("%s asks for the version %q of %s: Beech does not check a version yet",
+					key, dependency.Version, dependencyKey(dependency)))
+			}
+		}
+	}
+	return notes
+}
+
+// Find returns the one item that the name means for this caller. kind can be empty.
+func (v View) Find(name, kind string) (Item, error) {
+	var full, bare []Item
+	for _, item := range v.Items {
+		if !item.Allowed || (kind != "" && item.Info.Kind != kind) {
+			continue
+		}
+		switch name {
+		case item.Name, item.Package + ":" + item.Info.Name, item.PackageName() + ":" + item.Info.Name:
+			full = append(full, item)
+		case item.Info.Name:
+			bare = append(bare, item)
+		}
+	}
+	if len(full) == 0 {
+		full = bare
+	}
+	offered := slices.DeleteFunc(slices.Clone(full), func(i Item) bool { return !i.Offered() })
+	switch {
+	case len(offered) == 1:
+		return offered[0], nil
+	case len(offered) > 1:
+		var names []string
+		for _, item := range offered {
+			names = append(names, fmt.Sprintf("%s (%s)", item.Name, item.Info.Kind))
+		}
+		return Item{}, fmt.Errorf("%q fits more than one item: %s. Give the full name, and the kind if two names are equal",
+			name, strings.Join(names, ", "))
+	case len(full) > 0:
+		return Item{}, fmt.Errorf("you cannot load %q: %s", full[0].Name, full[0].Reason)
+	}
+	// A hidden item and an item that does not exist get this same answer.
+	return Item{}, fmt.Errorf("%q is not available %s. To see why, run: %s", name, v.where(), v.ShowCommand())
+}
+
+func (v View) where() string {
+	if v.Role == "" {
+		return fmt.Sprintf("in %q", v.Directory)
+	}
+	return fmt.Sprintf("in %q for the role %q", v.Directory, v.Role)
+}
+
+// ShowCommand is the command that tells a person what this caller gets.
+func (v View) ShowCommand() string {
+	command := "beech show"
+	if v.Directory != "" {
+		command += " " + shellWord(v.Directory)
+	}
+	if v.Role != "" {
+		command += " --role " + shellWord(v.Role)
+	}
+	return command
+}
+
+func shellWord(text string) string {
+	safe := func(c rune) bool {
+		return c == '/' || c == '.' || c == '_' || c == '-' ||
+			(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+	}
+	if text != "" && strings.IndexFunc(text, func(c rune) bool { return !safe(c) }) < 0 {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}

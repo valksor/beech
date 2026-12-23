@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -56,6 +57,9 @@ func Open() (Store, error) {
 	return Store{filepath.Join(home, ".beech")}, nil
 }
 
+// Dir is the home folder. It exists only after a change.
+func (s Store) Dir() string { return s.dir }
+
 // Sources returns the added marketplaces by name.
 func (s Store) Sources() (map[string]Source, error) {
 	current, err := s.state()
@@ -64,19 +68,43 @@ func (s Store) Sources() (map[string]Source, error) {
 
 // Load returns the active snapshot of a marketplace.
 func (s Store) Load(name string) (Snapshot, error) {
-	var snapshot Snapshot
 	current, err := s.state()
 	if err != nil {
-		return snapshot, err
+		return Snapshot{}, err
 	}
 	source, ok := current.Marketplaces[name]
 	if !ok {
-		return snapshot, fmt.Errorf("no marketplace has the name %q: \"beech source list\" shows the names", name)
+		return Snapshot{}, fmt.Errorf("no marketplace has the name %q: \"beech source list\" shows the names", name)
 	}
-	if err := readJSON(filepath.Join(s.dir, "store", name, source.Active, snapshotFile), &snapshot); err != nil {
-		return snapshot, err
+	return s.Snapshot(name, source)
+}
+
+// Snapshot returns the active snapshot of a source that Sources returned, without a second read of state.json.
+func (s Store) Snapshot(name string, source Source) (Snapshot, error) {
+	dir := filepath.Join(s.dir, "store", name, source.Active)
+	file := filepath.Join(dir, snapshotFile)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("read %s: %w", file, err)
 	}
-	return snapshot, compactDeclarations(snapshot.Marketplace)
+	// Another format can have other keys and types, so only these values are read from it.
+	var old header
+	if err := json.Unmarshal(data, &old); err != nil {
+		return Snapshot{}, fmt.Errorf("%s: %w", file, err)
+	}
+	var stored Snapshot
+	if old.Format == snapshotFormat {
+		if err := DecodeJSON(file, data, &stored); err != nil {
+			return Snapshot{}, err
+		}
+		if err := compactDeclarations(stored.Marketplace); err != nil {
+			return Snapshot{}, err
+		}
+	} else if stored, err = reparse(dir, name, old); err != nil {
+		return Snapshot{}, fmt.Errorf("read the stored tree of %q again: %w", name, err)
+	}
+	stored.Dir = dir
+	return stored, nil
 }
 
 // compactDeclarations removes the indentation of the file, so that a loaded snapshot equals a built one.
@@ -194,21 +222,12 @@ func (s Store) Prepare(ctx context.Context, address, ref string) (_ *Candidate, 
 func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 	approved := candidate.Snapshot
 	name := approved.Marketplace.Name
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return fmt.Errorf("make %s: %w", s.dir, err)
-	}
-	if err := os.Chmod(s.dir, 0o700); err != nil {
-		return fmt.Errorf("protect %s: %w", s.dir, err)
-	}
-	unlock, err := s.lock(ctx)
+	unlock, err := s.Lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
 
-	if err := s.removeLeftovers(); err != nil {
-		return err
-	}
 	current, err := s.state()
 	if err != nil {
 		return err
@@ -245,11 +264,29 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 		return fmt.Errorf("make the snapshot read-only: %w", err)
 	}
 	current.Marketplaces[name] = Source{Address: approved.Source, Ref: approved.Ref, Active: built.ID}
-	return writeJSON(s.stateFile(), current)
+	return WriteJSON(s.stateFile(), current)
 }
 
-// lock serializes each change of state.json and store. Closing the file releases it, also after a crash.
-func (s Store) lock(ctx context.Context) (func() error, error) {
+// Lock makes the home folder and serializes each change in it. It also removes what a crash left.
+func (s Store) Lock(ctx context.Context) (func() error, error) {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return nil, fmt.Errorf("make %s: %w", s.dir, err)
+	}
+	if err := os.Chmod(s.dir, 0o700); err != nil {
+		return nil, fmt.Errorf("protect %s: %w", s.dir, err)
+	}
+	unlock, err := s.flock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.removeLeftovers(); err != nil {
+		return nil, errors.Join(err, unlock())
+	}
+	return unlock, nil
+}
+
+// flock holds the lock until the file is closed, also after a crash.
+func (s Store) flock(ctx context.Context) (func() error, error) {
 	file, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open the lock: %w", err)
@@ -271,7 +308,7 @@ func (s Store) lock(ctx context.Context) (func() error, error) {
 	}
 }
 
-// removeLeftovers removes what a crash left. Only the holder of the lock makes these files.
+// removeLeftovers removes what a crash left. A reader that loses its copy of config.json here writes it at its next read.
 func (s Store) removeLeftovers() error {
 	root := filepath.Join(s.dir, "store")
 	dirs := []string{s.dir}
@@ -291,7 +328,7 @@ func (s Store) removeLeftovers() error {
 		}
 		isLeftover := func(e os.DirEntry) bool {
 			if dir == s.dir {
-				return strings.HasPrefix(e.Name(), "state.json"+tempMark)
+				return strings.Contains(e.Name(), ".json"+tempMark)
 			}
 			return strings.HasPrefix(e.Name(), tempMark)
 		}

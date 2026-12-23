@@ -17,6 +17,12 @@ Repeat the recording for a new client version, because these facts can change.
 | Changed tool list | The client subscribes to it | The switch `mcp_tool_list_changed` is off by default |
 | Question to the person | Arrives in the terminal and at a host. Without either, the answer is `cancel` | Arrives in the terminal. With approvals set to `never`, the answer is `decline` |
 | MCP prompts | A person types `/mcp__<server>__<prompt> <arguments>`. The agent cannot start one | Not supported |
+| Server instructions | Up to 2 KB, according to its documentation | Only the first line, at most 250 characters. Tool descriptions are visible only after the agent searches for tools |
+
+In Claude Code, the menu shows a prompt as `/<server>:<prompt> (MCP)`. Selecting it inserts the form with `mcp__`, and
+only that form works when a person types it. Claude Code splits the typed text into words, keeps quoted words together,
+and gives one word to each declared argument of the prompt. It drops the other words, but its model also sees the whole
+typed text.
 
 Both clients use MCP protocol 2026-07-28. A server cannot send a question during a call there. It returns an
 input request, and the client repeats the call with the answer.

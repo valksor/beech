@@ -30,6 +30,26 @@ func Isolate(t *testing.T) string {
 	return beech
 }
 
+// Dir is a temporary folder with its links resolved, as Beech shows a directory.
+func Dir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// Read returns the content of a file, or nothing when it does not exist.
+func Read(t *testing.T, file string) string {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 // Git runs Git in dir and returns its output. input is its standard input.
 func Git(t *testing.T, dir, input string, args ...string) string {
 	t.Helper()

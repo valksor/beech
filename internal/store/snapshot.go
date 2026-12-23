@@ -17,10 +17,17 @@ import (
 	"github.com/valksor/beech/internal/pkgformat"
 )
 
-const snapshotFile = "snapshot.json"
+const (
+	snapshotFile = "snapshot.json"
+	// snapshotFormat changes with each change of what the parser stores.
+	snapshotFormat = 1
+)
 
 // Snapshot is the content of snapshot.json.
 type Snapshot struct {
+	Format int `json:"format"`
+	// Dir is where the snapshot is in the store.
+	Dir         string                `json:"-"`
 	ID          string                `json:"id"`
 	Source      string                `json:"source"`
 	Ref         string                `json:"ref,omitempty"`
@@ -81,15 +88,62 @@ func build(ctx context.Context, dest, repo string, commit Commit, ref string) (r
 		return result, fmt.Errorf("name the marketplace folder: %w", err)
 	}
 
-	result = Snapshot{Source: commit.Source, Ref: ref, Commits: []Commit{commit}, Marketplace: market}
+	result = Snapshot{Format: snapshotFormat, Source: commit.Source, Ref: ref, Commits: []Commit{commit}, Marketplace: market}
 	result.ID = snapshotID(result.Commits)
 	if result.Digest, err = digest(dest); err != nil {
 		return result, err
 	}
-	if err := writeJSON(filepath.Join(dest, snapshotFile), result); err != nil {
+	if err := WriteJSON(filepath.Join(dest, snapshotFile), result); err != nil {
 		return result, err
 	}
 	return result, seal(dest)
+}
+
+// shortCommit is the version of a package that declares none.
+func shortCommit(commit string) string { return commit[:min(12, len(commit))] }
+
+// header is what each format of snapshot.json has, as far as a new parse needs it.
+type header struct {
+	Format      int      `json:"format"`
+	ID          string   `json:"id"`
+	Source      string   `json:"source"`
+	Ref         string   `json:"ref"`
+	Commits     []Commit `json:"commits"`
+	Digest      string   `json:"digest"`
+	Marketplace struct {
+		Unsupported []pkgformat.Component `json:"unsupported"`
+	} `json:"marketplace"`
+}
+
+// reparse reads the stored tree with the parser of this Beech. It adds what only the commit knew.
+func reparse(dir, name string, old header) (Snapshot, error) {
+	market, err := pkgformat.Parse(filepath.Join(dir, "marketplaces", name))
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if market.Name != name || len(old.Commits) == 0 {
+		return Snapshot{}, errors.New("the snapshot does not match state.json: add the source again")
+	}
+	for i := range market.Packages {
+		pkg := &market.Packages[i]
+		if pkg.Unavailable != "" {
+			continue
+		}
+		if pkg.Version == "" {
+			pkg.Version = shortCommit(old.Commits[0].Commit)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "cache", name, pkg.Name, pkg.Version)); err != nil {
+			*pkg = pkgformat.Package{Name: pkg.Name, Version: pkg.Version, Description: pkg.Description,
+				Unavailable: "the snapshot has no copy of this package: add the source again"}
+		}
+	}
+	for _, component := range old.Marketplace.Unsupported {
+		if component.Kind == "submodule" {
+			market.Unsupported = append(market.Unsupported, component)
+		}
+	}
+	return Snapshot{Format: snapshotFormat, ID: old.ID, Source: old.Source, Ref: old.Ref, Commits: old.Commits,
+		Digest: old.Digest, Marketplace: market}, nil
 }
 
 // readCommit lists a commit and refuses each path and link that is not safe, before anything is written.
@@ -139,7 +193,7 @@ func copyPackages(
 			return fmt.Errorf("package %q: %w", pkg.Name, err)
 		}
 		if pkg.Version == "" {
-			pkg.Version = commit[:12]
+			pkg.Version = shortCommit(commit)
 		}
 		var own []entry
 		for _, file := range entries {

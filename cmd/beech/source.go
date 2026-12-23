@@ -37,19 +37,9 @@ func runSource(ctx context.Context, args []string) error {
 	default:
 		return errors.New("unknown command\n" + usage)
 	}
-	// The flag package stops at the first argument, and flags may follow it.
-	var values []string
-	for rest := args[1:]; ; rest = flags.Args()[1:] {
-		if err := flags.Parse(rest); err != nil {
-			return fmt.Errorf("%w\n%s", err, usage)
-		}
-		if flags.NArg() == 0 {
-			break
-		}
-		values = append(values, flags.Arg(0))
-	}
-	if len(values) != want {
-		return fmt.Errorf("source %s needs %d argument(s), not %d\n%s", args[0], want, len(values), usage)
+	values, err := parseWant(flags, args[1:], want)
+	if err != nil {
+		return err
 	}
 	if args[0] == "add" {
 		return addSource(ctx, values[0], ref)
@@ -70,6 +60,28 @@ func runSource(ctx context.Context, args []string) error {
 	}
 	describe(os.Stdout, snapshot)
 	return nil
+}
+
+// parse reads flags and arguments in any order, because the flag package stops at the first argument.
+func parse(flags *flag.FlagSet, args []string) ([]string, error) {
+	var values []string
+	for rest := args; ; rest = flags.Args()[1:] {
+		if err := flags.Parse(rest); err != nil {
+			return nil, fmt.Errorf("%w\n%s", err, usage)
+		}
+		if flags.NArg() == 0 {
+			return values, nil
+		}
+		values = append(values, flags.Arg(0))
+	}
+}
+
+func parseWant(flags *flag.FlagSet, args []string, want int) ([]string, error) {
+	values, err := parse(flags, args)
+	if err == nil && len(values) != want {
+		err = fmt.Errorf("%s needs %d argument(s), not %d\n%s", flags.Name(), want, len(values), usage)
+	}
+	return values, err
 }
 
 func addSource(ctx context.Context, address, ref string) (err error) {
@@ -195,6 +207,11 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	for _, item := range pkg.Items {
 		if item.InlineShell {
 			line(out, "  can run: inline shell in the %s %s:%s (%s)", item.Kind, pkg.Name, item.Name, item.File)
+		}
+	}
+	for _, item := range pkg.Items {
+		for _, file := range item.Executables {
+			line(out, "  can run: executable file %s in the %s %s:%s", file, item.Kind, pkg.Name, item.Name)
 		}
 	}
 	for _, item := range pkg.Items {

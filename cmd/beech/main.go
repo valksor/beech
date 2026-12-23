@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/server"
 )
@@ -21,7 +22,17 @@ const usage = `usage:
   beech mcp [--role <name>]                   MCP server on standard input and output
   beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
   beech source list [--json]                  the added marketplaces
-  beech source show <marketplace> [--json]    what a marketplace contains`
+  beech source show <marketplace> [--json]    what a marketplace contains
+  beech rule list [--json]                    the rules
+  beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
+  beech rule remove <name>
+  beech role list [--json]                    the roles
+  beech role set <name> (--all | [--package <p>]... [--item <i>]...) [--write]
+  beech role remove <name>
+  beech show [<directory>] [--role <name>] [--json]
+                                              what a caller gets there, and why not the rest
+
+<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent>/<name>, and <x> is <p> or <i>`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -35,8 +46,17 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) > 0 && args[0] == "source" {
-		return runSource(ctx, args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "source":
+			return runSource(ctx, args[1:])
+		case "rule":
+			return runRule(ctx, args[1:])
+		case "role":
+			return runRole(ctx, args[1:])
+		case "show":
+			return runShow(args[1:])
+		}
 	}
 	if len(args) == 0 || args[0] != "mcp" {
 		return errors.New("unknown command\n" + usage)
@@ -52,7 +72,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	var given *string
 	flags.Visit(func(*flag.Flag) { given = role })
-	err := server.New(callerFrom(given)).Run(ctx, &mcp.StdioTransport{})
+	err := server.Run(ctx, callerFrom(given), &mcp.StdioTransport{})
 	if ctx.Err() != nil {
 		return nil // a stop signal is the normal end
 	}
@@ -61,12 +81,16 @@ func run(ctx context.Context, args []string) error {
 
 // callerFrom never fails: a host may refuse to start a turn when an MCP server does not start.
 // The server reports the problem through its tools.
-func callerFrom(flagRole *string) server.Caller {
+func callerFrom(flagRole *string) catalog.Caller {
 	var envRole *string
 	if value, ok := os.LookupEnv(scope.RoleEnv); ok {
 		envRole = &value
 	}
-	var caller server.Caller
+	return callerWith(flagRole, envRole)
+}
+
+func callerWith(flagRole, envRole *string) catalog.Caller {
+	var caller catalog.Caller
 	caller.Role, caller.RoleErr = scope.Role(flagRole, envRole)
 	caller.Dir, caller.DirErr = os.Getwd()
 	return caller

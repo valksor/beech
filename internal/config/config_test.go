@@ -1,0 +1,188 @@
+package config
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/testrepo"
+)
+
+const good = `{"version":1,"rules":[
+  {"name":"garden","directory":"/work/garden","packages":["seeds@garden"],"items":["tools@garden/skill/pruning"],"off":["seeds@garden/command/harvest"]},
+  {"name":"everywhere","global":true,"packages":["tools@garden"]}],
+ "roles":{"limited":{"packages":["tools@garden"],"items":[],"write":false},"full":{"all":true,"write":true}}}`
+
+func open(t *testing.T) (store.Store, string) {
+	t.Helper()
+	beech := testrepo.Isolate(t)
+	home, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home, beech
+}
+
+func TestMissingFile(t *testing.T) {
+	_, beech := open(t)
+	got, err := Load(beech)
+	if err != nil || !reflect.DeepEqual(got, Config{Version: 1}) {
+		t.Errorf("%+v %v", got, err)
+	}
+	if _, err := os.Lstat(beech); !os.IsNotExist(err) {
+		t.Errorf("reading must make nothing: %v", err)
+	}
+}
+
+func TestBrokenFile(t *testing.T) {
+	home, beech := open(t)
+	file, valid := filepath.Join(beech, "config.json"), filepath.Join(beech, "config.valid.json")
+	broken := map[string]struct{ content, key string }{
+		"empty":             {"", "not a JSON object"},
+		"not an object":     {"null", "not a JSON object"},
+		"text after":        {good + "x", "config.json"},
+		"an unknown key":    {`{"version":1,"rule":[]}`, "rule"},
+		"an unknown key in": {`{"version":1,"rules":[{"name":"a","global":true,"package":[]}]}`, "package"},
+		"a wrong type":      {`{"version":1,"rules":[{"name":"a","global":"yes"}]}`, "global"},
+		"a duplicate key":   {`{"version":1,"roles":{},"roles":{}}`, "roles"},
+		"no version":        {`{}`, "version"},
+		"another version":   {`{"version":2}`, "version"},
+		"two names":         {`{"version":1,"rules":[{"name":"a","global":true},{"name":"a","global":true}]}`, "rules[1].name"},
+		"no name":           {`{"version":1,"rules":[{"global":true}]}`, "rules[0].name"},
+		"both":              {`{"version":1,"rules":[{"name":"a","global":true,"directory":"/w"}]}`, "rules[0]"},
+		"neither":           {`{"version":1,"rules":[{"name":"a","global":false}]}`, "rules[0]"},
+		"a relative path":   {`{"version":1,"rules":[{"name":"a","directory":"w"}]}`, "rules[0].directory"},
+		"an item as a package": {`{"version":1,"rules":[{"name":"a","global":true,"packages":["a@b/skill/c"]}]}`,
+			"rules[0].packages"},
+		"a package as an item": {`{"version":1,"rules":[{"name":"a","global":true,"items":["a@b"]}]}`, "rules[0].items"},
+		"a bad reference":      {`{"version":1,"rules":[{"name":"a","global":true,"off":["a"]}]}`, "rules[0].off"},
+		"a bad kind":           {`{"version":1,"roles":{"r":{"items":["a@b/hook/c"]}}}`, "roles.r.items"},
+		"a bad role name":      {`{"version":1,"roles":{"a b":{}}}`, "roles.a b"},
+		"all and lists":        {`{"version":1,"roles":{"r":{"all":true,"items":["a@b/skill/c"]}}}`, "roles.r"},
+	}
+	check := func(how, wantCopy string, want Config) {
+		t.Helper()
+		for name, test := range broken {
+			testrepo.Write(t, beech, map[string]string{"config.json": test.content})
+			got, err := Load(beech)
+			if err == nil || !strings.Contains(err.Error(), "config.json") || !strings.Contains(err.Error(), test.key) ||
+				!strings.Contains(err.Error(), wantCopy) {
+				t.Errorf("%s, %s: %v", how, name, err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s, %s: %+v", how, name, got)
+			}
+			// A writer refuses and changes nothing.
+			if _, _, err := Read(beech); err == nil {
+				t.Errorf("%s, %s: Read accepts it", how, name)
+			}
+			if err := Write(context.Background(), home, []byte(test.content), Config{Version: 1}); err == nil {
+				t.Errorf("%s, %s: Write accepts it", how, name)
+			}
+			if testrepo.Read(t, file) != test.content {
+				t.Errorf("%s, %s: the file changed", how, name)
+			}
+		}
+	}
+
+	check("without a copy", "no valid copy", Config{})
+
+	testrepo.Write(t, beech, map[string]string{"config.json": good})
+	want, err := Load(beech)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if testrepo.Read(t, valid) != good {
+		t.Fatal("the copy differs")
+	}
+	check("with a copy", "last valid copy", want)
+	if testrepo.Read(t, valid) != good {
+		t.Error("a broken file replaced the copy")
+	}
+}
+
+func TestWrite(t *testing.T) {
+	home, beech := open(t)
+	ctx := context.Background()
+	settings, before, err := Read(beech)
+	if err != nil || before != nil {
+		t.Fatal(before, err)
+	}
+	settings.Rules = []Rule{{Name: "a", Global: true}}
+	if err := Write(ctx, home, before, settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"config.json", "config.valid.json"} {
+		info, err := os.Stat(filepath.Join(beech, name))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", name, info, err)
+		}
+	}
+	read, after, err := Read(beech)
+	if err != nil || !reflect.DeepEqual(read, settings) {
+		t.Errorf("%+v %v", read, err)
+	}
+	// An answer on an old form changes nothing.
+	if err := Write(ctx, home, before, Config{Version: 1}); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Errorf("%v", err)
+	}
+	if err := Write(ctx, home, after, Config{Version: 1, Rules: []Rule{{Name: "a"}}}); err == nil {
+		t.Error("an invalid change must be refused")
+	}
+	if testrepo.Read(t, filepath.Join(beech, "config.json")) != string(after) {
+		t.Error("the file changed")
+	}
+
+	// An empty list that the file has stays in it.
+	testrepo.Write(t, beech, map[string]string{"config.json": good})
+	settings, before, err = Read(beech)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(ctx, home, before, settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := testrepo.Read(t, filepath.Join(beech, "config.json")); !strings.Contains(got, `"items": []`) {
+		t.Errorf("the empty list is gone:\n%s", got)
+	}
+}
+
+// A sandbox can make the home folder read-only.
+func TestReadOnlyHome(t *testing.T) {
+	_, beech := open(t)
+	testrepo.Write(t, beech, map[string]string{"config.json": good})
+	if err := os.Chmod(beech, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(beech)
+	if err != nil || len(got.Rules) != 2 {
+		t.Errorf("%+v %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(beech, "config.valid.json")); !os.IsNotExist(err) {
+		t.Errorf("the test needs a folder that cannot be written: %v", err)
+	}
+}
+
+func TestParseRef(t *testing.T) {
+	for text, want := range map[string]Ref{
+		"tools@garden":                    {Package: "tools", Marketplace: "garden"},
+		"tools@garden/command/beds:plan":  {"tools", "garden", "command", "beds:plan"},
+		"tools@garden/command/beds:":      {},
+		"tools@garden/command":            {},
+		"tools@garden/":                   {},
+		"tools":                           {},
+		"@garden":                         {},
+		"tools@garden@x":                  {},
+		"tools@garden/command/a/b":        {},
+		"tools@garden/command/../secrets": {},
+	} {
+		got, err := ParseRef(text)
+		if (err == nil) != (want != Ref{}) || (err == nil && got != want) {
+			t.Errorf("%q: %+v %v", text, got, err)
+		}
+	}
+}

@@ -67,7 +67,9 @@ type Item struct {
 	Model           string   `json:"model,omitempty"`
 	File            string   `json:"file"`
 	SupportingFiles []string `json:"supporting_files,omitempty"`
-	InlineShell     bool     `json:"inline_shell,omitempty"`
+	// Executables are the files of a skill that can run.
+	Executables []string `json:"executables,omitempty"`
+	InlineShell bool     `json:"inline_shell,omitempty"`
 	// Unsupported are the front matter keys that Beech does not read.
 	Unsupported []string `json:"unsupported,omitempty"`
 	// Broken says why the item is not offered.

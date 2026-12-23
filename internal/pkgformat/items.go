@@ -68,16 +68,22 @@ func (r *reader) skill(dir, name string) error {
 	if r.listed("skill", file) {
 		return nil
 	}
-	var supporting []string
+	var supporting, executables []string
 	err := r.walk(dir, func(other string, _ bool) {
-		if other != file && !strings.HasPrefix(other, ".claude-plugin/") {
+		if strings.HasPrefix(other, ".claude-plugin/") {
+			return
+		}
+		if info, err := fs.Stat(r.fsys, other); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			executables = append(executables, other)
+		}
+		if other != file {
 			supporting = append(supporting, other)
 		}
 	})
 	if err != nil {
 		return err
 	}
-	item := Item{Kind: "skill", File: file, SupportingFiles: supporting}
+	item := Item{Kind: "skill", File: file, SupportingFiles: supporting, Executables: executables}
 	r.item(item, func(meta map[string]any) string {
 		if own, ok := meta["name"].(string); ok && own != "" {
 			return own
@@ -203,7 +209,7 @@ func (r *reader) item(item Item, name func(map[string]any) string) {
 	}
 	if err != nil {
 		// A broken item gets no other values, so that nothing can offer it by mistake.
-		item = Item{Kind: item.Kind, Name: item.Name, File: item.File, Broken: err.Error()}
+		item = Item{Kind: item.Kind, Name: item.Name, File: item.File, Executables: item.Executables, Broken: err.Error()}
 	}
 	r.pkg.Items = append(r.pkg.Items, item)
 }
@@ -327,6 +333,12 @@ func frontMatter(text string) (map[string]any, string, error) {
 		meta[match[1]] = value
 	}
 	return meta, body, nil
+}
+
+// Body is the text of an item without its front matter.
+func Body(text string) (string, error) {
+	_, body, err := frontMatter(text)
+	return body, err
 }
 
 func scalar(value any) (string, error) {
