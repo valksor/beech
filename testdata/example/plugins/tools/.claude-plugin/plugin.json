@@ -1,0 +1,7 @@
+{
+  "name": "tools",
+  "version": "1.2.0",
+  "description": "Watering, pruning and frost care",
+  "author": { "name": "Garden Example" },
+  "license": "MIT"
+}

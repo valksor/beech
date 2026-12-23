@@ -2,19 +2,11 @@ package scope
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
-)
 
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
+	"github.com/valksor/beech/internal/testrepo"
+)
 
 func tempDir(t *testing.T) string {
 	t.Helper()
@@ -27,12 +19,7 @@ func tempDir(t *testing.T) string {
 
 func write(t *testing.T, path, text string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testrepo.Write(t, filepath.Dir(path), map[string]string{filepath.Base(path): text})
 }
 
 // repo returns a repository and a worktree of it outside its tree.
@@ -41,10 +28,10 @@ func repo(t *testing.T, worktreeArgs ...string) (main, tree string) {
 	base := tempDir(t)
 	main, tree = filepath.Join(base, "main"), filepath.Join(base, "elsewhere", "tree")
 	write(t, filepath.Join(main, "sub", "file"), "x")
-	git(t, main, "init", "-q")
-	git(t, main, "add", ".")
-	git(t, main, "commit", "-qm", "x")
-	git(t, main, append(append([]string{"worktree", "add", "-q"}, worktreeArgs...), tree)...)
+	testrepo.Git(t, main, "", "init", "-q")
+	testrepo.Git(t, main, "", "add", ".")
+	testrepo.Git(t, main, "", "commit", "-qm", "x")
+	testrepo.Git(t, main, "", append(append([]string{"worktree", "add", "-q"}, worktreeArgs...), tree)...)
 	return main, tree
 }
 
@@ -85,7 +72,7 @@ func TestLocateRefusesOneSidedLinks(t *testing.T) {
 		"entry that names an unwilling directory": func(t *testing.T, main, tree string) string {
 			other := filepath.Join(filepath.Dir(main), "other")
 			write(t, filepath.Join(other, "file"), "x")
-			git(t, other, "init", "-q")
+			testrepo.Git(t, other, "", "init", "-q")
 			write(t, filepath.Join(main, ".git", "worktrees", "tree", "gitdir"), filepath.Join(other, ".git")+"\n")
 			return other
 		},
@@ -112,8 +99,8 @@ func TestLocateRefusesOneSidedLinks(t *testing.T) {
 		"core.worktree": func(t *testing.T, main, tree string) string {
 			own := filepath.Join(filepath.Dir(main), "own")
 			write(t, filepath.Join(own, "file"), "x")
-			git(t, own, "init", "-q")
-			git(t, own, "config", "core.worktree", main)
+			testrepo.Git(t, own, "", "init", "-q")
+			testrepo.Git(t, own, "", "config", "core.worktree", main)
 			return own
 		},
 		"submodule style link": func(t *testing.T, main, tree string) string {

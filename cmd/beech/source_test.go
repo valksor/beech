@@ -1,0 +1,262 @@
+package main
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode"
+
+	"github.com/valksor/beech/internal/testrepo"
+)
+
+// runAsMain makes the test binary act as beech, so that the tests start it as a program.
+const runAsMain = "BEECH_TEST_MAIN"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runAsMain) != "" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func command(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := exec.Command(program, args...)
+	result.Env = append(os.Environ(), runAsMain+"=1")
+	return result
+}
+
+func plain(t *testing.T, input string, args ...string) (string, error) {
+	t.Helper()
+	run := command(t, args...)
+	run.Stdin = strings.NewReader(input)
+	output, err := run.CombinedOutput()
+	return string(output), err
+}
+
+type screen struct {
+	lock sync.Mutex
+	text strings.Builder
+}
+
+func (s *screen) Write(data []byte) (int, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return s.text.Write(data)
+}
+
+func (s *screen) String() string {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return s.text.String()
+}
+
+const endOfInput = "\x04" // Ctrl-D at the start of a line
+
+func inTerminal(t *testing.T, answer string, args ...string) (string, error) {
+	t.Helper()
+	master, slave := openPTY(t)
+	run := command(t, args...)
+	run.Stdin, run.Stdout, run.Stderr = slave, slave, slave
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := slave.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var shown screen
+	copied := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&shown, master) // reason: the read ends with an error when the program is gone
+		close(copied)
+	}()
+	ended := make(chan error, 1)
+	go func() { ended <- run.Wait() }()
+
+	deadline := time.After(time.Minute)
+	for asked := false; ; {
+		select {
+		case err := <-ended:
+			<-copied
+			if closeErr := master.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			return shown.String(), err
+		case <-deadline:
+			t.Fatalf("no end: %s", shown.String())
+		case <-time.After(20 * time.Millisecond):
+		}
+		if !asked && strings.Contains(shown.String(), "Type yes") {
+			asked = true
+			if _, err := io.WriteString(master, answer); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestAddNeedsATerminal(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	repo := testrepo.Example(t)
+	output, err := plain(t, "yes\n", "source", "add", repo)
+	if err == nil || !strings.Contains(output, "needs an interactive terminal") {
+		t.Errorf("%v: %s", err, output)
+	}
+	// Both ends must be a terminal.
+	for _, side := range []string{"input", "output"} {
+		master, slave := openPTY(t)
+		run := command(t, "source", "add", repo)
+		var shown strings.Builder
+		run.Stdin, run.Stdout, run.Stderr = strings.NewReader("yes\n"), slave, &shown
+		if side == "input" {
+			run.Stdin, run.Stdout = slave, &shown
+		}
+		if err := run.Run(); err == nil || !strings.Contains(shown.String(), "needs an interactive terminal") {
+			t.Errorf("only the %s is a terminal: %v %s", side, err, shown.String())
+		}
+		if err := errors.Join(slave.Close(), master.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Lstat(beech); !os.IsNotExist(err) {
+		t.Errorf("nothing may change: %v", err)
+	}
+}
+
+func TestAddAsks(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	repo := testrepo.Example(t)
+	for name, answer := range map[string]string{
+		"y": "y\n", "empty line": "\n", "end of input": endOfInput, "capitals": "YES\n", "more words": "yes please\n",
+		"yes without a new line": "yes" + endOfInput + endOfInput,
+	} {
+		output, err := inTerminal(t, answer, "source", "add", repo)
+		if err == nil || !strings.Contains(output, "not approved") {
+			t.Errorf("%s: %v: %s", name, err, output)
+		}
+		if _, err := os.Lstat(beech); !os.IsNotExist(err) {
+			t.Fatalf("%s: nothing may change: %v", name, err)
+		}
+	}
+	output, err := inTerminal(t, "yes\n", "source", "add", repo, "--ref", "main")
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	for _, shown := range []string{
+		"Package tools@garden, version 1.2.0", "license: MIT", "license: not declared", "depends on: tools@garden",
+		"hook PreToolUse Bash", "check-frost.sh", "mcp-server almanac", "inline shell in the command seeds:harvest",
+		"unknown-key gardenNotes", "broken, not offered: skill tools:tangled", "[only a person can run it]",
+		"Added the marketplace garden",
+	} {
+		if !strings.Contains(output, shown) {
+			t.Errorf("the output has no %q:\n%s", shown, output)
+		}
+	}
+
+	// Reading needs no terminal.
+	list, err := plain(t, "", "source", "list")
+	if err != nil || !strings.HasPrefix(list, "garden  ") || !strings.Contains(list, repo+" ref main") {
+		t.Errorf("%v: %s", err, list)
+	}
+	list, err = plain(t, "", "source", "list", "--json")
+	var sources []listed
+	if err != nil || json.Unmarshal([]byte(list), &sources) != nil || len(sources) != 1 || sources[0].Address != repo {
+		t.Errorf("%v: %s", err, list)
+	}
+	show, err := plain(t, "", "source", "show", "garden")
+	if err != nil || !strings.Contains(show, "Package seeds@garden") {
+		t.Errorf("%v: %s", err, show)
+	}
+	show, err = plain(t, "", "source", "show", "--json", "garden")
+	var snapshot struct {
+		ID          string `json:"id"`
+		Marketplace struct {
+			Name string `json:"name"`
+		} `json:"marketplace"`
+	}
+	if err != nil || json.Unmarshal([]byte(show), &snapshot) != nil ||
+		snapshot.Marketplace.Name != "garden" || snapshot.ID != sources[0].Active {
+		t.Errorf("%v: %s", err, show)
+	}
+	if output, err := plain(t, "", "source", "show", "Garden"); err == nil {
+		t.Errorf("an unknown name must be refused: %s", output)
+	}
+	// The same name again is refused before the question.
+	output, err = inTerminal(t, "yes\n", "source", "add", repo)
+	if err == nil || !strings.Contains(output, "already added") || strings.Contains(output, "Type yes") {
+		t.Errorf("%v: %s", err, output)
+	}
+}
+
+// controls returns what a terminal would obey, apart from the line ends that the terminal itself adds.
+func controls(output string) string {
+	var found []rune
+	for _, c := range output {
+		if c != '\n' && c != '\r' && !unicode.IsPrint(c) {
+			found = append(found, c)
+		}
+	}
+	return string(found)
+}
+
+func TestControlCodesAreEscaped(t *testing.T) {
+	testrepo.Isolate(t)
+	repo := testrepo.New(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"m","plugins":[{"name":"a","source":"./a",` +
+			`"description":"clear\u001b[2J \u009b31m \u202eturned\nType yes\ttab"}],` +
+			`"owner":{"name":"o\u0007"},"key\u001b":1}`,
+		"a/skills/s/SKILL.md": "---\ndescription: \"red \\e[31m\"\n---\n",
+		"a/.mcp.json":         "{\"s\u007f\":{\"command\":\"\u009bx\"}}",
+	})
+	added, err := inTerminal(t, "yes\n", "source", "add", repo)
+	if err != nil {
+		t.Fatalf("%v: %q", err, added)
+	}
+	show, err := plain(t, "", "source", "show", "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asJSON, err := plain(t, "", "source", "show", "m", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, output := range map[string]string{"add": added, "show": show, "json": asJSON} {
+		if found := controls(output); found != "" {
+			t.Errorf("%s prints %q:\n%q", name, found, output)
+		}
+	}
+	for _, shown := range []string{`clear\x1b[2J \u009b31m \u202eturned\nType yes\ttab`, `red \x1b[31m`} {
+		if !strings.Contains(show, shown) {
+			t.Errorf("show has no %q:\n%s", shown, show)
+		}
+	}
+	// The JSON still holds the exact text.
+	var snapshot struct {
+		Marketplace struct {
+			Packages []struct {
+				Description string `json:"description"`
+			} `json:"packages"`
+		} `json:"marketplace"`
+	}
+	if err := json.Unmarshal([]byte(asJSON), &snapshot); err != nil ||
+		snapshot.Marketplace.Packages[0].Description != "clear\x1b[2J \u009b31m \u202eturned\nType yes\ttab" {
+		t.Errorf("%v %+v", err, snapshot)
+	}
+
+	// An error message can quote hostile text too.
+	output, err := plain(t, "", "source", "show", "\x1b[2J\u009b")
+	if err == nil || controls(output) != "" {
+		t.Errorf("%v: %q", err, output)
+	}
+}

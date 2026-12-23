@@ -1,0 +1,333 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/valksor/beech/internal/pkgformat"
+)
+
+const snapshotFile = "snapshot.json"
+
+// Snapshot is the content of snapshot.json.
+type Snapshot struct {
+	ID          string                `json:"id"`
+	Source      string                `json:"source"`
+	Ref         string                `json:"ref,omitempty"`
+	Commits     []Commit              `json:"commits"`
+	Digest      string                `json:"digest"`
+	Marketplace pkgformat.Marketplace `json:"marketplace"`
+}
+
+// Commit is one commit that the snapshot holds.
+type Commit struct {
+	Source string `json:"source"`
+	Commit string `json:"commit"`
+}
+
+func snapshotID(commits []Commit) string {
+	lines := make([]string, 0, len(commits))
+	for _, commit := range commits {
+		lines = append(lines, commit.Source+" "+commit.Commit+"\n")
+	}
+	slices.Sort(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "")))
+	return hex.EncodeToString(sum[:16])
+}
+
+// build makes a snapshot of one fetched commit in the empty folder dest.
+func build(ctx context.Context, dest, repo string, commit Commit, ref string) (result Snapshot, err error) {
+	content, err := openBlobs(ctx, repo)
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, content.close()) }()
+	entries, files, err := readCommit(ctx, repo, commit.Commit, content)
+	if err != nil {
+		return result, err
+	}
+
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return result, fmt.Errorf("open the snapshot folder: %w", err)
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+
+	const unnamed = "tree" // the marketplace name is known only after the tree is on disk
+	if err := writeTree(ctx, root, unnamed, ".", entries, content.read); err != nil {
+		return result, err
+	}
+	market, err := pkgformat.Parse(filepath.Join(dest, unnamed))
+	if err != nil {
+		return result, err
+	}
+	if err := copyPackages(ctx, root, &market, commit.Commit, entries, files, content.read); err != nil {
+		return result, err
+	}
+	if err := root.Mkdir("marketplaces", 0o700); err != nil {
+		return result, fmt.Errorf("make the marketplaces folder: %w", err)
+	}
+	if err := root.Rename(unnamed, path.Join("marketplaces", market.Name)); err != nil {
+		return result, fmt.Errorf("name the marketplace folder: %w", err)
+	}
+
+	result = Snapshot{Source: commit.Source, Ref: ref, Commits: []Commit{commit}, Marketplace: market}
+	result.ID = snapshotID(result.Commits)
+	if result.Digest, err = digest(dest); err != nil {
+		return result, err
+	}
+	if err := writeJSON(filepath.Join(dest, snapshotFile), result); err != nil {
+		return result, err
+	}
+	return result, seal(dest)
+}
+
+// readCommit lists a commit and refuses each path and link that is not safe, before anything is written.
+func readCommit(ctx context.Context, repo, commit string, content *blobs) ([]entry, tree, error) {
+	entries, err := readTree(ctx, repo, commit, limits{})
+	if err != nil {
+		return nil, tree{}, err
+	}
+	if err := checkPaths(entries); err != nil {
+		return nil, tree{}, err
+	}
+	for i, file := range entries {
+		if file.mode != modeLink {
+			continue
+		}
+		if file.size > maxLinkBytes {
+			return nil, tree{}, fmt.Errorf("the link %q is too long", file.path)
+		}
+		target, err := content.read(file)
+		if err != nil {
+			return nil, tree{}, err
+		}
+		entries[i].target = string(target)
+	}
+	files := newTree(entries)
+	return entries, files, files.checkLinks(".")
+}
+
+// copyPackages makes the real copy of each package folder, and completes what the parser cannot know.
+func copyPackages(
+	ctx context.Context, root *os.Root, market *pkgformat.Marketplace, commit string,
+	entries []entry, files tree, read func(entry) ([]byte, error),
+) error {
+	var copies limits
+	for i := range market.Packages {
+		pkg := &market.Packages[i]
+		if pkg.Unavailable != "" {
+			continue
+		}
+		// A file system that ignores letter case can find a folder that the commit names differently.
+		if !files.folders[pkg.Dir] {
+			*pkg = pkgformat.Package{Name: pkg.Name, Version: pkg.Version, Description: pkg.Description,
+				Unavailable: fmt.Sprintf("the commit has no folder %q", pkg.Dir)}
+			continue
+		}
+		if err := files.checkLinks(pkg.Dir); err != nil {
+			return fmt.Errorf("package %q: %w", pkg.Name, err)
+		}
+		if pkg.Version == "" {
+			pkg.Version = commit[:12]
+		}
+		var own []entry
+		for _, file := range entries {
+			if pkg.Dir == "." || strings.HasPrefix(file.path, pkg.Dir+"/") {
+				// Packages can share files, so the copies have their own limit.
+				if err := copies.add(file.path, file.size); err != nil {
+					return fmt.Errorf("the package copies: %w", err)
+				}
+				own = append(own, file)
+			}
+		}
+		target := path.Join("cache", market.Name, pkg.Name, pkg.Version)
+		if err := writeTree(ctx, root, target, pkg.Dir, own, read); err != nil {
+			return fmt.Errorf("copy package %q: %w", pkg.Name, err)
+		}
+	}
+	for _, file := range entries {
+		if file.mode == modeSubmodule {
+			market.Unsupported = append(market.Unsupported, pkgformat.Component{Kind: "submodule", Name: file.path})
+		}
+	}
+	return nil
+}
+
+// writeTree makes links last and each name once: a file system can treat two names as one, as with Unicode forms.
+func writeTree(
+	ctx context.Context, root *os.Root, dir, prefix string, entries []entry, read func(entry) ([]byte, error),
+) error {
+	if err := root.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("make folder %q: %w", dir, err)
+	}
+	made := map[string]bool{dir: true}
+	var mkdir func(string) error
+	mkdir = func(name string) error {
+		if made[name] {
+			return nil
+		}
+		if err := mkdir(path.Dir(name)); err != nil {
+			return err
+		}
+		made[name] = true
+		return root.Mkdir(name, 0o700)
+	}
+	target := func(file entry) string {
+		if prefix == "." {
+			return path.Join(dir, file.path)
+		}
+		return path.Join(dir, strings.TrimPrefix(file.path, prefix+"/"))
+	}
+	for _, file := range entries {
+		if file.mode == modeSubmodule {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("write the snapshot: %w", err)
+		}
+		name := target(file)
+		if err := mkdir(path.Dir(name)); err != nil {
+			return fmt.Errorf("make the folder of %q: %w", file.path, err)
+		}
+		if file.mode == modeLink {
+			continue
+		}
+		data, err := read(file)
+		if err != nil {
+			return err
+		}
+		if err := writeFile(root, name, file.mode == modeExec, data); err != nil {
+			return fmt.Errorf("write %q: %w", file.path, err)
+		}
+	}
+	for _, file := range entries {
+		if file.mode != modeLink {
+			continue
+		}
+		if err := root.Symlink(file.target, target(file)); err != nil {
+			return fmt.Errorf("write the link %q: %w", file.path, err)
+		}
+	}
+	return nil
+}
+
+func writeFile(root *os.Root, name string, executable bool, data []byte) (err error) {
+	mode := os.FileMode(0o600)
+	if executable {
+		mode = 0o700
+	}
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	_, err = file.Write(data)
+	return err
+}
+
+// digest is the SHA-256 of the sorted lines "<mode> <sha256 of content or link target> <path>".
+func digest(dir string) (string, error) {
+	var lines []string
+	err := filepath.WalkDir(dir, func(name string, found fs.DirEntry, err error) error {
+		if err != nil || found.IsDir() {
+			return err
+		}
+		relative, err := filepath.Rel(dir, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.New()
+		mode := modeFile
+		if found.Type()&fs.ModeSymlink != 0 {
+			mode = modeLink
+			target, err := os.Readlink(name)
+			if err != nil {
+				return err
+			}
+			sum.Write([]byte(target))
+		} else {
+			info, err := found.Info()
+			if err != nil {
+				return err
+			}
+			if info.Mode()&0o100 != 0 {
+				mode = modeExec
+			}
+			if err := hashFile(sum, name); err != nil {
+				return err
+			}
+		}
+		lines = append(lines, fmt.Sprintf("%s %x %s\n", mode, sum.Sum(nil), filepath.ToSlash(relative)))
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("compute the content digest: %w", err)
+	}
+	slices.Sort(lines)
+	total := sha256.Sum256([]byte(strings.Join(lines, "")))
+	return hex.EncodeToString(total[:]), nil
+}
+
+func hashFile(into io.Writer, name string) (err error) {
+	file, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	_, err = io.Copy(into, file)
+	return err
+}
+
+// seal makes the content read-only. The root folder is sealed after it has its final name.
+func seal(dir string) error {
+	err := filepath.WalkDir(dir, func(name string, found fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case name == dir || found.Type()&fs.ModeSymlink != 0:
+			return nil
+		case found.IsDir():
+			return os.Chmod(name, 0o555)
+		}
+		info, err := found.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode()&0o100 != 0 {
+			return os.Chmod(name, 0o555)
+		}
+		return os.Chmod(name, 0o444)
+	})
+	if err != nil {
+		return fmt.Errorf("make the snapshot read-only: %w", err)
+	}
+	return nil
+}
+
+// removeAll removes a folder that can hold read-only folders.
+func removeAll(dir string) error {
+	err := filepath.WalkDir(dir, func(name string, found fs.DirEntry, err error) error {
+		if err != nil || !found.IsDir() {
+			return err
+		}
+		return os.Chmod(name, 0o700)
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("open %s for removal: %w", dir, err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove %s: %w", dir, err)
+	}
+	return nil
+}

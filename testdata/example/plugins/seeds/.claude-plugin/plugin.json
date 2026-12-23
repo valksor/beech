@@ -1,0 +1,6 @@
+{
+  "name": "seeds",
+  "description": "Sow, grow and harvest",
+  "dependencies": ["tools"],
+  "gardenNotes": { "zone": 6 }
+}

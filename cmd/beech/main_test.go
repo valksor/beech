@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/testrepo"
 )
 
 func TestCallerFrom(t *testing.T) {
@@ -23,7 +24,12 @@ func TestCallerFrom(t *testing.T) {
 }
 
 func TestRunRefusesUnknownInput(t *testing.T) {
-	for _, args := range [][]string{nil, {"other"}, {"mcp", "extra"}, {"mcp", "--other"}, {"mcp", "--role"}} {
+	testrepo.Isolate(t)
+	for _, args := range [][]string{
+		nil, {"other"}, {"mcp", "extra"}, {"mcp", "--other"}, {"mcp", "--role"},
+		{"source"}, {"source", "other"}, {"source", "add"}, {"source", "add", "a", "b"}, {"source", "add", "a", "--json"},
+		{"source", "list", "a"}, {"source", "show"}, {"source", "show", "a", "--ref", "b"},
+	} {
 		if err := run(context.Background(), args); err == nil {
 			t.Errorf("%q must be refused", args)
 		}

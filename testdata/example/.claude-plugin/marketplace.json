@@ -1,0 +1,9 @@
+{
+  "name": "garden",
+  "owner": { "name": "Garden Example" },
+  "metadata": { "description": "Help with a small vegetable garden", "pluginRoot": "./plugins" },
+  "plugins": [
+    { "name": "tools", "source": "tools", "description": "Care for the beds" },
+    { "name": "seeds", "source": "./plugins/seeds", "description": "Sow and harvest" }
+  ]
+}

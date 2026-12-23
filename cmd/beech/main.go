@@ -18,19 +18,26 @@ import (
 )
 
 const usage = `usage:
-  beech mcp [--role <name>]   MCP server on standard input and output`
+  beech mcp [--role <name>]                   MCP server on standard input and output
+  beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
+  beech source list [--json]                  the added marketplaces
+  beech source show <marketplace> [--json]    what a marketplace contains`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, os.Args[1:])
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "beech:", err)
+		// An error can quote a file name or a message of a Git server.
+		fmt.Fprintln(os.Stderr, "beech:", escapeLines(err.Error()))
 		os.Exit(1)
 	}
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "source" {
+		return runSource(ctx, args[1:])
+	}
 	if len(args) == 0 || args[0] != "mcp" {
 		return errors.New("unknown command\n" + usage)
 	}
