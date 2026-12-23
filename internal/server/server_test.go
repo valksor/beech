@@ -122,7 +122,7 @@ func serve(t *testing.T, caller catalog.Caller) *client {
 	outRead, outWrite := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(context.Background(), caller, &mcp.IOTransport{Reader: inRead, Writer: outWrite})
+		done <- Run(context.Background(), caller, inRead, outWrite)
 		_ = outWrite.Close() // reason: a pipe never fails to close
 	}()
 	out := make(chan response, 100)

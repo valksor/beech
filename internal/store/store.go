@@ -18,8 +18,10 @@ import (
 	"github.com/valksor/beech/internal/pkgformat"
 )
 
+// HomeEnv names the environment value that replaces the location of the home folder.
+const HomeEnv = "BEECH_HOME"
+
 const (
-	homeEnv      = "BEECH_HOME"
 	tempMark     = ".tmp-"
 	stateVersion = 1
 )
@@ -43,10 +45,10 @@ type Store struct{ dir string }
 
 // Open finds the home folder, BEECH_HOME or ~/.beech. It makes nothing.
 func Open() (Store, error) {
-	if dir, ok := os.LookupEnv(homeEnv); ok {
+	if dir, ok := os.LookupEnv(HomeEnv); ok {
 		// A relative or empty value would put the store into a project.
 		if !filepath.IsAbs(dir) {
-			return Store{}, fmt.Errorf("%s must be an absolute path, not %q", homeEnv, dir)
+			return Store{}, fmt.Errorf("%s must be an absolute path, not %q", HomeEnv, dir)
 		}
 		return Store{dir}, nil
 	}

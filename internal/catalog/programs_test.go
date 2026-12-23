@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -167,5 +169,59 @@ func TestRunLine(t *testing.T) {
 		if strings.Contains(text, RunHeader) != test.want {
 			t.Errorf("%s %s: %s", test.role, test.item, text)
 		}
+	}
+}
+
+// The line about programs names the tool only when the caller has it, and the home folder only when it was set.
+func TestRunLineNamesToolAndHome(t *testing.T) {
+	for name, home := range map[string]string{"set": "my beech", "not set": ""} {
+		t.Run(name, func(t *testing.T) {
+			testrepo.Isolate(t)
+			beech := filepath.Join(os.Getenv("HOME"), ".beech")
+			t.Setenv(store.HomeEnv, "")
+			if err := os.Unsetenv(store.HomeEnv); err != nil {
+				t.Fatal(err)
+			}
+			if home != "" {
+				beech = filepath.Join(os.Getenv("HOME"), home)
+				t.Setenv(store.HomeEnv, beech)
+			}
+			install(t, testrepo.Example(t))
+			dir := testrepo.Dir(t)
+			configure(t, beech, []config.Rule{{Name: "r", Global: true, Packages: []string{"seeds@garden"}}},
+				map[string]config.Role{"reader": {All: true}})
+
+			text := func(role string, tool bool) string {
+				t.Helper()
+				view := Resolve(Caller{Dir: dir, Role: role, RunTool: tool})
+				item, err := view.Find("seeds:harvest", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				text, err := view.Text(item, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return text
+			}
+			for _, tool := range []bool{true, false} {
+				got := text(scope.DefaultRole, tool)
+				_, line, found := strings.Cut(got, RunHeader)
+				line, _, _ = strings.Cut(line, "\n")
+				if !found || !strings.HasSuffix(line, "-- <command>") {
+					t.Fatalf("tool %v: %s", tool, got)
+				}
+				if strings.Contains(got, "use the Beech tool run. "+RunHeader) != tool {
+					t.Errorf("tool %v: %s", tool, got)
+				}
+				prefix := "BEECH_HOME='" + beech + "' "
+				if strings.HasPrefix(line, prefix) != (home != "") || strings.Contains(line, "BEECH_HOME") != (home != "") {
+					t.Errorf("home %q: %s", home, line)
+				}
+			}
+			if got := text("reader", true); strings.Contains(got, "Beech tool run") || strings.Contains(got, RunHeader) {
+				t.Errorf("without write: %s", got)
+			}
+		})
 	}
 }

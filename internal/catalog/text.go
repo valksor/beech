@@ -21,6 +21,9 @@ const maxFileBytes = 1 << 20
 // RunHeader starts the line of an item text that has the command for the programs of its package.
 const RunHeader = "Run a program of this package in your shell: "
 
+// runToolHint comes before RunHeader, so that the command stays the end of the line.
+const runToolHint = "If your shell is in a sandbox and the program must write, use the Beech tool run. "
+
 // Text is what an agent reads for an item: header lines, and the body with arguments and variables filled in.
 func (v View) Text(item Item, arguments string) (_ string, err error) {
 	root, err := os.OpenRoot(item.Root)
@@ -46,6 +49,9 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 		return "", err
 	}
 	if run != "" {
+		if v.runTool {
+			text.WriteString(runToolHint)
+		}
 		fmt.Fprintf(&text, "%s%s\n", RunHeader, run)
 	}
 	if item.Info.InlineShell {

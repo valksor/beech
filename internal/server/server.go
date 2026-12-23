@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -64,17 +65,36 @@ type session struct {
 	server      *mcp.Server
 	description string
 	prompts     map[string]prompt
+	runListed   bool
+	// ending is done when the server ends, so that its programs get only a short time.
+	ending context.Context
 }
 
 type prompt struct{ kind, description string }
 
-// Run serves the caller until the client or ctx ends. It contacts nothing and waits for nothing at startup,
-// and a broken file is a problem in the answers of the tools.
-func Run(ctx context.Context, caller catalog.Caller, transport mcp.Transport) error {
+// input tells when nothing more can be read, which means that the client is gone.
+type input struct {
+	io.ReadCloser
+	gone func()
+}
+
+func (i input) Read(p []byte) (int, error) {
+	n, err := i.ReadCloser.Read(p)
+	if err != nil {
+		i.gone()
+	}
+	return n, err
+}
+
+// Run serves the caller until the client or ctx ends, and returns after each program that it started has ended.
+// It contacts nothing and waits for nothing at startup, and a broken file is a problem in the answers of the tools.
+func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.WriteCloser) error {
 	// Read before the view, so that a change between the two is seen at the next look.
 	seen := watched(caller)
 	view := catalog.Resolve(caller)
-	s := &session{caller: caller, prompts: map[string]prompt{}}
+	ending, end := context.WithCancel(ctx)
+	defer end()
+	s := &session{caller: caller, prompts: map[string]prompt{}, ending: ending}
 	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, &mcp.ServerOptions{
 		Instructions: describe(view),
 		// A server that starts with no prompts can get some later.
@@ -110,7 +130,7 @@ func Run(ctx context.Context, caller catalog.Caller, transport mcp.Transport) er
 			}
 		}
 	}()
-	err := s.server.Run(ctx, transport)
+	err := s.server.Run(ctx, &mcp.IOTransport{Reader: input{in, end}, Writer: out})
 	cancel()
 	<-done
 	return err
@@ -146,8 +166,17 @@ func watched(caller catalog.Caller) files {
 	return result
 }
 
-// register changes the tool and the prompts only when they differ, because each change tells the client.
+// register changes the tools and the prompts only when they differ, because each change tells the client.
 func (s *session) register(view catalog.View) {
+	if listed := s.caller.RunTool && view.Write; listed != s.runListed {
+		s.runListed = listed
+		if listed {
+			// No read-only mark, so that the client asks as for each tool that writes.
+			mcp.AddTool(s.server, &mcp.Tool{Name: "run", Description: runDescription}, s.run)
+		} else {
+			s.server.RemoveTools("run")
+		}
+	}
 	if description := describe(view); description != s.description {
 		s.description = description
 		mcp.AddTool(s.server, &mcp.Tool{

@@ -11,15 +11,14 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/server"
 )
 
 const usage = `usage:
-  beech mcp [--role <name>]                   MCP server on standard input and output
+  beech mcp [--role <name>] [--run-tool]      MCP server on standard input and output, with --run-tool
+                                              also a tool that runs programs outside the client's sandbox
   beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
@@ -77,6 +76,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	role := flags.String("role", "", "")
+	runTool := flags.Bool("run-tool", false, "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
 	}
@@ -84,8 +84,21 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("unexpected argument %q\n%s", flags.Arg(0), usage)
 	}
 	var given *string
-	flags.Visit(func(*flag.Flag) { given = role })
-	err := server.Run(ctx, callerFrom(given), &mcp.StdioTransport{})
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "role" {
+			given = role
+		}
+	})
+	caller := callerFrom(given)
+	caller.RunTool = *runTool
+	// A write to a client that is gone must fail and not end Beech, which has programs to end.
+	broken := make(chan os.Signal, 1)
+	signal.Notify(broken, syscall.SIGPIPE)
+	defer signal.Stop(broken)
+	// A closed terminal sends SIGHUP, and programs in their own process groups do not get it.
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP)
+	defer stop()
+	err := server.Run(ctx, caller, os.Stdin, os.Stdout)
 	if ctx.Err() != nil {
 		return nil // a stop signal is the normal end
 	}

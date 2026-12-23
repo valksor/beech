@@ -35,16 +35,25 @@ func Executables(dir string, visit func(file string) error) error {
 	return nil
 }
 
-// Hold takes a shared lock that stays in the program which replaces this process, so a cleanup sees the use.
-func Hold(snapshot string) (err error) {
+// Share takes a shared lock of a snapshot, so a cleanup sees the use. Closing the file releases it.
+func Share(snapshot string) (*os.File, error) {
 	file, err := os.Open(filepath.Join(snapshot, snapshotFile))
 	if err != nil {
-		return fmt.Errorf("open the snapshot: %w", err)
+		return nil, fmt.Errorf("open the snapshot: %w", err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		return nil, errors.Join(fmt.Errorf("lock %s: %w", file.Name(), err), file.Close())
+	}
+	return file, nil
+}
+
+// Hold takes a shared lock that stays in the program which replaces this process.
+func Hold(snapshot string) (err error) {
+	file, err := Share(snapshot)
+	if err != nil {
+		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("lock %s: %w", file.Name(), err)
-	}
 	// The copy of the descriptor keeps the lock, and it has no close-on-exec mark.
 	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, file.Fd(), syscall.F_DUPFD, heldFrom); errno != 0 {
 		return fmt.Errorf("keep the lock of %s: %w", file.Name(), errno)

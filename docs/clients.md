@@ -12,7 +12,7 @@ Repeat the recording for a new client version, because these facts can change.
 | Environment of the MCP server | The client's environment and the `env` of the entry. The entry wins | A few basic variables and the `env` of the entry. A role from the host environment does not arrive |
 | Session ID in a tool call | No, only the call ID in `claudecode/toolUseId` | Yes, in `_meta`, with the call ID in `callId` |
 | Tool descriptions | Hidden behind the client's tool search, unless the tool has `anthropic/alwaysLoad` in `_meta` | Inside the client's own JavaScript mode with current models |
-| Tools without `readOnlyHint` | One at a time | Need an approval. With approvals set to `never`, they are refused |
+| Tools without `readOnlyHint` | One at a time | Need an approval. With approvals set to `never`, they are refused, unless the entry has `default_tools_approval_mode = "approve"` |
 | Tools with `readOnlyHint` | Run in parallel | Run in parallel |
 | Changed tool list | The client subscribes to it | The switch `mcp_tool_list_changed` is off by default |
 | Question to the person | Arrives in the terminal and at a host. Without either, the answer is `cancel` | Arrives in the terminal. With approvals set to `never`, the answer is `decline` |

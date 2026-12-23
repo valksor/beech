@@ -421,7 +421,7 @@ func TestRunRefusesTheCaller(t *testing.T) {
 	}
 }
 
-// The line of load, copied into a shell, runs a script of the package.
+// The line of load, copied into a shell that does not have BEECH_HOME, runs a script of the package.
 func TestRunLineOfLoad(t *testing.T) {
 	_, dir := sown(t, `{"writer":{"all":true,"write":true}}`)
 	script := filepath.Join(seeds(t, dir).Root, "scripts", "sow.sh")
@@ -441,13 +441,15 @@ func TestRunLineOfLoad(t *testing.T) {
 		}
 		_, after, found := strings.Cut(text, catalog.RunHeader)
 		line, _, _ := strings.Cut(after, "\n")
-		if !found || strings.Contains(line, "--role writer") != given || strings.Contains(line, "--role") != given ||
+		if !found || !strings.HasPrefix(line, "BEECH_HOME=") || strings.Contains(line, "--role writer") != given ||
+			strings.Contains(line, "--role") != given ||
 			!strings.HasSuffix(line, " run "+map[bool]string{true: "--role writer "}[given]+"--project "+dir+" 'seeds@garden' -- <command>") {
 			t.Fatalf("given %v: %q in\n%s", given, line, text)
 		}
 		run := command(t) // for its environment
+		bare := slices.DeleteFunc(run.Env, func(entry string) bool { return strings.HasPrefix(entry, "BEECH_HOME=") })
 		shell := exec.Command("sh", "-c", strings.Replace(line, "<command>", `"$SCRIPT" 50`, 1))
-		shell.Dir, shell.Env = t.TempDir(), append(run.Env, "SCRIPT="+script)
+		shell.Dir, shell.Env = t.TempDir(), append(bare, "SCRIPT="+script)
 		output, err := shell.CombinedOutput()
 		if err != nil || string(output) != "2 rows\nleave 25 cm between rows\n" {
 			t.Errorf("given %v: %v: %s", given, err, output)

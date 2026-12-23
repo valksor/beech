@@ -462,12 +462,12 @@ func TestMalformedState(t *testing.T) {
 func TestHomeMustBeAbsolute(t *testing.T) {
 	testrepo.Isolate(t)
 	for _, value := range []string{"", "beech", "./beech"} {
-		t.Setenv(homeEnv, value)
+		t.Setenv(HomeEnv, value)
 		if _, err := Open(); err == nil {
 			t.Errorf("%q must be refused", value)
 		}
 	}
-	if err := os.Unsetenv(homeEnv); err != nil {
+	if err := os.Unsetenv(HomeEnv); err != nil {
 		t.Fatal(err)
 	}
 	// HOME is a temporary folder here.

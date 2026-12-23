@@ -88,5 +88,10 @@ func (v View) runLine(item Item) (string, error) {
 		words = append(words, "--role", shellWord(v.Role))
 	}
 	words = append(words, "--project", shellWord(v.Directory))
-	return strings.Join(append(words, shellWord(item.PackageName()), "--", "<command>"), " "), nil
+	line := strings.Join(append(words, shellWord(item.PackageName()), "--", "<command>"), " ")
+	// An entry can set it for the server only, and the shell of the agent would then use another store.
+	if _, set := os.LookupEnv(store.HomeEnv); set {
+		line = store.HomeEnv + "=" + shellWord(v.Home) + " " + line
+	}
+	return line, nil
 }

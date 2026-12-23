@@ -22,6 +22,8 @@ type Caller struct {
 	RoleErr error
 	// RoleGiven means that the caller named the role, and did not get the default one.
 	RoleGiven bool
+	// RunTool means that the caller has the tool that runs programs.
+	RunTool bool
 }
 
 const personOnly = "only a person may run it"
@@ -67,8 +69,8 @@ type View struct {
 	// RuntimeProblems are wrong runtime links, and versions below their minimum.
 	RuntimeProblems []string
 
-	packages  map[string]installed
-	roleGiven bool
+	packages           map[string]installed
+	roleGiven, runTool bool
 }
 
 type installed struct {
@@ -88,7 +90,7 @@ type resolution struct {
 
 // Resolve reads the files again on each call, so a change applies at once.
 func Resolve(caller Caller) View {
-	view := View{Directory: caller.Dir, Role: caller.Role, roleGiven: caller.RoleGiven}
+	view := View{Directory: caller.Dir, Role: caller.Role, roleGiven: caller.RoleGiven, runTool: caller.RunTool}
 	problem := func(err error) {
 		if err != nil {
 			view.Problems = append(view.Problems, err.Error())
@@ -147,8 +149,8 @@ func Resolve(caller Caller) View {
 	var matching []config.Rule
 	if location.Dir != "" {
 		for _, rule := range settings.Rules {
-			if rule.Global || contains(rule.Directory, location.Dir) ||
-				(location.MainDir != "" && contains(rule.Directory, location.MainDir)) {
+			if rule.Global || Contains(rule.Directory, location.Dir) ||
+				(location.MainDir != "" && Contains(rule.Directory, location.MainDir)) {
 				matching = append(matching, rule)
 				view.Rules = append(view.Rules, rule.Name)
 			}
@@ -216,8 +218,8 @@ func (r *resolution) byRules(key, ref string) string {
 	return ""
 }
 
-// contains compares each parent as a folder and not as text, so links and letter case cannot mislead.
-func contains(dir, path string) bool {
+// Contains compares each parent as a folder and not as text, so links and letter case cannot mislead.
+func Contains(dir, path string) bool {
 	for {
 		if scope.SameDir(dir, path) {
 			return true
