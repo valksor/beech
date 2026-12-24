@@ -11,12 +11,41 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
+type unattendedKey struct{}
+
+type unattended struct{ git, path string }
+
+// Unattended marks work that no person watches. Git is then the program git, finds its helpers in path,
+// asks nothing, and ends together with all that it started when ctx ends.
+func Unattended(ctx context.Context, git, path string) context.Context {
+	return context.WithValue(ctx, unattendedKey{}, unattended{git, path})
+}
+
+// silence takes from a Git command each way to ask a person.
+func (u unattended) silence(command *exec.Cmd) {
+	// An empty askpass also wins over the settings core.askPass and SSH_ASKPASS.
+	command.Env = append(command.Env, "PATH="+u.path, "GIT_ASKPASS=", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never",
+		"GCM_INTERACTIVE=never")
+	// A new session has no terminal to ask on, and one group to end. SSH would else stay after Git.
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
+	// The folder of the client can be gone, and a relative entry of its settings must not mean the project.
+	command.Dir = "/"
+}
+
 // gitCommand runs the system Git with the user's configuration, for its SSH and credential settings.
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
-	command := exec.CommandContext(ctx, "git", append([]string{
+	program := "git"
+	how, unwatched := ctx.Value(unattendedKey{}).(unattended)
+	if unwatched {
+		program = how.git
+		args = append([]string{"-c", "credential.interactive=false"}, args...)
+	}
+	command := exec.CommandContext(ctx, program, append([]string{
 		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
 		"-c", "protocol.ssh.allow=always", "-c", "protocol.file.allow=always",
 		"-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
@@ -29,11 +58,17 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	// The list also wins over a protocol setting in the user's configuration.
 	command.Env = append(command.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh:file")
 	command.WaitDelay = 5 * time.Second
+	if unwatched {
+		how.silence(command)
+	}
 	return command
 }
 
 func runGit(ctx context.Context, args ...string) (string, error) {
-	command := gitCommand(ctx, args...)
+	return output(gitCommand(ctx, args...))
+}
+
+func output(command *exec.Cmd) (string, error) {
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
@@ -50,9 +85,17 @@ func fetch(ctx context.Context, dir, address, ref string) (string, error) {
 	if _, err := runGit(ctx, "init", "--quiet", "--bare", "--template=", dir); err != nil {
 		return "", fmt.Errorf("make a temporary repository: %w", err)
 	}
-	_, err := runGit(ctx, "--git-dir="+dir, "fetch", "--quiet", "--depth=1", "--no-tags",
+	command := gitCommand(ctx, "--git-dir="+dir, "fetch", "--quiet", "--depth=1", "--no-tags",
 		"--no-recurse-submodules", "--", address, ref)
-	if err != nil {
+	if _, unwatched := ctx.Value(unattendedKey{}).(unattended); unwatched {
+		ssh, err := runGit(ctx, "--git-dir="+dir, "config", "--default", "ssh", "--get", "core.sshCommand")
+		if err != nil {
+			return "", fmt.Errorf("read the SSH setting of Git: %w", err)
+		}
+		// Batch mode stops each question of SSH: passwords, passphrases and unknown host keys.
+		command.Env = append(command.Env, "GIT_SSH_COMMAND="+ssh+" -o BatchMode=yes")
+	}
+	if _, err := output(command); err != nil {
 		return "", fmt.Errorf("fetch %q from %q: %w", ref, address, err)
 	}
 	commit, err := runGit(ctx, "--git-dir="+dir, "rev-parse", "--verify", "FETCH_HEAD^{commit}")

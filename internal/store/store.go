@@ -36,6 +36,14 @@ type Source struct {
 	Active  string `json:"active"` // snapshot ID
 	// Previous is the snapshot that was active before, for a rollback.
 	Previous string `json:"previous,omitempty"`
+	// Follow means that a check applies new commits, and Paused that a rollback stopped it for now.
+	Follow    bool      `json:"follow,omitzero"`
+	Paused    bool      `json:"paused,omitzero"`
+	LastCheck time.Time `json:"last_check,omitzero"`
+	LastError string    `json:"last_error,omitempty"`
+	Waiting   *Waiting  `json:"waiting,omitzero"`
+	// Applied are the last changes of the active snapshot.
+	Applied []Change `json:"applied,omitzero"`
 }
 
 type state struct {
@@ -186,12 +194,14 @@ func conflict(current state, name string) error {
 	return nil
 }
 
-// Candidate is a fetched snapshot that waits for a person's answer. It is outside the home folder.
+// Candidate is a fetched snapshot that waits for a person's answer. It is outside the store.
 type Candidate struct {
 	Snapshot Snapshot
 	// Before is the source as it was at the fetch, or nil for a new one.
 	Before *Source
 	temp   string
+	// followed means that a check fetched it.
+	followed bool
 }
 
 func (c *Candidate) repo() string { return filepath.Join(c.temp, "repo") }
@@ -205,7 +215,7 @@ func (s Store) Prepare(ctx context.Context, address, ref string) (*Candidate, er
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := fetchCandidate(ctx, address, ref)
+	candidate, err := s.fetchCandidate(ctx, address, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +231,7 @@ func (s Store) PrepareUpdate(ctx context.Context, name string) (*Candidate, erro
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := fetchCandidate(ctx, source.Address, source.Ref)
+	candidate, err := s.fetchCandidate(ctx, source.Address, source.Ref)
 	if err != nil {
 		return nil, err
 	}
@@ -233,13 +243,34 @@ func (s Store) PrepareUpdate(ctx context.Context, name string) (*Candidate, erro
 	return candidate, nil
 }
 
-func fetchCandidate(ctx context.Context, address, ref string) (_ *Candidate, err error) {
+// fetchFolder makes the folder of one candidate in the home folder, because a sandboxed agent can write the temporary
+// one and plant settings for Git there. Before the first change there is no home folder, and a "no" must make none.
+func (s Store) fetchFolder() (string, error) {
+	parent := ""
+	if _, err := os.Stat(s.dir); err == nil {
+		parent = s.fetches()
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return "", fmt.Errorf("make %s: %w", parent, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("find %s: %w", s.dir, err)
+	}
+	temp, err := os.MkdirTemp(parent, "beech-")
+	if err != nil {
+		return "", fmt.Errorf("make a temporary folder: %w", err)
+	}
+	return temp, nil
+}
+
+func (s Store) fetches() string { return filepath.Join(s.dir, "fetch") }
+
+func (s Store) fetchCandidate(ctx context.Context, address, ref string) (_ *Candidate, err error) {
 	if err := errors.Join(checkAddress(address), checkRef(ref)); err != nil {
 		return nil, err
 	}
-	temp, err := os.MkdirTemp("", "beech-")
+	temp, err := s.fetchFolder()
 	if err != nil {
-		return nil, fmt.Errorf("make a temporary folder: %w", err)
+		return nil, err
 	}
 	candidate := &Candidate{temp: temp}
 	defer func() {
@@ -268,7 +299,7 @@ var errChanged = errors.New("the source changed while you answered: nothing chan
 // unchanged returns the state, if it still has the source as a person saw it.
 func (s Store) unchanged(name string, seen Source) (state, error) {
 	current, err := s.state()
-	if err == nil && current.Marketplaces[name] != seen {
+	if err == nil && current.Marketplaces[name].choice() != seen.choice() {
 		err = errChanged
 	}
 	return current, err
@@ -298,9 +329,16 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 	if err := rebuild(ctx, candidate, dir); err != nil {
 		return err
 	}
-	next := Source{Address: approved.Source, Ref: approved.Ref, Active: approved.ID}
+	// The state of now, which can have a newer check than the one that was seen.
+	next := current.Marketplaces[name]
+	next.Address, next.Ref, next.Active = approved.Source, approved.Ref, approved.ID
+	next.Waiting, next.LastError = nil, ""
+	kind := changeAdd
 	if before != nil {
-		next.Previous = before.Active
+		next.Previous, kind = before.Active, changeUpdate
+		if candidate.followed {
+			kind = changeFollow
+		}
 		// Before the write: a snapshot that is no longer named must not look old.
 		if dropped := before.Previous; dropped != "" && dropped != approved.ID {
 			if err := stamp(filepath.Join(dir, dropped), now()); err != nil {
@@ -308,6 +346,7 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 			}
 		}
 	}
+	next.record(kind, approved.Commits[0].Commit)
 	current.Marketplaces[name] = next
 	return WriteJSON(s.stateFile(), current)
 }
@@ -389,27 +428,23 @@ func whole(stored, built, want string) bool {
 }
 
 // Rollback makes the previous snapshot active and the active one previous. seen is the source that a person saw.
-func (s Store) Rollback(ctx context.Context, name string, seen Source) (err error) {
-	unlock, err := s.Lock(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-
-	current, err := s.unchanged(name, seen)
-	if err != nil {
-		return err
-	}
-	if seen.Previous == "" {
-		return errNoPrevious(name)
-	}
-	if _, err := os.Stat(filepath.Join(s.marketDir(name), seen.Previous, snapshotFile)); err != nil {
-		return fmt.Errorf("find the previous snapshot: %w", err)
-	}
-	next := seen
-	next.Active, next.Previous = seen.Previous, seen.Active
-	current.Marketplaces[name] = next
-	return WriteJSON(s.stateFile(), current)
+func (s Store) Rollback(ctx context.Context, name string, seen Source) error {
+	return s.change(ctx, name, seen, func(source *Source) error {
+		if source.Previous == "" {
+			return errNoPrevious(name)
+		}
+		earlier := *source
+		earlier.Active = source.Previous
+		previous, err := s.Snapshot(name, earlier)
+		if err != nil {
+			return fmt.Errorf("read the previous snapshot: %w", err)
+		}
+		source.Active, source.Previous = source.Previous, source.Active
+		// A followed source would apply the commit again. What waited was compared with the other snapshot.
+		source.Paused, source.Waiting = source.Follow, nil
+		source.record(changeRollback, previous.Commits[0].Commit)
+		return nil
+	})
 }
 
 func errNoPrevious(name string) error {

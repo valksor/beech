@@ -19,11 +19,13 @@ const ClaudeProjectFile = "beech.json"
 const (
 	// keepFor is how long an unused snapshot, and the folder of a missing project, stay.
 	keepFor = 7 * 24 * time.Hour
+	// keepFetch is how long a fetched candidate can wait for an answer before it counts as left by a crash.
+	keepFetch = 24 * time.Hour
 	// missingFile marks since when the project of a Claude-shaped folder is away.
 	missingFile = "beech.missing"
 )
 
-// now is the time of the cleanup. A test sets it.
+// now is the time of the cleanup, of a check and of a recorded change. A test sets it.
 var now = time.Now
 
 // Cleanup removes unused snapshots and the Claude folders of projects that are gone. It keeps what a program holds.
@@ -38,7 +40,28 @@ func (s Store) Cleanup(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	return errors.Join(s.cleanStore(current), s.cleanClaude())
+	return errors.Join(s.cleanStore(current), s.cleanClaude(), s.cleanFetches())
+}
+
+// cleanFetches removes what a crash left. A newer folder can still wait for the answer of a person.
+func (s Store) cleanFetches() error {
+	names, err := folders(s.fetches())
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, name := range names {
+		dir := filepath.Join(s.fetches(), name)
+		info, err := os.Stat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist): // reason: its process has just removed it
+		case err != nil:
+			failed = append(failed, err)
+		case now().Sub(info.ModTime()) >= keepFetch:
+			failed = append(failed, removeAll(dir))
+		}
+	}
+	return errors.Join(failed...)
 }
 
 func (s Store) cleanStore(current state) error {

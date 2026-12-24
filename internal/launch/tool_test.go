@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +138,14 @@ func TestRunLeavesOutTmp(t *testing.T) {
 	}
 	if got[0] != "PATH="+bin {
 		t.Errorf("%q", got[0])
+	}
+}
+
+// A program that Beech starts on its own always finds the system folders, also with a client that has none.
+func TestUnattendedPath(t *testing.T) {
+	project := testrepo.Dir(t)
+	got := filepath.SplitList(UnattendedPath([]string{"PATH=" + project}, project, ""))
+	if !slices.Equal(got, systemDirs) {
+		t.Errorf("%q", got)
 	}
 }

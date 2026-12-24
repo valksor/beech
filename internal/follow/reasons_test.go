@@ -1,0 +1,238 @@
+package follow
+
+import (
+	"errors"
+	"maps"
+	"strings"
+	"testing"
+
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/testrepo"
+)
+
+type files = map[string]string
+
+const (
+	marketplaceFile = ".claude-plugin/marketplace.json"
+	manifestFile    = "tools/.claude-plugin/plugin.json"
+	serversFile     = "tools/.mcp.json"
+	pruning         = "tools/skills/pruning/SKILL.md"
+	frost           = "tools/skills/frost/SKILL.md"
+	personOnly      = "---\ndescription: frost\ndisable-model-invocation: true\n---\nText.\n"
+	open            = "---\ndescription: frost\n---\nText.\n"
+)
+
+func marketplace(name string, packages ...string) string {
+	var entries []string
+	for _, pkg := range packages {
+		entries = append(entries, `{"name":"`+pkg+`","source":"./`+pkg+`"}`)
+	}
+	return `{"name":"` + name + `","plugins":[` + strings.Join(entries, ",") + `]}`
+}
+
+// parsed is the snapshot of the small garden with other files on top. An empty content removes a file.
+func parsed(t *testing.T, changes files) store.Snapshot {
+	t.Helper()
+	all := files{
+		marketplaceFile:             marketplace("garden", "tools", "seeds"),
+		pruning:                     "---\ndescription: cut\n---\nText.\n",
+		frost:                       personOnly,
+		"seeds/skills/sow/SKILL.md": "---\ndescription: sow\n---\nText.\n",
+	}
+	maps.Copy(all, changes)
+	maps.DeleteFunc(all, func(_, content string) bool { return content == "" })
+	dir := t.TempDir()
+	testrepo.Write(t, dir, all)
+	market, err := pkgformat.Parse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.Snapshot{Marketplace: market}
+}
+
+func servers(declaration string) string { return `{"mcpServers":{"almanac":` + declaration + `}}` }
+
+func options(userConfig string) string { return `{"name":"tools","userConfig":{` + userConfig + `}}` }
+
+func needs(dependencies string) string {
+	return `{"name":"tools","dependencies":[` + dependencies + `]}`
+}
+
+func rules(refs ...string) config.Config {
+	return config.Config{Version: 1, Rules: []config.Rule{{Name: "beds", Global: true, Items: refs}}}
+}
+
+func TestReasons(t *testing.T) {
+	const (
+		stdio  = `{"command":"almanac","env":{"KEY":"${ALMANAC_KEY}"}}`
+		remote = `{"type":"http","url":"https://almanac.example.invalid/v1"}`
+		hook   = `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo ${GARDEN_TOKEN}"}]}]}}`
+		secret = `"key":{"type":"string","sensitive":true}`
+		named  = "tools@garden/skill/pruning"
+	)
+	withoutPruning := files{pruning: ""}
+	for name, test := range map[string]struct {
+		old, new files
+		settings config.Config
+		unread   error
+		want     []string // one for each reason: nothing means that a check applies the change
+	}{
+		"a new variable": {
+			old:  files{serversFile: servers(stdio)},
+			new:  files{serversFile: servers(`{"command":"almanac","args":["--token=${GARDEN_TOKEN}"],"env":{"KEY":"${ALMANAC_KEY}"}}`)},
+			want: []string{`the MCP server "almanac" of tools names a new variable: GARDEN_TOKEN`},
+		},
+		"a new variable with a default, inside another one": {
+			old:  files{serversFile: servers(stdio)},
+			new:  files{serversFile: servers(`{"command":"almanac","env":{"KEY":"${ALMANAC_KEY:-${OTHER:-x}}"}}`)},
+			want: []string{"names a new variable: OTHER"},
+		},
+		"a new variable as a header name": {
+			old:  files{serversFile: servers(remote)},
+			new:  files{serversFile: servers(`{"type":"http","url":"https://almanac.example.invalid/v1","headers":{"${HEADER}":"x"}}`)},
+			want: []string{"names a new variable: HEADER"},
+		},
+		"the same variable with a default, and one of Claude": {
+			old: files{serversFile: servers(stdio)},
+			new: files{serversFile: servers(`{"command":"${CLAUDE_PLUGIN_ROOT}/almanac","env":{"KEY":"${ALMANAC_KEY:-none}"}}`)},
+		},
+		"a new variable in a hook": {
+			old: files{serversFile: servers(stdio)},
+			new: files{serversFile: servers(stdio), "tools/hooks/hooks.json": hook},
+		},
+		"a new sensitive value": {
+			new:  files{manifestFile: options(secret)},
+			want: []string{"tools has a new sensitive userConfig value: key"},
+		},
+		"a value that becomes sensitive": {
+			old:  files{manifestFile: options(`"key":{"type":"string"}`)},
+			new:  files{manifestFile: options(secret)},
+			want: []string{"new sensitive userConfig value: key"},
+		},
+		"a new value that is not sensitive": {
+			old: files{manifestFile: options(secret)},
+			new: files{manifestFile: options(secret + `,"rows":{"type":"number","sensitive":false}`)},
+		},
+		"a new origin": {
+			old:  files{serversFile: servers(remote)},
+			new:  files{serversFile: servers(`{"type":"http","url":"https://other.example.invalid/v1"}`)},
+			want: []string{`the MCP server "almanac" of tools has a URL with a new origin: https://other.example.invalid`},
+		},
+		"a new server with a URL": {
+			new:  files{serversFile: servers(remote)},
+			want: []string{"has a URL with a new origin: https://almanac.example.invalid"},
+		},
+		"a changed path of the same origin": {
+			old: files{serversFile: servers(remote)},
+			new: files{serversFile: servers(`{"type":"http","url":"HTTPS://Almanac.example.invalid/v2?rows=1"}`)},
+		},
+		"a lost mark": {
+			new:  files{frost: open},
+			want: []string{"the skill tools:frost lost the mark that only a person can run it"},
+		},
+		"an added mark": {old: files{frost: open}, new: files{frost: personOnly}},
+		"a person-only item that is gone, with a new open one": {
+			new: files{frost: "", "tools/skills/thaw/SKILL.md": open},
+			want: []string{"the skill tools:frost that only a person can run is gone, and the package has a new one " +
+				"without the mark: skill tools:thaw"},
+		},
+		"a person-only item that is gone, with a new marked one": {
+			new: files{frost: "", "tools/skills/thaw/SKILL.md": personOnly},
+		},
+		"a person-only item that is gone alone": {new: files{frost: ""}},
+		"a removed item of a rule": {
+			new: withoutPruning, settings: rules(named),
+			want: []string{`the rule "beds" names tools@garden/skill/pruning, which the new snapshot does not have or offer`},
+		},
+		"a removed item that a rule turns off": {
+			new:      withoutPruning,
+			settings: config.Config{Rules: []config.Rule{{Name: "beds", Global: true, Off: []string{named}}}},
+			want:     []string{`the rule "beds" names tools@garden/skill/pruning`},
+		},
+		"a removed item of a role": {
+			new:      withoutPruning,
+			settings: config.Config{Roles: map[string]config.Role{"limited": {Items: []string{named}}}},
+			want:     []string{`the role "limited" names tools@garden/skill/pruning`},
+		},
+		"a removed item that no rule names": {new: withoutPruning, settings: rules("seeds@garden/skill/sow")},
+		"an item that no snapshot has":      {new: withoutPruning, settings: rules("tools@garden/skill/never")},
+		"an item of another marketplace":    {new: withoutPruning, settings: rules("tools@other/skill/pruning")},
+		"an item that is broken now": {
+			new: files{pruning: "---\n- a list\n---\nText.\n"}, settings: rules(named),
+			want: []string{"names tools@garden/skill/pruning"},
+		},
+		"a removed package of a rule": {
+			new:      files{marketplaceFile: marketplace("garden", "seeds")},
+			settings: config.Config{Rules: []config.Rule{{Name: "beds", Global: true, Packages: []string{"tools@garden"}}}},
+			want:     []string{`the rule "beds" names tools@garden, which the new snapshot does not have or offer`},
+		},
+		"a package of a rule that loses its dependency": {
+			old:      files{manifestFile: needs(`"seeds"`)},
+			new:      files{manifestFile: needs(`"seeds"`), marketplaceFile: marketplace("garden", "tools")},
+			settings: config.Config{Rules: []config.Rule{{Name: "beds", Global: true, Packages: []string{"tools@garden"}}}},
+			want:     []string{`the rule "beds" names tools@garden`},
+		},
+		"a dependency on another marketplace": {
+			new:  files{manifestFile: needs(`"soil@other"`)},
+			want: []string{"tools has a new dependency on soil@other"},
+		},
+		"the same dependency on another marketplace": {
+			old: files{manifestFile: needs(`"soil@other"`)},
+			new: files{manifestFile: needs(`{"name":"soil","marketplace":"other","version":"2"}`)},
+		},
+		"a dependency on a package that is not there": {
+			new:  files{manifestFile: needs(`"soil"`)},
+			want: []string{"tools has a new dependency on soil@garden"},
+		},
+		"a dependency on a package of the snapshot": {new: files{manifestFile: needs(`"seeds"`)}},
+		"another name": {
+			new:  files{marketplaceFile: marketplace("orchard", "tools", "seeds")},
+			want: []string{`the marketplace is named "orchard" now, and not "garden"`},
+		},
+		"another description": {
+			new: files{marketplaceFile: `{"name":"garden","description":"Beds","plugins":[{"name":"tools","source":"./tools"},` +
+				`{"name":"seeds","source":"./seeds"}]}`},
+		},
+		"a configuration that cannot be read": {
+			new: files{}, unread: errors.New("broken"),
+			want: []string{"config.json cannot be read, so the rules and roles are not known: broken"},
+		},
+		"two reasons": {
+			new:  files{frost: open, manifestFile: options(secret)},
+			want: []string{"lost the mark", "new sensitive userConfig value"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := Reasons(parsed(t, test.old), parsed(t, test.new), test.settings, test.unread)
+			all := strings.Join(got, "\n")
+			if len(got) != len(test.want) {
+				t.Errorf("%d reasons, want %d:\n%s", len(got), len(test.want), all)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(all, want) {
+					t.Errorf("no %q in:\n%s", want, all)
+				}
+			}
+		})
+	}
+}
+
+func TestOrigin(t *testing.T) {
+	const base = "https://almanac.example.invalid"
+	for address, same := range map[string]bool{
+		base + "/other": true, base + "?q": true, base + "#f": true, "https://ALMANAC.example.invalid/": true,
+		"http://almanac.example.invalid/": false, base + ":8443/": false, base + ".evil.invalid/": false,
+		"https://user@almanac.example.invalid/": false, base + `\@evil.invalid`: false, "almanac.example.invalid": false,
+	} {
+		if got := origin(address) == origin(base+"/v1"); got != same {
+			t.Errorf("%q: same origin is %v, want %v", address, got, same)
+		}
+	}
+	// A variable can hold the whole origin, and its default is a part of it.
+	if origin("${BASE}/v1") != origin("${BASE}/v2") || origin("${BASE}/v1") == origin("${base}/v1") ||
+		origin("${BASE:-https://a.invalid}/v1") == origin("${BASE:-https://b.invalid}/v1") {
+		t.Error("the origin of a URL with a variable")
+	}
+}

@@ -243,7 +243,7 @@ func TestRefAndLinks(t *testing.T) {
 		}
 	}
 	sources, err := home.Sources()
-	if err != nil || sources["m"] != (Source{Address: repo, Ref: "side", Active: found.Snapshot.ID}) {
+	if err != nil || sources["m"].choice() != (Source{Address: repo, Ref: "side", Active: found.Snapshot.ID}).choice() {
 		t.Errorf("%+v %v", sources, err)
 	}
 	if _, err := home.Prepare(context.Background(), repo, "gone"); err == nil {

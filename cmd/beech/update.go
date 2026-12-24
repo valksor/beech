@@ -23,8 +23,14 @@ func updateSource(ctx context.Context, name string) (err error) {
 	if err != nil {
 		return err
 	}
+	source, err := home.Source(name)
+	if err != nil {
+		return err
+	}
 	candidate, err := home.PrepareUpdate(ctx, name)
 	if err != nil {
+		// A new name is a reason that a check can find, and this command cannot show the commit of it.
+		printWaiting(os.Stdout, source)
 		return err
 	}
 	defer func() { err = errors.Join(err, candidate.Close()) }()
@@ -53,6 +59,7 @@ func updateSource(ctx context.Context, name string) (err error) {
 	if err := summarize(os.Stdout, home, old, candidate.Snapshot); err != nil {
 		return err
 	}
+	printWaiting(os.Stdout, before)
 	if err := confirm(ctx, "Type yes to approve and activate this snapshot: "); err != nil {
 		return err
 	}
@@ -86,6 +93,10 @@ func rollbackSource(ctx context.Context, name string) error {
 	if err := summarize(os.Stdout, home, active, previous); err != nil {
 		return err
 	}
+	if source.Follow {
+		line(os.Stdout, "")
+		line(os.Stdout, "The marketplace is followed. A yes also pauses that, until \"beech source follow %s\".", name)
+	}
 	if err := confirm(ctx, "Type yes to go back to the previous snapshot: "); err != nil {
 		return err
 	}
@@ -94,6 +105,64 @@ func rollbackSource(ctx context.Context, name string) error {
 	}
 	line(os.Stdout, "Rolled back the marketplace %s.", name)
 	cleanup(ctx, home)
+	return nil
+}
+
+// printWaiting shows why a check did not apply a commit.
+func printWaiting(out io.Writer, source store.Source) {
+	if source.Waiting == nil {
+		return
+	}
+	line(out, "")
+	line(out, "A check did not apply commit %s without your approval, because:", source.Waiting.Commit)
+	for _, reason := range source.Waiting.Reasons {
+		line(out, "  %s", reason)
+	}
+}
+
+func followSource(ctx context.Context, name string, follow bool) error {
+	if err := requireTerminal(); err != nil {
+		return err
+	}
+	home, err := store.Open()
+	if err != nil {
+		return err
+	}
+	source, err := home.Source(name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case follow && source.Follow && !source.Paused:
+		line(os.Stdout, "The marketplace %s is followed already.", name)
+		return nil
+	case !follow && !source.Follow:
+		line(os.Stdout, "The marketplace %s is not followed.", name)
+		return nil
+	}
+	ref := ""
+	if source.Ref != "" {
+		ref = ", ref " + source.Ref
+	}
+	line(os.Stdout, "Marketplace %s, source %s%s", name, source.Address, ref)
+	question, done := "Type yes to stop following it: ", "No longer following the marketplace %s."
+	if follow {
+		line(os.Stdout, "A followed marketplace is updated in the background, while \"beech mcp\" runs.")
+		line(os.Stdout, "Each person who can push to the source can change code that runs with your permissions, "+
+			"without your approval.")
+		if source.Paused {
+			line(os.Stdout, "It is paused after a rollback. A yes resumes it, and the next check can apply "+
+				"the commit that you rolled back from.")
+		}
+		question, done = "Type yes to follow this marketplace: ", "Following the marketplace %s."
+	}
+	if err := confirm(ctx, question); err != nil {
+		return err
+	}
+	if err := home.SetFollow(ctx, name, source, follow); err != nil {
+		return err
+	}
+	line(os.Stdout, done, name)
 	return nil
 }
 

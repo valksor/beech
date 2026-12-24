@@ -168,6 +168,12 @@ func folderBelow(project, name string) (string, error) {
 	return resolved, nil
 }
 
+// UnattendedPath is the PATH of what Beech starts on its own: what trustedPath keeps of the client, and the system.
+func UnattendedPath(client []string, project, mainDirectory string) string {
+	trusted := strings.TrimPrefix(trustedPath(client, project, mainDirectory)[0], "PATH=")
+	return strings.Join(append(filepath.SplitList(trusted), systemDirs...), string(filepath.ListSeparator))
+}
+
 // trustedPath drops what a sandboxed agent can write, and resolves links so that none can move after the check.
 func trustedPath(client []string, project, mainDirectory string) []string {
 	value := func(name string) string {

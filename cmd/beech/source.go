@@ -11,7 +11,9 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
@@ -35,7 +37,7 @@ func runSource(ctx context.Context, args []string) error {
 	case "show":
 		flags.BoolVar(&asJSON, "json", false, "")
 		want = 1
-	case "update", "rollback", "remove":
+	case "update", "rollback", "remove", "follow", "unfollow":
 		want = 1
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -53,6 +55,10 @@ func runSource(ctx context.Context, args []string) error {
 		return rollbackSource(ctx, values[0])
 	case "remove":
 		return removeSource(ctx, values[0])
+	case "follow":
+		return followSource(ctx, values[0], true)
+	case "unfollow":
+		return followSource(ctx, values[0], false)
 	}
 	home, err := store.Open()
 	if err != nil {
@@ -67,7 +73,13 @@ func runSource(ctx context.Context, args []string) error {
 type shownSource struct {
 	store.Snapshot
 	// Previous is the snapshot that a rollback goes back to.
-	Previous string `json:"previous,omitempty"`
+	Previous  string         `json:"previous,omitempty"`
+	Follow    bool           `json:"follow,omitzero"`
+	Paused    bool           `json:"paused,omitzero"`
+	LastCheck time.Time      `json:"last_check,omitzero"`
+	LastError string         `json:"last_error,omitempty"`
+	Waiting   *store.Waiting `json:"waiting,omitzero"`
+	Applied   []store.Change `json:"applied,omitzero"`
 }
 
 func showSource(out io.Writer, home store.Store, name string, asJSON bool) error {
@@ -80,12 +92,22 @@ func showSource(out io.Writer, home store.Store, name string, asJSON bool) error
 		return err
 	}
 	if asJSON {
-		return printJSON(out, shownSource{snapshot, source.Previous})
+		return printJSON(out, shownSource{
+			Snapshot: snapshot, Previous: source.Previous, Follow: source.Follow, Paused: source.Paused,
+			LastCheck: source.LastCheck, LastError: source.LastError, Waiting: source.Waiting, Applied: source.Applied,
+		})
 	}
 	describe(out, snapshot)
 	if source.Previous != "" {
 		line(out, "")
 		line(out, "Previous snapshot: %s", source.Previous)
+	}
+	if source.Follow {
+		line(out, "")
+		line(out, "Followed: a new commit is applied without your approval, except when it needs one.")
+	}
+	for _, note := range catalog.SourceNotes(name, source) {
+		line(out, "%s", note)
 	}
 	return nil
 }
@@ -193,7 +215,13 @@ func listSources(out io.Writer, home store.Store, asJSON bool) error {
 		if source.Previous != "" {
 			ref += "  previous " + source.Previous
 		}
+		if source.Follow {
+			ref += "  followed"
+		}
 		line(out, "%s  %s  %s%s", source.Marketplace, source.Active, source.Address, ref)
+		for _, note := range catalog.SourceNotes(source.Marketplace, source.Source) {
+			line(out, "  %s", note)
+		}
 	}
 	return nil
 }

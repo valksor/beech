@@ -302,7 +302,7 @@ func TestUpdateShowsEachChange(t *testing.T) {
 		t.Error("a rollback must bring the old version back")
 	}
 	yes(t, "source", "rollback", "m")
-	if got := sourceOf(t, "m"); got != second {
+	if got := sourceOf(t, "m"); got.Active != second.Active || got.Previous != second.Previous {
 		t.Errorf("%+v", got)
 	}
 }

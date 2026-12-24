@@ -147,6 +147,9 @@ func Resolve(caller Caller) View {
 	}
 	r.apply(matching)
 	view.Notes = r.notes(matching, role)
+	for _, market := range slices.Sorted(maps.Keys(sources)) {
+		view.Notes = append(view.Notes, SourceNotes(market, sources[market])...)
+	}
 
 	for _, key := range slices.Sorted(maps.Keys(r.packages)) {
 		entry := r.packages[key]

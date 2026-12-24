@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,7 +113,7 @@ func TestUpdateSwitchesAndKeepsThePrevious(t *testing.T) {
 	}
 	commit(t, repo, "Second.")
 	second := update(t, home, "m")
-	if got := source(t, home, "m"); got != (Source{Address: repo, Active: second.ID, Previous: first.ID}) {
+	if got := source(t, home, "m"); got.choice() != (Source{Address: repo, Active: second.ID, Previous: first.ID}).choice() {
 		t.Errorf("%+v", got)
 	}
 	for _, id := range []string{first.ID, second.ID} {
@@ -564,11 +565,9 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 	})
 	t.Setenv("GIT_EXTERNAL_DIFF", plant)
 	t.Setenv("GIT_DIFF_OPTS", "--unified=0")
-	// A temporary folder inside a repository must not bring its settings.
-	outer := t.TempDir()
-	testrepo.Git(t, outer, "", "init", "--quiet")
-	testrepo.Write(t, outer, map[string]string{".git/info/attributes": personal, "tmp/x": ""})
-	t.Setenv("TMPDIR", filepath.Join(outer, "tmp"))
+	// A home folder inside a repository must not bring its settings.
+	testrepo.Git(t, home.dir, "", "init", "--quiet")
+	testrepo.Write(t, home.dir, map[string]string{".git/info/attributes": personal})
 	inside := fetched(t, home, "m")
 
 	for name, candidate := range map[string]*Candidate{"plain": found, "inside a repository": inside} {
@@ -591,5 +590,42 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 	}
 	if stored(t, ran) {
 		t.Errorf("something ran: %s", read(t, ran))
+	}
+}
+
+// A sandboxed agent can write the temporary folder, so an update must not be fetched there.
+func TestFetchFolder(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	home, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	first, err := home.fetchFolder()
+	if err != nil || filepath.Dir(first) != temp {
+		t.Errorf("before the first change: %q %v", first, err)
+	}
+	if _, err := os.Stat(beech); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a fetch made the home folder: %v", err)
+	}
+
+	testrepo.Write(t, beech, map[string]string{"state.json": `{"version":1,"marketplaces":{}}`})
+	t.Cleanup(func() { now = time.Now })
+	fetched, err := home.fetchFolder()
+	if err != nil || filepath.Dir(fetched) != filepath.Join(beech, "fetch") {
+		t.Fatalf("%q %v", fetched, err)
+	}
+	for _, test := range []struct {
+		after time.Duration
+		stays bool
+	}{{keepFetch - time.Minute, true}, {keepFetch + time.Minute, false}} {
+		now = func() time.Time { return time.Now().Add(test.after) }
+		if err := home.Cleanup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(fetched); (err == nil) != test.stays {
+			t.Errorf("after %s: %v", test.after, err)
+		}
 	}
 }

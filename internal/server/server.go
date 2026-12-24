@@ -122,6 +122,8 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	ticker := time.NewTicker(watchInterval)
+	var checking sync.WaitGroup
+	checking.Go(func() { keepFollowed(ending, caller) })
 	go func() {
 		defer close(done)
 		defer ticker.Stop()
@@ -139,7 +141,9 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	}()
 	err := s.server.Run(ctx, &mcp.IOTransport{Reader: input{in, end}, Writer: out})
 	cancel()
+	end()
 	<-done
+	checking.Wait()
 	recording.Wait()
 	return err
 }

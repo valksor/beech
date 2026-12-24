@@ -30,6 +30,7 @@ func TestRunRefusesUnknownInput(t *testing.T) {
 		{"source"}, {"source", "other"}, {"source", "add"}, {"source", "add", "a", "b"}, {"source", "add", "a", "--json"},
 		{"source", "list", "a"}, {"source", "show"}, {"source", "show", "a", "--ref", "b"},
 		{"source", "update"}, {"source", "update", "a", "b"}, {"source", "rollback"}, {"source", "remove", "a", "--ref", "b"},
+		{"source", "follow"}, {"source", "unfollow", "a", "b"}, {"source", "follow", "a", "--json"},
 		{"package"}, {"package", "other"}, {"package", "remove"}, {"package", "remove", "a", "b"},
 		{"rule"}, {"rule", "other"}, {"rule", "list", "a"}, {"rule", "set"}, {"rule", "remove"}, {"rule", "remove", "a", "b"},
 		{"role"}, {"role", "other"}, {"role", "list", "a"}, {"role", "set"}, {"role", "set", "a", "--global"},
