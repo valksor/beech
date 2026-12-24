@@ -3,6 +3,7 @@ package hooks
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,6 +45,11 @@ func TestAnswers(t *testing.T) {
 	failed := "Beech: the hook PreToolUse:guard.sh of " + key("bed") + " failed: "
 	// For each case: what the answer is for a normal hook and for a required one. A "!" starts the reason of a
 	// failure.
+	// A shell of Linux, and its sandbox, report a signal as an exit code.
+	ended := "!a signal ended it"
+	if runtime.GOOS == "linux" {
+		ended = "!exit code 137"
+	}
 	for name, test := range map[string]struct {
 		do               string
 		normal, required string
@@ -67,7 +73,7 @@ func TestAnswers(t *testing.T) {
 		"1 nothing":            {exits("", 1, ""), "!exit code 1", "!exit code 1"},
 		"over the limit":       {"head -c 1100000 /dev/zero; exit 0", "!its output is over the limit of 1 MB", "!"},
 		"over the limit, deny": {"head -c 1100000 /dev/zero >&2; exit 2", "!its output is over the limit", "!"},
-		"a signal":             {"kill -9 $$", "!a signal ended it", "!"},
+		"a signal":             {"kill -9 $$", ended, "!"},
 	} {
 		for _, isRequired := range []bool{false, true} {
 			rule := w.rule("bed")

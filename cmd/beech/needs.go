@@ -13,6 +13,8 @@ import (
 	"github.com/valksor/beech/internal/servers"
 )
 
+const hereDocument = "--here-documents"
+
 // scannedSize is the most that is read of one script.
 const scannedSize = 256 << 10
 
@@ -41,6 +43,9 @@ var hints = []hint{
 
 var scripts = []string{".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb"}
 
+// shellLine is the first line of a script that sh or bash runs.
+var shellLine = regexp.MustCompile(`^#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-\S+[ \t]+)*)?(?:\S*/)?(?:ba)?sh(?:[ \t\r]|$)`)
+
 // seemsToNeed are the grants that the commands and scripts of a package at root seem to need. It is a search for text,
 // so it can be wrong in both directions.
 func seemsToNeed(root string, pkg pkgformat.Package) []string {
@@ -60,7 +65,9 @@ func seemsToNeed(root string, pkg pkgformat.Package) []string {
 			for _, handler := range pkgformat.Handlers(pkgformat.Package{
 				Layout: pkg.Layout, Components: []pkgformat.Component{component},
 			}) {
-				read(strings.Join(append([]string{handler.Command}, handler.Args...), " "))
+				command := strings.Join(append([]string{handler.Command}, handler.Args...), " ")
+				read(command)
+				found[hereDocument] = found[hereDocument] || strings.Contains(command, "<<")
 			}
 		case pkgformat.KindServer:
 			definition, err := servers.Read(component, pkg.Layout)
@@ -75,6 +82,30 @@ func seemsToNeed(root string, pkg pkgformat.Package) []string {
 			}
 		}
 	}
+	readFiles(root, func(text string, script bool) {
+		first, _, _ := strings.Cut(text, "\n")
+		// A script of a shell can have any name, so each file with such a first line counts.
+		found[hereDocument] = found[hereDocument] || shellLine.MatchString(first) && strings.Contains(text, "<<")
+		if script {
+			read(text)
+		}
+	})
+	var result []string
+	for _, h := range hints {
+		for _, grant := range h.grants {
+			if found[grant] && !slices.Contains(result, grant) {
+				result = append(result, grant)
+			}
+		}
+	}
+	if found[hereDocument] {
+		result = append(result, hereDocument)
+	}
+	return result
+}
+
+// readFiles gives each file of the package, and whether it is a script by its name or its mode.
+func readFiles(root string, read func(text string, script bool)) {
 	// reason: a file that cannot be read gives no hint, and the list is only a hint
 	_ = filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
 		switch {
@@ -86,23 +117,13 @@ func seemsToNeed(root string, pkg pkgformat.Package) []string {
 			return nil
 		}
 		info, err := entry.Info()
-		if err != nil || info.Size() > scannedSize ||
-			info.Mode()&0o111 == 0 && !slices.Contains(scripts, filepath.Ext(file)) {
+		if err != nil || info.Size() > scannedSize {
 			return err
 		}
 		data, err := os.ReadFile(file)
-		read(string(data))
+		read(string(data), info.Mode()&0o111 != 0 || slices.Contains(scripts, filepath.Ext(file)))
 		return err
 	})
-	var result []string
-	for _, h := range hints {
-		for _, grant := range h.grants {
-			if found[grant] && !slices.Contains(result, grant) {
-				result = append(result, grant)
-			}
-		}
-	}
-	return result
 }
 
 // printNeeds says what a package seems to need, for a person who thinks of the sandbox.

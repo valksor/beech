@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
@@ -22,6 +23,8 @@ import (
 const runAsMain = "BEECH_TEST_MAIN"
 
 func TestMain(m *testing.M) {
+	// First, because the program in the sandbox of Linux does not get the variables of the test.
+	sandbox.RunRelay()
 	// Before the other one, because a server can have BEECH_TEST_MAIN in its environment.
 	if len(os.Args) > 3 && os.Args[1] == ownMarker {
 		if err := serveOwn(os.Args[2], os.Args[3], os.Args[4:]); err != nil {

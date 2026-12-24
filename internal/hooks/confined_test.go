@@ -3,7 +3,6 @@ package hooks
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -16,8 +15,8 @@ import (
 // confinedWorld has a package "bed" whose guard does what a file in its data folder says, and marks that it ran.
 func confinedWorld(t *testing.T, events ...string) *world {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("the sandbox of macOS")
+	if err := sandbox.Available(); err != nil {
+		t.Skip(err)
 	}
 	declared := map[string][]group{}
 	for _, event := range events {
@@ -164,6 +163,7 @@ func TestSandboxOfEachDirectory(t *testing.T) {
 
 // A hook that cannot be confined does not run, and neither blocks nor allows, unless it is required.
 func TestHookWithoutSandboxDoesNotRun(t *testing.T) {
+	onlyMacOS(t)
 	w := confinedWorld(t, "PreToolUse")
 	real := sandbox.Program
 	t.Cleanup(func() { sandbox.Program = real })

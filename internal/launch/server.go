@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
 )
@@ -117,8 +118,11 @@ func (c Command) Output(ctx context.Context, limit time.Duration) (_ string, err
 	if err != nil {
 		return "", err
 	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("the program ended with the exit code %d", result.ExitCode)
+	switch {
+	case result.NoHereDocument != "":
+		return "", errors.New(result.NoHereDocument)
+	case result.ExitCode != 0:
+		return "", fmt.Errorf("the program ended with the exit code %d%s", result.ExitCode, refusedText(result.Refused))
 	}
 	return result.Stdout, nil
 }
@@ -129,6 +133,7 @@ type Process struct {
 	Stdin, Stdout *os.File
 
 	group   int
+	box     *sandbox.Started
 	exited  chan struct{}
 	errors  *os.File
 	drained chan error
@@ -165,7 +170,7 @@ func (c Command) Start() (_ *Process, err error) {
 	command := &exec.Cmd{
 		Path: inner.Path, Args: inner.Args, Env: inner.Env, Dir: c.Dir,
 		Stdin: input.read, Stdout: output.write, Stderr: problems.write,
-		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
+		SysProcAttr: &syscall.SysProcAttr{Setpgid: true}, ExtraFiles: box.Files(),
 	}
 	held := c.hold()
 	release := func() error { return errors.Join(held(), box.Close()) }
@@ -173,7 +178,7 @@ func (c Command) Start() (_ *Process, err error) {
 		return nil, errors.Join(err, closeAll(), held())
 	}
 	process := &Process{
-		Stdin: input.write, Stdout: output.read, group: command.Process.Pid,
+		Stdin: input.write, Stdout: output.read, group: command.Process.Pid, box: box,
 		exited: make(chan struct{}), errors: problems.read, drained: make(chan error, 1), release: release,
 	}
 	// A read ends only when no writer is left, so Beech must not be one.
@@ -183,8 +188,12 @@ func (c Command) Start() (_ *Process, err error) {
 		_ = command.Wait()
 		close(process.exited)
 	}()
+	var into io.Writer = tail{process}
+	if box != nil && c.Report != nil {
+		into = io.MultiWriter(&watch{report: func() { c.Report(c.HereDocument()) }}, into)
+	}
 	go func() {
-		_, err := io.Copy(tail{process}, problems.read)
+		_, err := io.Copy(into, problems.read)
 		process.drained <- err
 	}()
 	if err != nil {
@@ -214,6 +223,15 @@ func (p *Process) Stderr() string {
 	return strings.ToValidUTF8(string(p.kept), "\uFFFD")
 }
 
+// refusedText adds the refused hosts to an error.
+func refusedText(hosts []string) string {
+	text := ""
+	for _, host := range hosts {
+		text += ": " + Refused(host)
+	}
+	return text
+}
+
 // Exited reports whether the program has ended, and waits at most that long for it.
 func (p *Process) Exited(within time.Duration) bool {
 	// First without a wait: with both ready, a select takes either one.
@@ -239,7 +257,7 @@ func (p *Process) Stop() error {
 func (p *Process) stop() error {
 	failed := []error{closePipe(p.Stdin)}
 	if !p.Exited(StopGrace) {
-		failed = append(failed, signalGroup(p.group, syscall.SIGTERM))
+		failed = append(failed, terminate(p.group, p.box))
 		p.Exited(StopGrace)
 	}
 	// What the program left of its group ends too.

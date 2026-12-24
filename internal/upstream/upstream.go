@@ -4,6 +4,7 @@ package upstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -396,6 +397,7 @@ func (s *Session) start(view catalog.View, filled servers.Definition) error {
 	})
 	if err == nil {
 		s.Warnings = append(s.Warnings, command.Warnings...)
+		command.Report = s.report
 		s.process, err = command.Start()
 	}
 	if err == nil {
@@ -415,6 +417,17 @@ func (s *Session) start(view catalog.View, filled servers.Definition) error {
 	return s.fail(NotReachable, "cannot be started as %q: %s", s.server.Definition.Command, reason)
 }
 
+// report puts into the log of the server what the sandbox keeps from its program. It can come at any time, so it does
+// not go into Warnings, which the caller reads.
+func (s *Session) report(text string) {
+	problem := fmt.Errorf("the server %q: %s", s.server.Name, text)
+	if s.link.events.Problem != nil {
+		s.link.events.Problem(problem)
+		return
+	}
+	fmt.Fprintln(os.Stderr, "beech: warning:", problem)
+}
+
 // helperHeaders runs the headersHelper of the definition. Nothing of its output is in an error.
 func (s *Session) helperHeaders(ctx context.Context, view catalog.View, filled servers.Definition) (http.Header, error) {
 	values := s.given()
@@ -425,6 +438,7 @@ func (s *Session) helperHeaders(ctx context.Context, view catalog.View, filled s
 	if err != nil {
 		return nil, err
 	}
+	command.Report = s.report
 	output, err := command.Output(ctx, helperLimit)
 	if err != nil {
 		return nil, err

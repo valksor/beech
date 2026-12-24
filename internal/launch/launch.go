@@ -137,9 +137,13 @@ type Command struct {
 	// Warnings are for standard error, because standard output belongs to the program.
 	Warnings []string
 
-	// limits are set for the program of a confined package, and found is Path when Beech looked it up by name.
-	limits *sandbox.Limits
-	found  string
+	// Report, when set, hears of each thing that the sandbox keeps from a program that Start runs.
+	Report func(text string)
+
+	// limits are set for the program of a confined package, key is its name, and found is Path when Beech looked it up
+	// by name.
+	limits     *sandbox.Limits
+	key, found string
 }
 
 // Prepare builds the start of a command, if the caller may run programs of the package. client is its environment.
@@ -209,7 +213,7 @@ func environment(view catalog.View, pkg catalog.Package, client []string) (Comma
 	if err != nil {
 		return Command{}, Paths{}, nil, err
 	}
-	result := Command{Env: env}
+	result := Command{Env: env, key: pkg.Key}
 	result.limits, result.Warnings, err = limits(view, pkg, paths, env, identity)
 	return result, paths, identity, err
 }
@@ -245,7 +249,11 @@ func makeFolders(paths Paths, identity []byte) error {
 }
 
 // Exec replaces this process with the program, so that it behaves as in a direct start. It returns only on failure.
+// Where Beech has to stay the parent of a confined program, it returns an *Ended after the program.
 func (c Command) Exec() (err error) {
+	if c.limits != nil && sandbox.Supervised(*c.limits) {
+		return c.supervise()
+	}
 	inner, box, err := c.inside()
 	if err != nil {
 		return fmt.Errorf("start %q: %w", c.Path, err)
@@ -254,8 +262,7 @@ func (c Command) Exec() (err error) {
 		defer func() { err = errors.Join(err, box.Close()) }()
 		// Nothing can report a failed start of the sandbox after the replacement, so it is tried first.
 		if err := box.Check(context.Background()); err != nil {
-			return fmt.Errorf("%w: %w. If this shell is in the sandbox of a client, use the run tool instead: "+
-				"\"beech mcp --run-tool\"", ErrSandbox, err)
+			return fmt.Errorf("%w: %w%s", ErrSandbox, err, runToolHint)
 		}
 		if err := box.Keep(); err != nil {
 			return fmt.Errorf("start %q: %w", c.Path, err)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
@@ -115,6 +116,8 @@ func newWorld(t *testing.T, plugins map[string]plugin) *world {
 
 // TestMain makes the test binary act as the worker that a hook starts.
 func TestMain(m *testing.M) {
+	// The sandbox of Linux starts the test binary as its relay.
+	sandbox.RunRelay()
 	if len(os.Args) == 3 && os.Args[1] == WorkerCommand {
 		if err := Work(context.Background(), os.Args[2]); err != nil {
 			os.Exit(1)
