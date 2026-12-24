@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +22,13 @@ const staged = "remote"
 type remotes struct {
 	dir string
 	// known are the addresses that a check can contact. It is nil when a person runs the command.
-	known  map[string]bool
+	known map[string]bool
+	// added means a new source.
+	added     bool
+	selection selection
+	// read are the entries that are read, and chosen is the choice that state.json gets, both of the last build.
+	read   map[string]bool
+	chosen []string
 	clones map[repository]clone
 	// failed and submodules are of the last build, by package name.
 	failed     map[string]error
@@ -36,9 +43,12 @@ type clone struct {
 }
 
 // reader writes the files of an entry below dest, where the parser reads them.
-func (r *remotes) reader(ctx context.Context, root *os.Root, dest string, local bool, copies *limits) pkgformat.Fetch {
+func (r *remotes) reader(ctx context.Context, root *os.Root, dest string, copies *limits) pkgformat.Fetch {
 	r.failed, r.submodules = map[string]error{}, map[string][]string{}
 	return func(name string, origin *pkgformat.Origin) (_ string, err error) {
+		if !r.read[name] {
+			return "", errors.New("not chosen")
+		}
 		if r.known != nil && !r.known[origin.Address] {
 			return "", errors.New("the repository has a new address, so a check did not read it: run \"beech source update\"")
 		}
@@ -47,7 +57,10 @@ func (r *remotes) reader(ctx context.Context, root *os.Root, dest string, local 
 				r.failed[name] = err
 			}
 		}()
-		found := r.clone(ctx, origin, local)
+		found, ok := r.clones[repository{origin.Address, origin.Ref, origin.SHA}]
+		if !ok {
+			return "", errors.New("the repository was not read")
+		}
 		if found.err != nil {
 			return "", found.err
 		}
@@ -61,17 +74,6 @@ func (r *remotes) reader(ctx context.Context, root *os.Root, dest string, local 
 		}
 		return filepath.Join(dest, filepath.FromSlash(target)), nil
 	}
-}
-
-func (r *remotes) clone(ctx context.Context, origin *pkgformat.Origin, local bool) clone {
-	key := repository{origin.Address, origin.Ref, origin.SHA}
-	if found, ok := r.clones[key]; ok {
-		return found
-	}
-	found := clone{dir: filepath.Join(r.dir, fmt.Sprintf("repo-%d", len(r.clones)+1))}
-	found.address, found.commit, found.err = fetchEntry(ctx, found.dir, origin, local)
-	r.clones[key] = found
-	return found
 }
 
 // addresses are the ones to try, in order.
@@ -103,7 +105,7 @@ func fetchEntry(
 	}
 	var failed []error
 	for _, address := range addresses(origin) {
-		commit, err := fetchCommit(ctx, dir, address, origin.Ref, origin.SHA)
+		commit, err := limitedFetch(ctx, dir, address, origin.Ref, origin.SHA)
 		if err == nil {
 			return address, commit, nil
 		}
@@ -150,18 +152,45 @@ func writeEntry(
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, content.close()) }()
-	// The links are checked against this folder, because the copy holds nothing else.
-	entries, _, err := readCommit(ctx, found.dir, treeish, content)
+	entries, prefix, err := entryFiles(ctx, found, folder, treeish, content, copies)
 	if err != nil {
 		return nil, fmt.Errorf("the repository of the entry: %w", err)
 	}
 	for _, file := range entries {
-		if err := copies.add(file.path, file.size); err != nil {
-			return nil, fmt.Errorf("the package copies: %w", err)
-		}
 		if file.mode == modeSubmodule {
-			submodules = append(submodules, file.path)
+			submodules = append(submodules, strings.TrimPrefix(file.path, prefix))
 		}
 	}
-	return submodules, writeTree(ctx, root, target, ".", entries, content.read)
+	name := cmp.Or(strings.TrimSuffix(prefix, "/"), ".")
+	return submodules, writeTree(ctx, root, target, name, entries, content.read)
+}
+
+// entryFiles are the files of the folder of an entry, and counted against the limits. prefix is what their paths
+// start with. Only a folder with links out of it needs the list of the whole repository.
+func entryFiles(
+	ctx context.Context, found clone, folder, treeish string, content *blobs, copies *limits,
+) (_ []entry, prefix string, err error) {
+	entries, files, err := loadCommit(ctx, found.dir, treeish, content)
+	if err != nil {
+		return nil, "", err
+	}
+	// The links are checked against this folder, because the copy holds nothing else.
+	leaving := files.checkLinks(".")
+	if leaving == nil {
+		for _, file := range entries {
+			if err := copies.add(file.path, file.size); err != nil {
+				return nil, "", fmt.Errorf("the package copies: %w", err)
+			}
+		}
+		return entries, "", nil
+	}
+	if folder == "" || !errors.Is(leaving, errLeaves) {
+		return nil, "", leaving
+	}
+	all, whole, err := loadCommit(ctx, found.dir, found.commit, content)
+	if err != nil {
+		return nil, "", err
+	}
+	entries, err = whole.expand(all, folder, copies)
+	return entries, folder + "/", err
 }

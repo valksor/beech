@@ -89,7 +89,7 @@ func Compare(old, next Snapshot) ([]PackageChange, error) {
 // compare fills the differences of a package that both snapshots have.
 func (c *PackageChange) compare(old, next Snapshot) (bool, error) {
 	if c.Old.Unavailable != "" || c.New.Unavailable != "" {
-		return (c.Old.Unavailable == "") != (c.New.Unavailable == ""), nil
+		return (c.Old.Unavailable == "") != (c.New.Unavailable == "") || c.Old.NotChosen != c.New.NotChosen, nil
 	}
 	before, err := readPackage(old, c.Old)
 	if err != nil {

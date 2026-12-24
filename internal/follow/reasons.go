@@ -34,6 +34,7 @@ func Reasons(old, next store.Snapshot, settings config.Config, unread error) []s
 		was := before[pkg.Name]
 		originReasons(was, pkg, add)
 		serverReasons(was, pkg, add)
+		bundleReasons(was, pkg, add)
 		markReasons(was, pkg, add)
 		for _, dependency := range pkg.Dependencies {
 			if slices.ContainsFunc(was.Dependencies, func(d pkgformat.Dependency) bool {
@@ -60,6 +61,19 @@ func Reasons(old, next store.Snapshot, settings config.Config, unread error) []s
 		}
 	}
 	hookReasons(before, after, old.Marketplace.Name, settings, add)
+	return reasons
+}
+
+// choiceReasons looks for a chosen package of another repository that the marketplace no longer has. A person chose
+// it, as a rule names an item.
+func choiceReasons(old, next store.Snapshot, chosen []string) []string {
+	var reasons []string
+	before, after := byName(old.Marketplace), byName(next.Marketplace)
+	for _, name := range chosen {
+		if _, ok := after[name]; !ok && before[name].Origin != nil {
+			reasons = append(reasons, fmt.Sprintf("the chosen package %s is no longer in the marketplace", name))
+		}
+	}
 	return reasons
 }
 
@@ -141,7 +155,8 @@ type option struct {
 // originReasons looks for a new place that gives code, and for new code that the marketplace does not name.
 func originReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
 	switch {
-	case pkg.Origin == nil:
+	// Nothing of it was read, so nothing of it can run.
+	case pkg.Origin == nil || pkg.NotChosen:
 	case was.Origin == nil || was.Origin.Address != pkg.Origin.Address:
 		add("%s comes from a new address: %s", pkg.Name, pkg.Origin.Address)
 	case pkg.Origin.SHA == "" && pkg.Origin.Commit != "" && pkg.Origin.Commit != was.Origin.Commit:
@@ -242,6 +257,16 @@ func named(declaration jsontext.Value) []string {
 		}
 	}
 	return result
+}
+
+// bundleReasons looks for a new place of a bundle. Beech runs none, but the address is one that nobody has seen.
+func bundleReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
+	for _, component := range pkg.Components {
+		known := func(c pkgformat.Component) bool { return c.Kind == component.Kind && c.Name == component.Name }
+		if component.Kind == "mcp-bundle" && !slices.ContainsFunc(was.Components, known) {
+			add("%s has an MCP bundle with a new address: %s", pkg.Name, component.Name)
+		}
+	}
 }
 
 // markReasons looks for what an agent could start now and only a person could before.

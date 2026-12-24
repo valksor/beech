@@ -22,7 +22,7 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 3
+	snapshotFormat = 4
 )
 
 // Snapshot is the content of snapshot.json.
@@ -46,8 +46,12 @@ type Commit struct {
 	Package string `json:"package,omitempty"`
 }
 
-func snapshotID(commits []Commit) string {
-	lines := make([]string, 0, len(commits))
+// skipped are the packages that were not chosen: without them, two choices can give the same commits.
+func snapshotID(commits []Commit, skipped ...string) string {
+	lines := make([]string, 0, len(commits)+len(skipped))
+	for _, name := range skipped {
+		lines = append(lines, "not chosen "+name+"\n")
+	}
 	for _, commit := range commits {
 		line := commit.Source + " " + commit.Commit
 		if commit.Package != "" {
@@ -85,14 +89,24 @@ func build(
 		return result, err
 	}
 	var copies limits
+	copied := map[string]bool{}
 	local := strings.HasPrefix(commit.Source, "/")
-	market, err := parse(filepath.Join(dest, unnamed), others.reader(ctx, root, dest, local, &copies), name)
+	listed, err := entryOrigins(filepath.Join(dest, unnamed))
 	if err != nil {
 		return result, err
 	}
-	if err := copyPackages(ctx, root, &market, commit.Commit, entries, files, content.read, &copies); err != nil {
+	if err := others.prefetch(ctx, listed, local); err != nil {
 		return result, err
 	}
+	market, err := parse(filepath.Join(dest, unnamed), others.reader(ctx, root, dest, &copies),
+		expanded(ctx, root, dest, entries, files, content.read, &copies, copied), name)
+	if err != nil {
+		return result, err
+	}
+	if err := copyPackages(ctx, root, &market, commit.Commit, entries, files, content.read, &copies, copied); err != nil {
+		return result, err
+	}
+	others.markSkipped(&market)
 	if err := others.name(root, &market); err != nil {
 		return result, err
 	}
@@ -109,7 +123,7 @@ func build(
 			result.Commits = append(result.Commits, Commit{pkg.Origin.Address, pkg.Origin.Commit, pkg.Name})
 		}
 	}
-	result.ID = snapshotID(result.Commits)
+	result.ID = snapshotID(result.Commits, result.NotChosen()...)
 	if result.Digest, err = digest(dest); err != nil {
 		return result, err
 	}
@@ -140,6 +154,7 @@ type header struct {
 type storedPackage struct {
 	Name       string                `json:"name"`
 	Origin     *pkgformat.Origin     `json:"origin"`
+	NotChosen  bool                  `json:"not_chosen"`
 	Components []pkgformat.Component `json:"components"`
 }
 
@@ -149,12 +164,12 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 	for _, raw := range old.Marketplace.Packages {
 		var pkg storedPackage
 		// reason: a package of another form has nothing that this Beech can use
-		if json.Unmarshal(raw, &pkg) == nil && pkg.Origin != nil && pkg.Origin.Commit != "" {
+		if json.Unmarshal(raw, &pkg) == nil && pkg.Origin != nil && (pkg.Origin.Commit != "" || pkg.NotChosen) {
 			kept[pkg.Name] = pkg
 		}
 	}
 	market, err := parse(filepath.Join(dir, "marketplaces", name), storedEntries(dir, name, kept),
-		func() (string, error) { return name, nil })
+		storedCopies(dir, name), func() (string, error) { return name, nil })
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -162,7 +177,10 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 		return Snapshot{}, errors.New("the snapshot does not match state.json: add the source again")
 	}
 	for i := range market.Packages {
-		if pkg := &market.Packages[i]; pkg.Unavailable == "" {
+		pkg := &market.Packages[i]
+		if kept[pkg.Name].NotChosen {
+			skip(name, pkg)
+		} else if pkg.Unavailable == "" {
 			restore(dir, name, pkg, old.Commits[0].Commit, kept[pkg.Name])
 		}
 	}
@@ -206,6 +224,32 @@ func storedEntries(dir, market string, kept map[string]storedPackage) pkgformat.
 	}
 }
 
+// skip marks a package that was not read, with the command that reads it.
+func skip(market string, pkg *pkgformat.Package) {
+	pkg.NotChosen = true
+	pkg.Unavailable = fmt.Sprintf("not chosen: run \"beech source choose %s --add %s\"", market, pkg.Name)
+}
+
+// markSkipped replaces the answer of the parser for the entries that were not read.
+func (r *remotes) markSkipped(market *pkgformat.Marketplace) {
+	for i := range market.Packages {
+		if pkg := &market.Packages[i]; pkg.Origin != nil && !r.read[pkg.Name] {
+			skip(market.Name, pkg)
+		}
+	}
+}
+
+// storedCopies gives the copy of a package that the snapshot has: its links out of the folder are files there.
+func storedCopies(dir, market string) pkgformat.Local {
+	return func(name, _ string) (string, error) {
+		versions, err := os.ReadDir(filepath.Join(dir, "cache", market, name))
+		if err != nil || len(versions) != 1 {
+			return "", nil // reason: then the parser reads the marketplace folder
+		}
+		return PackageDir(dir, market, name, versions[0].Name()), nil
+	}
+}
+
 // name moves the packages of other repositories to their versions.
 func (r *remotes) name(root *os.Root, market *pkgformat.Marketplace) error {
 	for i := range market.Packages {
@@ -235,34 +279,40 @@ func (r *remotes) name(root *os.Root, market *pkgformat.Marketplace) error {
 
 // readCommit lists a commit and refuses each path and link that is not safe, before anything is written.
 func readCommit(ctx context.Context, repo, commit string, content *blobs) ([]entry, tree, error) {
-	entries, err := readTree(ctx, repo, commit, limits{})
+	entries, files, err := loadCommit(ctx, repo, commit, content)
 	if err != nil {
 		return nil, tree{}, err
 	}
-	if err := checkPaths(entries); err != nil {
-		return nil, tree{}, err
-	}
-	for i, file := range entries {
-		if file.mode != modeLink {
-			continue
-		}
-		if file.size > maxLinkBytes {
-			return nil, tree{}, fmt.Errorf("the link %q is too long", file.path)
-		}
-		target, err := content.read(file)
-		if err != nil {
-			return nil, tree{}, err
-		}
-		entries[i].target = string(target)
-	}
-	files := newTree(entries)
 	return entries, files, files.checkLinks(".")
+}
+
+// expanded stages the copy of a package folder of the marketplace that has links out of it, for the parser to read.
+// The other folders are read where they are.
+func expanded(
+	ctx context.Context, root *os.Root, dest string, entries []entry, files tree, read func(entry) ([]byte, error),
+	copies *limits, done map[string]bool,
+) pkgformat.Local {
+	return func(name, dir string) (string, error) {
+		if dir == "." || !files.folders[dir] || !files.leaves(dir) {
+			return "", nil
+		}
+		own, err := files.expand(entries, dir, copies)
+		if err != nil {
+			return "", fmt.Errorf("package %q: %w", name, err)
+		}
+		target := path.Join(staged, name)
+		if err := writeTree(ctx, root, target, dir, own, read); err != nil {
+			return "", fmt.Errorf("copy package %q: %w", name, err)
+		}
+		done[name] = true
+		return filepath.Join(dest, filepath.FromSlash(target)), nil
+	}
 }
 
 // copyPackages makes the real copy of each package folder, and completes what the parser cannot know.
 func copyPackages(
 	ctx context.Context, root *os.Root, market *pkgformat.Marketplace, commit string,
-	entries []entry, files tree, read func(entry) ([]byte, error), copies *limits,
+	entries []entry, files tree, read func(entry) ([]byte, error), copies *limits, copied map[string]bool,
 ) error {
 	for i := range market.Packages {
 		pkg := &market.Packages[i]
@@ -275,11 +325,18 @@ func copyPackages(
 				Unavailable: fmt.Sprintf("the commit has no folder %q", pkg.Dir)}
 			continue
 		}
-		if err := files.checkLinks(pkg.Dir); err != nil {
-			return fmt.Errorf("package %q: %w", pkg.Name, err)
-		}
 		if pkg.Version == "" {
 			pkg.Version, pkg.VersionFromCommit = shortCommit(commit), true
+		}
+		target := path.Join("cache", market.Name, pkg.Name, pkg.Version)
+		if copied[pkg.Name] {
+			if err := root.MkdirAll(path.Dir(target), 0o700); err != nil {
+				return fmt.Errorf("make the folder of package %q: %w", pkg.Name, err)
+			}
+			if err := root.Rename(path.Join(staged, pkg.Name), target); err != nil {
+				return fmt.Errorf("copy package %q: %w", pkg.Name, err)
+			}
+			continue
 		}
 		var own []entry
 		for _, file := range entries {
@@ -291,7 +348,6 @@ func copyPackages(
 				own = append(own, file)
 			}
 		}
-		target := path.Join("cache", market.Name, pkg.Name, pkg.Version)
 		if err := writeTree(ctx, root, target, pkg.Dir, own, read); err != nil {
 			return fmt.Errorf("copy package %q: %w", pkg.Name, err)
 		}

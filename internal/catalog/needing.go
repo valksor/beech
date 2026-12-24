@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -18,7 +19,7 @@ func Needing(home store.Store, settings config.Config, target string) ([]string,
 		return nil, err
 	}
 	var failed []error
-	packages, _ := installedPackages(home, sources, func(err error) { failed = append(failed, err) })
+	packages, _, _ := installedPackages(home, sources, func(err error) { failed = append(failed, err) })
 	if len(failed) > 0 {
 		return nil, errors.Join(failed...)
 	}
@@ -59,24 +60,26 @@ func newResolution(packages map[string]installed) resolution {
 	}
 }
 
-// installedPackages keeps the order too, because the server names depend on it.
+// installedPackages keeps the order too, because the server names depend on it. marketOnly are the components that
+// belong to no package, by marketplace.
 func installedPackages(
 	home store.Store, sources map[string]store.Source, problem func(error),
-) (packages map[string]installed, order []string) {
-	packages = map[string]installed{}
+) (packages map[string]installed, order []string, marketOnly map[string][]pkgformat.Component) {
+	packages, marketOnly = map[string]installed{}, map[string][]pkgformat.Component{}
 	for _, market := range slices.Sorted(maps.Keys(sources)) {
 		snapshot, err := home.Snapshot(market, sources[market])
 		if err != nil {
 			problem(err)
 			continue
 		}
+		marketOnly[market] = snapshot.Marketplace.Unsupported
 		for _, pkg := range snapshot.Marketplace.Packages {
 			key := pkg.Name + "@" + market
 			packages[key] = installed{market: market, dir: snapshot.Dir, pkg: pkg, source: sources[market].Address}
 			order = append(order, key)
 		}
 	}
-	return packages, order
+	return packages, order, marketOnly
 }
 
 // has reports whether what the reference names in its package is installed, or declared for its source.

@@ -25,6 +25,10 @@ type shown struct {
 	Problems      []string    `json:"problems"`
 	Offered       []shownItem `json:"offered"`
 	NotOffered    []shownItem `json:"not_offered"`
+	// NotRun are the components of each installed package and marketplace that Beech does not run.
+	NotRun []catalog.NotRun `json:"not_run"`
+	// NotChosen are the packages whose repositories were not read.
+	NotChosen []shownNotChosen `json:"not_chosen"`
 	// Servers are the offered MCP servers, and those that a matching rule names.
 	Servers []shownServer `json:"servers"`
 	// Programs are those that a person declared as read-only.
@@ -106,6 +110,8 @@ func runShow(args []string) error {
 
 	view := catalog.Resolve(caller)
 	out := shownFrom(view)
+	out.NotChosen = notChosen(view)
+	out.NotRun = view.NotRun()
 	addServers(&out, view)
 	addPrograms(&out, view)
 	addValues(&out, view)
@@ -268,6 +274,7 @@ func printShown(out io.Writer, view shown) {
 	for _, item := range view.NotOffered {
 		line(out, "  %s %s (%s): %s", item.Kind, item.Name, item.Package, item.Reason)
 	}
+	printShownNotChosen(out, view.NotChosen)
 	printShownServers(out, view.Servers)
 	printShownPrograms(out, view.Programs)
 	printShownHooks(out, view)
