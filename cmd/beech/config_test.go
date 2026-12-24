@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -279,7 +280,8 @@ func TestShow(t *testing.T) {
   "can_send_data": [],
   "sandbox": [],
   "values": [],
-  "profiles": []
+  "profiles": [],
+  "open_sessions": 0
 }
 `, "DIR", dir)
 	output, err := plain(t, "", "show", dir, "--role", "sowing", "--json")
@@ -299,7 +301,21 @@ func TestShow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want = strings.Replace(want, `"BROKEN"`, string(quoted), 1); output != want {
+	// "catalog" is the list that a host gets. It has the commit of each package, so it is compared by its references.
+	before, rest, _ := strings.Cut(output, "\n  \"catalog\": [")
+	_, after, _ := strings.Cut(rest, "\n  ],")
+	var refs []string
+	for _, entry := range parsed.Catalog {
+		refs = append(refs, entry.Ref)
+	}
+	wantRefs := []string{
+		"seeds@garden/command/harvest", "seeds@garden/agent/sower", "tools@garden/command/water",
+		"seeds@garden/server/almanac",
+	}
+	if !slices.Equal(refs, wantRefs) {
+		t.Errorf("catalog: %q", refs)
+	}
+	if want = strings.Replace(want, `"BROKEN"`, string(quoted), 1); before+after != want {
 		t.Errorf("got:\n%s\nwant:\n%s", output, want)
 	}
 

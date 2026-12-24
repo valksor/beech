@@ -91,7 +91,7 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 	if err := r.load(); err != nil {
 		return nil, err
 	}
-	verdict, err := r.decide()
+	verdict, err := r.forClient()
 	failed = r.lastFailure
 	if err != nil {
 		return nil, err
@@ -101,22 +101,41 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 
 // load finds the hooks of the event and makes its calls.
 func (r *runner) load() error {
-	r.projectDir = projectDirectory(r.request)
+	r.projectDir = ProjectDirectory(r.request.Client, r.request.Env, r.request.Caller.Dir)
 	if !filepath.IsAbs(r.event.directory) {
 		r.event.directory = r.projectDir
 	}
 	r.find()
+	if err := r.identify(); err != nil {
+		return err
+	}
 	if err := r.event.translate(r.project); err != nil {
 		return err
 	}
 	return r.event.split(r.request.Client)
 }
 
-func projectDirectory(request Request) string {
-	if set := value(request.Env, "CLAUDE_PROJECT_DIR"); request.Client == ClaudeCode && set != "" {
+// identify gives the event the session ID that counts: that of a host, and none with a handle that does not work.
+func (r *runner) identify() (err error) {
+	id := r.project.Session.ClientID(r.event.session)
+	if id == r.event.session {
+		return nil
+	}
+	if r.event.session = id; id != "" {
+		r.event.fields, err = r.event.fields.with("session_id", id)
+		return err
+	}
+	r.event.fields = maps.Clone(r.event.fields)
+	delete(r.event.fields, "session_id")
+	return nil
+}
+
+// ProjectDirectory is that of "beech hook": the one that Claude Code names, and else its own working directory.
+func ProjectDirectory(client string, env []string, dir string) string {
+	if set := value(env, "CLAUDE_PROJECT_DIR"); client == ClaudeCode && set != "" {
 		return set
 	}
-	return request.Caller.Dir
+	return dir
 }
 
 // find resolves the project directory and that of the event, because the rules of both count.

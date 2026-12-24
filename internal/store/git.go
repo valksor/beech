@@ -77,16 +77,21 @@ func output(command *exec.Cmd) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// fetch gets one commit into a new bare repository in dir and returns its ID.
-func fetch(ctx context.Context, dir, address, ref string) (string, error) {
+// fetch gets a ref into a bare repository in dir and returns its commit. shallow leaves the history out.
+func fetch(ctx context.Context, dir, address, ref string, shallow bool) (string, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
 	if _, err := runGit(ctx, "init", "--quiet", "--bare", "--template=", dir); err != nil {
 		return "", fmt.Errorf("make a temporary repository: %w", err)
 	}
-	command := gitCommand(ctx, "--git-dir="+dir, "fetch", "--quiet", "--depth=1", "--no-tags",
-		"--no-recurse-submodules", "--", address, ref)
+	options := []string{"--git-dir=" + dir, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules"}
+	if shallow {
+		options = append(options, "--depth=1")
+	}
+	command := gitCommand(ctx, append(options, "--", address, ref)...)
+	// The answer of a refusal is read, so it must be in one language.
+	command.Env = append(command.Env, "LC_ALL=C")
 	if _, unwatched := ctx.Value(unattendedKey{}).(unattended); unwatched {
 		ssh, err := runGit(ctx, "--git-dir="+dir, "config", "--default", "ssh", "--get", "core.sshCommand")
 		if err != nil {

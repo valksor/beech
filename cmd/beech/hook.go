@@ -28,6 +28,7 @@ func runHook(ctx context.Context, args []string) (err error) {
 	flags.SetOutput(io.Discard)
 	role := flags.String("role", "", "")
 	profile := flags.String("profile", "", "")
+	handle := flags.String("session", "", "")
 	ask := flags.Bool("ask", false, "")
 	list := flags.Bool("catalog", false, "")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -43,6 +44,9 @@ func runHook(ctx context.Context, args []string) (err error) {
 		}
 	})
 	caller := callerFrom(given)
+	// The handle is for the project, which is not always the folder that the client starts the hook in.
+	caller.Dir = hooks.ProjectDirectory(args[0], os.Environ(), caller.Dir)
+	caller = bound(caller, flags, handle)
 	caller.Profile = *profile
 
 	// Go ends with exit code 2 at SIGQUIT, and a write to a client that is gone must not end Beech, which has hooks

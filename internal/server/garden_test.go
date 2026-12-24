@@ -74,6 +74,9 @@ func until(ctx context.Context, file string) bool {
 
 func serveGarden(folder, name string) {
 	note(folder, "start %s %d", name, os.Getpid())
+	if id := os.Getenv("CLAUDE_CODE_SESSION_ID"); id != "" {
+		note(folder, "session %s %s", name, id)
+	}
 	key := os.Getenv("GARDEN_KEY")
 	_, _ = fmt.Fprintln(os.Stderr, "stderr-of-the-garden "+key)
 	if exists(filepath.Join(folder, "slow-"+name)) {

@@ -103,7 +103,10 @@ func (in *invocation) guard(ctx context.Context, view catalog.View, server catal
 ) *mcp.CallToolResult {
 	name := claudePrefix(server) + replaced(tool.Name)
 	if in.around != nil && (in.waiting != nil || in.around.event.Tool == name) {
+		// A call that runs keeps the session that it started with.
+		started := in.around.event.View.Session
 		in.around.event.View = view
+		in.around.event.View.Session = started
 		return nil
 	}
 	in.around = aroundCall(view, in.request, name, in.arguments)

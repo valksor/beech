@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/valksor/beech/internal/config"
@@ -56,7 +57,7 @@ func apply(
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := home.PrepareCheck(ctx, source)
+	candidate, err := home.PrepareCheck(ctx, name, source)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +73,7 @@ func apply(
 	// Not the last valid copy: it can lack the newest rule.
 	settings, _, unread := config.Read(home.Dir())
 	if reasons := Reasons(old, candidate.Snapshot, settings, unread); len(reasons) > 0 {
-		return &store.Waiting{Commit: candidate.Snapshot.Commits[0].Commit, Reasons: reasons}, nil
+		return &store.Waiting{Commit: newCommit(old, candidate.Snapshot), Reasons: reasons}, nil
 	}
 	if err := home.Activate(ctx, candidate); err != nil {
 		return nil, fmt.Errorf("activate the new snapshot: %w", err)
@@ -80,6 +81,16 @@ func apply(
 	// reason: the update has succeeded, and the next change cleans up again
 	_ = home.Cleanup(ctx)
 	return nil, nil
+}
+
+// newCommit is the first commit that the active snapshot does not have. It can be of the repository of an entry.
+func newCommit(old, next store.Snapshot) string {
+	for _, commit := range next.Commits {
+		if !slices.Contains(old.Commits, commit) {
+			return commit.Commit
+		}
+	}
+	return next.Commits[0].Commit
 }
 
 // unattended looks for Git and its helpers only where a sandboxed agent cannot write, because the check runs

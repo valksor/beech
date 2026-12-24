@@ -111,7 +111,7 @@ func TestAppliedKeepsTheLastChanges(t *testing.T) {
 	update(t, home, "m")
 	next("Third.")
 	follow(t, home, "m", true)
-	found, err := home.PrepareCheck(bg, source(t, home, "m"))
+	found, err := home.PrepareCheck(bg, "m", source(t, home, "m"))
 	if err != nil {
 		t.Fatal(err)
 	}

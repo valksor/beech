@@ -37,7 +37,7 @@ func asJSON(t *testing.T, value any) string {
 
 func TestParseExample(t *testing.T) {
 	testrepo.Isolate(t)
-	got, err := Parse(example)
+	got, err := Parse(example, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func parseFiles(t *testing.T, files map[string]string) (Marketplace, error) {
 	testrepo.Isolate(t)
 	dir := t.TempDir()
 	testrepo.Write(t, dir, files)
-	return Parse(dir)
+	return Parse(dir, nil)
 }
 
 func TestNamesAndVersions(t *testing.T) {
@@ -181,7 +181,7 @@ func TestSources(t *testing.T) {
 	}
 	reasons := map[string]string{
 		"root": "", "a": "", "up": "leaves the marketplace", "bare": `must start with "./"`,
-		"remote": `"github" is not supported`, "loose": "strict", "missing": "not a folder", "broken": "plugin.json",
+		"remote": "another repository", "loose": "strict", "missing": "not a folder", "broken": "plugin.json",
 	}
 	for _, pkg := range market.Packages {
 		want := reasons[pkg.Name]

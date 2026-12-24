@@ -223,13 +223,19 @@ func TestFill(t *testing.T) {
 		t.Errorf("missing %q", got)
 	}
 
-	for _, declaration := range []string{
-		`{"command":"${user_config.zone}"}`, `{"command":"a","env":{"B":"${C:-${user_config.zone}}"}}`,
-	} {
-		if _, err := Read(declare("weather", declaration), claude); err == nil ||
-			!strings.Contains(err.Error(), "user_config.zone} is not supported yet") {
-			t.Errorf("%s: %v", declaration, err)
-		}
+	// A userConfig option is not a value that a person stores as a variable.
+	option := definition(t, claude, `{"command":"a","env":{"B":"${C:-${user_config.zone}}","D":"${user_config.bed}"}}`)
+	if !slices.Equal(option.Options, []string{"bed", "zone"}) || !slices.Equal(option.Variables, []string{"C"}) ||
+		len(option.Missing(func(string) bool { return true })) != 0 {
+		t.Errorf("%q %q", option.Options, option.Variables)
+	}
+	filled, err = option.Fill(dirs, values(map[string]string{"user_config.zone": "north", "user_config.bed": ""}))
+	if err != nil || filled.Env["B"] != "north" || filled.Env["D"] != "" {
+		t.Errorf("%v %+v", err, filled.Env)
+	}
+	helper := declare("weather", `{"type":"http","url":"https://w.invalid","headersHelper":"echo ${user_config.zone}"}`)
+	if _, err := Read(helper, claude); err == nil || !strings.Contains(err.Error(), "CLAUDE_PLUGIN_OPTION_") {
+		t.Errorf("%v", err)
 	}
 }
 

@@ -24,6 +24,9 @@ type verdict struct {
 	top, specific             map[string]jsontext.Value
 	// notes are the texts for the agent of a call that Beech makes itself.
 	notes []string
+	// asked are the texts for the person of an "ask", and ran are the hooks that ran.
+	asked []string
+	ran   []Ran
 }
 
 // decide runs the hooks and combines their answers.
@@ -31,6 +34,7 @@ func (r *runner) decide() (verdict, error) {
 	jobs, later := apart(r.jobs(r.event))
 	// Before the other hooks, so that the queue has the order of the events.
 	unqueued := r.enqueue(later)
+	waiting := queuedOf(later, unqueued)
 	r.run(jobs)
 	missing := r.missing(r.event)
 	var result verdict
@@ -56,7 +60,9 @@ func (r *runner) decide() (verdict, error) {
 		missing = append(missing, again.missing...)
 		result.input = changed[0].answer.input
 	}
-	r.combine(&result, append(jobs, unqueued...), missing)
+	jobs = append(jobs, unqueued...)
+	r.combine(&result, jobs, missing)
+	result.ran = r.ranHooks(result, jobs, waiting, missing)
 	return result, nil
 }
 
@@ -182,19 +188,19 @@ func (r *runner) combine(result *verdict, jobs []job, missing []catalog.Requirem
 			decide(deny, text)
 		}
 	}
-	r.refuseAsk(result, jobs)
+	for _, j := range jobs {
+		if j.answer.decision == ask && j.hook.Open {
+			result.asked = append(result.asked,
+				fmt.Sprintf("Beech: %s of %s asked for a person: %s", j.hook.Name, j.hook.Package, j.answer.reason))
+		}
+	}
 }
 
 // refuseAsk makes an "ask" a deny, unless a person is there to answer it.
-func (r *runner) refuseAsk(result *verdict, jobs []job) {
+func (r *runner) refuseAsk(result *verdict) {
 	if result.decision != ask || r.request.Ask {
 		return
 	}
 	result.decision, result.reasons = deny, []string{askText}
-	for _, j := range jobs {
-		if j.answer.decision == ask && j.hook.Open {
-			result.person = append(result.person,
-				fmt.Sprintf("Beech: %s of %s asked for a person: %s", j.hook.Name, j.hook.Package, j.answer.reason))
-		}
-	}
+	result.person = append(result.person, result.asked...)
 }

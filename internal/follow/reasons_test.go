@@ -63,7 +63,7 @@ func parsed(t *testing.T, changes files) store.Snapshot {
 	maps.DeleteFunc(all, func(_, content string) bool { return content == "" })
 	dir := t.TempDir()
 	testrepo.Write(t, dir, all)
-	market, err := pkgformat.Parse(dir)
+	market, err := pkgformat.Parse(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

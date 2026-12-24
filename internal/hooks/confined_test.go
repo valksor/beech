@@ -64,13 +64,8 @@ func (w *world) confinedDoes(snippet string) {
 
 func (w *world) ran() bool { return testrepo.Read(w.t, w.data("ran")) != "" }
 
-func prints(answer string) string { return `printf '%s' '` + answer + `'` }
-
 func TestDecide(t *testing.T) {
 	w := confinedWorld(t, "PreToolUse", "PostToolUse", "SessionStart", "PermissionRequest")
-	specific := func(event, members string) string {
-		return prints(`{"hookSpecificOutput":{"hookEventName":"` + event + `",` + members + `}}`)
-	}
 	tests := map[string]struct {
 		event, answer string
 		// free is in the answer of a hook that may decide, and held in that of one that may not.

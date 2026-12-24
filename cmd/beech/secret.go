@@ -308,7 +308,7 @@ func removeSecret(ctx context.Context, name, server, variable string) error {
 		address = source.Address
 	}
 	entries = slices.DeleteFunc(entries, func(e secrets.Entry) bool {
-		return e.Login || e.Package != pkg || e.Server != server || e.Variable != variable ||
+		return e.Login || e.Option || e.Package != pkg || e.Server != server || e.Variable != variable ||
 			(qualified && e.Source != address)
 	})
 	if len(entries) == 0 {
@@ -359,6 +359,8 @@ func holder(pkg string, binding secrets.Binding) string {
 		return "the server " + binding.Server + " that you added"
 	case binding.Own():
 		return "the server " + binding.Server + " that you added, at " + binding.Origin
+	case binding.Option:
+		return pkg + ", option"
 	case binding.Server == "":
 		return pkg + ", scripts"
 	case binding.Origin == "":
@@ -571,6 +573,14 @@ func printMissingValues(out io.Writer, missing []missingValue) {
 
 // used reports whether an active package or a server that a person added still gets the value of the binding.
 func used(packages []installedPackage, settings config.Config, binding secrets.Binding) bool {
+	if binding.Option {
+		return slices.ContainsFunc(packages, func(p installedPackage) bool {
+			return p.source == binding.Source && p.pkg.Name == binding.Package &&
+				slices.ContainsFunc(pkgformat.Options(p.pkg), func(o pkgformat.Option) bool {
+					return o.Sensitive && o.Key == binding.Variable
+				})
+		})
+	}
 	reads := func(definition servers.Definition, err error) bool {
 		// reason: a server that cannot be read gets nothing, and the list of problems says why
 		if err != nil || definition.Origin() != binding.Origin {
@@ -675,7 +685,11 @@ func printMissing(out io.Writer, home store.Store, market string) {
 		line(out, "problem: the missing values cannot be listed: %v", err)
 		return
 	}
-	missing, problems := missingValues(packagesOf(market, source, snapshot), entries, catalog.Resolve(callerFrom(nil)))
+	view := catalog.Resolve(callerFrom(nil))
+	for _, text := range view.MissingOptions(market) {
+		line(out, "%s", text)
+	}
+	missing, problems := missingValues(packagesOf(market, source, snapshot), entries, view)
 	for _, err := range problems {
 		line(out, "problem: %v", err)
 	}

@@ -30,6 +30,9 @@ func (f Folders) value(name string) (value string, ok bool) {
 	return "", false
 }
 
+// OptionName is the key of "user_config.KEY".
+func OptionName(name string) (string, bool) { return strings.CutPrefix(name, "user_config.") }
+
 func fromBeech(name string) bool {
 	_, ok := Folders{}.value(name)
 	return ok
@@ -38,15 +41,12 @@ func fromBeech(name string) bool {
 // Fill returns the definition with each value in place and Dir resolved. stored gives the values of a person.
 // Nothing is returned with a gap, and an error never has a filled-in value.
 func (d Definition) Fill(folders Folders, stored func(name string) (string, bool)) (Definition, error) {
-	filled, missing, err := d.substitute(func(name string) (string, bool) {
+	filled, missing := d.substitute(func(name string) (string, bool) {
 		if value, ok := folders.value(name); ok {
 			return value, true
 		}
 		return stored(name)
 	})
-	if err != nil {
-		return Definition{}, err
-	}
 	if len(missing) > 0 {
 		return Definition{}, fmt.Errorf("no value is stored for %s", strings.Join(missing, ", "))
 	}
@@ -55,6 +55,7 @@ func (d Definition) Fill(folders Folders, stored func(name string) (string, bool
 			return Definition{}, fmt.Errorf("the URL of the server %w", err)
 		}
 	}
+	var err error
 	if filled.Dir, err = d.workingDir(filled.Dir, folders); err != nil {
 		return Definition{}, err
 	}
@@ -63,15 +64,17 @@ func (d Definition) Fill(folders Folders, stored func(name string) (string, bool
 
 // Missing lists the names that have no value and no default. has reports whether a person stored one.
 func (d Definition) Missing(has func(name string) bool) []string {
-	// reason: Read has made the same pass, so it cannot fail here
-	_, missing, _ := d.substitute(func(name string) (string, bool) { return "", fromBeech(name) || has(name) })
+	_, missing := d.substitute(func(name string) (string, bool) {
+		// An option is no stored value, and the catalog says what one lacks.
+		_, option := OptionName(name)
+		return "", option || fromBeech(name) || has(name)
+	})
 	return missing
 }
 
 // substitute fills a copy in one pass: a text that was filled in is never read again.
-func (d Definition) substitute(lookup func(string) (string, bool)) (Definition, []string, error) {
+func (d Definition) substitute(lookup func(string) (string, bool)) (Definition, []string) {
 	missing := map[string]bool{}
-	var failed error
 	need := func(name string) string {
 		value, ok := lookup(name)
 		if !ok {
@@ -95,9 +98,6 @@ func (d Definition) substitute(lookup func(string) (string, bool)) (Definition, 
 				continue
 			}
 			text = text[start+found.length:]
-			if strings.HasPrefix(found.name, "user_config.") {
-				failed = fmt.Errorf("${%s} is not supported yet", found.name)
-			}
 			switch value, ok := lookup(found.name); {
 			case ok:
 				result.WriteString(value)
@@ -128,7 +128,7 @@ func (d Definition) substitute(lookup func(string) (string, bool)) (Definition, 
 			}
 			d.Dir = replace(d.Dir)
 		}
-		return d, slices.Sorted(maps.Keys(missing)), nil
+		return d, slices.Sorted(maps.Keys(missing))
 	}
 
 	d.Command, d.URL = expand(d.Command), expand(d.URL)
@@ -171,7 +171,7 @@ func (d Definition) substitute(lookup func(string) (string, bool)) (Definition, 
 			set(&d.Headers, header, value)
 		}
 	}
-	return d, slices.Sorted(maps.Keys(missing)), failed
+	return d, slices.Sorted(maps.Keys(missing))
 }
 
 type found struct {

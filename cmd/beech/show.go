@@ -14,6 +14,9 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/connect"
+	"github.com/valksor/beech/internal/server"
+	sessions "github.com/valksor/beech/internal/session"
+	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/upstream"
 )
 
@@ -39,6 +42,9 @@ type shown struct {
 	Values []shownValue `json:"values"`
 	// Profiles are the connected client profiles. They do not depend on the directory.
 	Profiles []connect.State `json:"profiles"`
+	// Catalog is what "beech host" gives for "catalog", and OpenSessions counts the sessions of hosts.
+	Catalog      []server.Entry `json:"catalog"`
+	OpenSessions int            `json:"open_sessions"`
 }
 
 type shownItem struct {
@@ -113,6 +119,8 @@ func runShow(args []string) error {
 	addValues(&out, view)
 	addProfiles(&out, view.Home)
 	addHooks(&out, view)
+	addCatalog(&out, view)
+	addSessions(&out, view.Home)
 	addSandbox(&out, view)
 	if *asJSON {
 		return printJSON(os.Stdout, out)
@@ -154,6 +162,29 @@ func addServers(out *shown, view catalog.View) {
 				Transport: server.Definition.Transport, Missing: append([]string{}, upstream.Missing(server, entries)...), Reason: server.Reason,
 			})
 		}
+	}
+}
+
+func addCatalog(out *shown, view catalog.View) {
+	entries, problems := server.Entries(view)
+	out.Catalog = entries
+	for _, problem := range problems {
+		if !slices.Contains(out.Problems, problem) {
+			out.Problems = append(out.Problems, problem)
+		}
+	}
+}
+
+func addSessions(out *shown, home string) {
+	if home == "" {
+		return
+	}
+	open, err := store.Open()
+	if err == nil {
+		out.OpenSessions, err = sessions.Open(open)
+	}
+	if err != nil {
+		out.Problems = append(out.Problems, err.Error())
 	}
 }
 
@@ -275,6 +306,9 @@ func printShown(out io.Writer, view shown) {
 	printShownServers(out, view.Servers)
 	printShownPrograms(out, view.Programs)
 	printShownHooks(out, view)
+	if view.OpenSessions > 0 {
+		line(out, "open sessions of hosts: %d", view.OpenSessions)
+	}
 	printShownSandbox(out, view.Sandbox)
 	if len(view.Values) > 0 {
 		line(out, "values from rules:")

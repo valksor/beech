@@ -1,6 +1,7 @@
 package pkgformat
 
 import (
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -64,7 +65,7 @@ func exampleWithout(t *testing.T) map[string]string {
 
 func TestSameItemsInEachLayout(t *testing.T) {
 	testrepo.Isolate(t)
-	claude, err := Parse(example)
+	claude, err := Parse(example, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestSameItemsInEachLayout(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		got, err := Parse(dir)
+		got, err := Parse(dir, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +150,7 @@ func TestCodexMarketplace(t *testing.T) {
 		{"name":"odd","source":"./a","policy":"NOT_AVAILABLE"}]}`
 	reasons := map[string]string{
 		"text": "", "local": "", "available": "", "default": "", "bare": `must start with "./"`,
-		"nowhere": `must start with "./"`, "url": `"url" is not supported`, "npm": `"npm" is not supported`,
+		"nowhere": `must start with "./"`, "url": "another repository", "npm": `"npm" is not supported`,
 		"up": "leaves the marketplace", "not": "NOT_AVAILABLE", "odd": "marketplace entry",
 	}
 	for _, file := range []string{codexMarketplaceFile, marketplaceFile} {
@@ -186,7 +187,7 @@ func TestCodexMarketplace(t *testing.T) {
 	if _, err := parseFiles(t, map[string]string{marketplaceFile: `{"name":"m","plugins":[]}`, ".agents": ""}); err != nil {
 		t.Error(err)
 	}
-	if _, err := parseFiles(t, map[string]string{"x": ""}); err == nil || !strings.Contains(err.Error(), marketplaceFile) {
+	if _, err := parseFiles(t, map[string]string{"x": ""}); !errors.Is(err, ErrLoose) {
 		t.Errorf("no marketplace file: %v", err)
 	}
 }
@@ -593,7 +594,7 @@ func TestPortablePathThroughALink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	market, err := Parse(dir)
+	market, err := Parse(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

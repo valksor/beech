@@ -21,6 +21,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/session"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -102,6 +103,15 @@ func arguments(profile config.Profile) []string {
 	return args
 }
 
+// passedOn are the values of its environment that the entry of Codex must pass on: the role of a host, unless the
+// profile has one, and the session of a host.
+func passedOn(profile config.Profile) []string {
+	if profile.Role != "" {
+		return []string{session.Env}
+	}
+	return []string{scope.RoleEnv, session.Env}
+}
+
 // Prepare builds the entry of a profile.
 func Prepare(profile config.Profile) (Setup, error) {
 	var setup Setup
@@ -124,9 +134,7 @@ func Prepare(profile config.Profile) (Setup, error) {
 	}
 
 	if profile.Client == config.ClientCodex {
-		if profile.Role == "" {
-			next.EnvVars = []string{scope.RoleEnv}
-		}
+		next.EnvVars = passedOn(profile)
 		setup.Entry, err = tomlTable(next)
 		return setup, err
 	}
@@ -270,10 +278,13 @@ func differences(server map[string]any, profile config.Profile, own string) []st
 	if _, ok := env[scope.RoleEnv]; ok {
 		differs = append(differs, scope.RoleEnv+" in env")
 	}
-	// Without it, the role of a host does not arrive, and the caller gets the default role.
-	if passed, _ := server["env_vars"].([]any); profile.Client == config.ClientCodex && profile.Role == "" &&
-		!slices.Contains(passed, any(scope.RoleEnv)) {
-		differs = append(differs, scope.RoleEnv+" in env_vars")
+	// Without them, the role and the session of a host do not arrive.
+	if passed, _ := server["env_vars"].([]any); profile.Client == config.ClientCodex {
+		for _, variable := range passedOn(profile) {
+			if !slices.Contains(passed, any(variable)) {
+				differs = append(differs, variable+" in env_vars")
+			}
+		}
 	}
 
 	flags := flag.NewFlagSet("mcp", flag.ContinueOnError)

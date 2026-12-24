@@ -61,6 +61,13 @@ func TestOtherFormatIsParsedAgain(t *testing.T) {
 		!reflect.DeepEqual(loaded.Marketplace, built.Marketplace) {
 		t.Errorf("parsed again:\n%+v\nbuilt:\n%+v", loaded.Marketplace, built.Marketplace)
 	}
+	// An update starts from the old snapshot.
+	testrepo.Write(t, repo, map[string]string{"later.txt": "later\n"})
+	testrepo.Commit(t, repo)
+	next := update(t, home, "garden")
+	if next.ID == built.ID || next.Format != snapshotFormat {
+		t.Errorf("after the update: %s, format %d", next.ID, next.Format)
+	}
 }
 
 func TestExecutablesOfSkills(t *testing.T) {

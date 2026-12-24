@@ -248,6 +248,8 @@ type files struct {
 	config, sources string
 	// lists is when a tool list was saved, which changes what is listed only for a caller with direct tools.
 	lists time.Time
+	// session is the file of the session of a host.
+	session string
 }
 
 // watched is what can change the catalog: the two files, and the worktree link of the directory.
@@ -269,6 +271,12 @@ func watched(caller catalog.Caller) files {
 		return string(data)
 	}
 	result.config, result.sources = read("config.json"), read("state.json")
+	// Not Session, which would count as a use of the handle.
+	if caller.SessionFile != "" {
+		// reason: the catalog reports a session that cannot be read
+		data, _ := os.ReadFile(caller.SessionFile)
+		result.session = string(data)
+	}
 	if caller.Direct {
 		// reason: without the folder no list is saved
 		if info, err := os.Stat(upstream.ListFolder(home.Dir())); err == nil {

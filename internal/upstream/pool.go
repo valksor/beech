@@ -210,7 +210,9 @@ func fingerprint(view catalog.View, server catalog.Server, modes Modes) (string,
 	binding := bindingOf(server)
 	entries = slices.DeleteFunc(entries, func(e secrets.Entry) bool {
 		binding.Variable = e.Variable
-		return e.Binding != binding
+		// The plain options are in the package. A new sensitive one also needs a new connection.
+		option := e.Option && !server.Own() && e.Source == server.Source && e.Package == server.Package
+		return e.Binding != binding && !option
 	})
 	data, err := json.Marshal(struct {
 		Source, Declaration string

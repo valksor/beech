@@ -208,8 +208,8 @@ func TestConnectPrintsTheEntry(t *testing.T) {
 			file := filepath.Join(dir, "config.toml")
 			if test.client == "codex" {
 				got, _ = printedCodex(t, output)
-				if test.role == "" {
-					want.EnvVars = []string{"BEECH_ROLE"}
+				if want.EnvVars = []string{"BEECH_SESSION"}; test.role == "" {
+					want.EnvVars = []string{"BEECH_ROLE", "BEECH_SESSION"}
 				}
 				if strings.Contains(output, "Run this command") {
 					t.Errorf("codex has no command:\n%s", output)
@@ -491,7 +491,7 @@ func TestShowProfiles(t *testing.T) {
 			entry := func(command string, args ...string) map[string]any {
 				return map[string]any{
 					"command": command, "args": args,
-					"env": map[string]any{"BEECH_HOME": beech}, "env_vars": []string{"OTHER", "BEECH_ROLE"},
+					"env": map[string]any{"BEECH_HOME": beech}, "env_vars": []string{"OTHER", "BEECH_ROLE", "BEECH_SESSION"},
 				}
 			}
 			with := func(key string, value any) map[string]any {
@@ -594,6 +594,7 @@ func TestShowProfiles(t *testing.T) {
 
 			// The home and the role of a host reach Beech only through these keys.
 			roleLost := map[string]string{"claude-code": "", "codex": "BEECH_ROLE in env_vars"}[client]
+			sessionLost := map[string]string{"claude-code": "", "codex": "BEECH_SESSION in env_vars"}[client]
 			for _, test := range []struct {
 				value  map[string]any
 				detail string
@@ -602,7 +603,8 @@ func TestShowProfiles(t *testing.T) {
 				{with("env", map[string]any{}), "BEECH_HOME in env"},
 				{with("env", map[string]any{"BEECH_HOME": "/elsewhere"}), "BEECH_HOME in env"},
 				{with("env", map[string]any{"BEECH_HOME": beech, "BEECH_ROLE": "limited"}), "BEECH_ROLE in env"},
-				{with("env_vars", []string{"OTHER"}), roleLost},
+				{with("env_vars", []string{"OTHER", "BEECH_SESSION"}), roleLost},
+				{with("env_vars", []string{"OTHER", "BEECH_ROLE"}), sessionLost},
 			} {
 				want, status := "", "present"
 				if test.detail != "" {

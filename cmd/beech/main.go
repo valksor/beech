@@ -22,16 +22,21 @@ import (
 
 const usage = `usage:
   beech mcp [--role <name>] [--run-tool] [--tools <search|direct>] [--profile <id>]
+            [--session <handle>]
                                               MCP server on standard input and output, with --run-tool
                                               also a tool that runs programs outside the client's sandbox,
                                               with --tools direct each tool of an MCP server as its own tool
+  beech host                                  JSON lines on standard input and output, for a program that
+                                              hosts agents, see docs/hosts.md
   beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--tools <search|direct>]
                 [--mcp-from-host] [--ask]
                                               the MCP and hook entries for a client profile, and remember the
                                               profile, with --ask an "ask" of a hook goes to Claude Code
   beech disconnect <claude-code|codex> [--profile <path>]
                                               forget a profile, and say which entry to remove
-  beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
+  beech source add <address> [--ref <ref>] [--name <name>]
+                                              show a marketplace, ask, and add it, with --name the name of a
+                                              source that has only skills
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
   beech source update <marketplace>           show what changed, ask, and switch to it
@@ -45,7 +50,8 @@ const usage = `usage:
                                               declare a program of a package as read-only, or change it
   beech program remove <name>                 remove that, also from the rules and roles
   beech program list [--json]                 the declared programs
-  beech run [--role <name>] [--project <directory>] <package> -- <command> [<argument>...]
+  beech run [--role <name>] [--project <directory>] [--session <handle>]
+            <package> -- <command> [<argument>...]
                                               a program with the environment of a package
   beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <name> <VARIABLE> [--expires <YYYY-MM-DD>]
@@ -56,6 +62,9 @@ const usage = `usage:
   beech secret remove <package>:<server> <VARIABLE>
   beech secret remove <name> <VARIABLE>
   beech secret remove <package> --scripts <VARIABLE>
+  beech option set <package> <key>            store a value that a package asks for in "userConfig"
+  beech option list [--json]                  those values, without the sensitive ones
+  beech option remove <package> <key>
   beech server add <name> --url <url> [--header "<Name>: <value>"]...
   beech server add <name> [--env <NAME>=<value>]... -- <command> [<argument>...]
   beech server add <name> --json <declaration>
@@ -71,7 +80,8 @@ const usage = `usage:
   beech runtime list [--json]                 the runtimes, and their versions now
   beech runtime set <name> <path> [--minimum <version>]
   beech runtime remove <name>
-  beech hook <claude-code|codex> [--role <name>] [--profile <id>] [--ask] [--catalog]
+  beech hook <claude-code|codex> [--role <name>] [--profile <id>] [--session <handle>] [--ask]
+             [--catalog]
                                               run the hooks of packages for the event on standard input,
                                               with --ask an "ask" of a hook goes to Claude Code, with
                                               --catalog only list the skills when a session starts
@@ -136,6 +146,8 @@ func run(ctx context.Context, args []string) error {
 			return runGrant(ctx, args[1:])
 		case "hook":
 			return runHook(ctx, args[1:])
+		case "host":
+			return runHost(ctx, args[1:])
 		case hooks.WorkerCommand: // not in the usage, because only "beech hook" starts it
 			return runHookWorker(ctx, args[1:])
 		case "role":
@@ -148,6 +160,8 @@ func run(ctx context.Context, args []string) error {
 			return runPrograms(ctx, args[1:])
 		case "secret":
 			return runSecret(ctx, args[1:])
+		case "option":
+			return runOption(ctx, args[1:])
 		case "server":
 			return runServer(ctx, args[1:])
 		case "runtime":
@@ -167,6 +181,7 @@ func run(ctx context.Context, args []string) error {
 	runTool := flags.Bool("run-tool", false, "")
 	tools := config.ToolsFlag(flags)
 	profile := flags.String("profile", "", "")
+	handle := flags.String("session", "", "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
 	}
@@ -179,7 +194,7 @@ func run(ctx context.Context, args []string) error {
 			given = role
 		}
 	})
-	caller := callerFrom(given)
+	caller := bound(callerFrom(given), flags, handle)
 	caller.RunTool, caller.Direct, caller.Profile = *runTool, *tools == config.ToolsDirect, *profile
 	// A write to a client that is gone must fail and not end Beech, which has programs to end.
 	broken := make(chan os.Signal, 1)
