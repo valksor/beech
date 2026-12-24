@@ -54,6 +54,8 @@ type Item struct {
 	Matched bool
 	// Reason says why an agent does not get the item. It is empty when the item is offered.
 	Reason string
+	// byAgent marks an item that only the agent of a child session takes away, so that its programs stay.
+	byAgent bool
 }
 
 // Offered reports whether an agent gets the item.
@@ -79,6 +81,9 @@ type View struct {
 	Programs []Program
 	// Write means that the role lets the caller run programs.
 	Write bool
+	// Child is set in a child session with an agent, and noPrograms when that agent does not allow them.
+	Child      *Child
+	noPrograms bool
 	// Direct is that of the caller, and Profile too.
 	Direct  bool
 	Profile string
@@ -178,7 +183,7 @@ func Resolve(caller Caller) View {
 	if !known && view.Role == scope.DefaultRole {
 		role, known = config.Role{All: true, Write: true}, true
 	}
-	view.Write = role.Write && caller.RoleErr == nil && session.Err == nil
+	view.Write = role.Write && caller.RoleErr == nil && session.Err == nil && !session.ReadOnly
 	view.packages = r.packages
 	if caller.RoleErr == nil && known {
 		view.role = &role
@@ -266,6 +271,8 @@ func Resolve(caller Caller) View {
 		}
 		return strings.Compare(a.Info.Kind+a.Marketplace, b.Info.Kind+b.Marketplace)
 	})
+	// After the names, so that a child calls each item as its parent does.
+	view.limitToAgents(session.Agents)
 	return view
 }
 
@@ -528,9 +535,24 @@ func (r *resolution) absent(ref config.Ref, own map[string]jsontext.Value) strin
 
 // Find returns the one item that the name means for this caller. kind can be empty.
 func (v View) Find(name, kind string) (Item, error) {
+	return v.find(name, Item.Offered, func(item Item) bool { return kind == "" || item.Info.Kind == kind })
+}
+
+// Invocable reports whether a person can start the item by name, also one that only a person may run.
+func (i Item) Invocable() bool {
+	return i.Allowed && i.Info.UserInvocable && i.Info.Kind != "agent" && (i.Reason == "" || i.Reason == personOnly)
+}
+
+// ForPerson is Find for a command or a skill that a person starts.
+func (v View) ForPerson(name string) (Item, error) {
+	return v.find(name, Item.Invocable, Item.Invocable)
+}
+
+// find takes of the allowed items that wanted accepts the one that the name means and that usable accepts.
+func (v View) find(name string, usable, wanted func(Item) bool) (Item, error) {
 	var full, bare []Item
 	for _, item := range v.Items {
-		if !item.Allowed || (kind != "" && item.Info.Kind != kind) {
+		if !item.Allowed || !wanted(item) {
 			continue
 		}
 		switch name {
@@ -543,7 +565,7 @@ func (v View) Find(name, kind string) (Item, error) {
 	if len(full) == 0 {
 		full = bare
 	}
-	offered := slices.DeleteFunc(slices.Clone(full), func(i Item) bool { return !i.Offered() })
+	offered := slices.DeleteFunc(slices.Clone(full), func(i Item) bool { return !usable(i) })
 	switch {
 	case len(offered) == 1:
 		return offered[0], nil

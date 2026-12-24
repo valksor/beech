@@ -56,6 +56,19 @@ func logins(t *testing.T, s Store) {
 	if err != nil || value != "planted-next" || !renewed.Set.Equal(entry.Set) || renewed.Service != entry.Service {
 		t.Fatalf("%v %q %+v", err, value, renewed)
 	}
+	// An ended login has a date that is over, until a refresh works again.
+	if err := s.End(ctx, renewed); err != nil {
+		t.Fatal(err)
+	}
+	if ended, _, _, err := s.Login(ctx, bound); err != nil || !ended.Expired() {
+		t.Errorf("after the end: %v %+v", err, ended)
+	}
+	if err := s.Renew(ctx, renewed, "planted-next"); err != nil {
+		t.Fatal(err)
+	}
+	if back, _, _, err := s.Login(ctx, bound); err != nil || back.Expired() {
+		t.Errorf("after a refresh: %v %+v", err, back)
+	}
 	// A login that was made again has another date, and a removed one stays removed.
 	if err := s.SetLogin(ctx, bound, "https://login.example", "planted-again"); err != nil {
 		t.Fatal(err)
@@ -66,6 +79,12 @@ func logins(t *testing.T, s Store) {
 	again, value, _, err := s.Login(ctx, bound)
 	if err != nil || value != "planted-again" || again.Set.Equal(entry.Set) {
 		t.Errorf("%v %q", err, value)
+	}
+	if err := s.End(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+	if other, _, _, err := s.Login(ctx, bound); err != nil || other.Expired() {
+		t.Errorf("the end of an earlier login: %v %+v", err, other)
 	}
 	if err := s.Remove(ctx, func(b Binding) bool { return b.Login }); err != nil {
 		t.Fatal(err)

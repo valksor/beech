@@ -238,3 +238,58 @@ func TestOffOnlyRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A session that requires the sandbox keeps that for a handle that gives no items any more.
+func TestMaximumOfAHandle(t *testing.T) {
+	home, project := garden(t)
+	other := testrepo.Dir(t)
+	most := config.Grant{Git: true}
+	strict, _, _ := made(t, home, Session{Directory: project, Sandbox: Required, MaxGrants: most})
+	ended, _, folder := made(t, home, Session{Directory: project, Sandbox: Required, MaxGrants: most})
+	if err := End(context.Background(), folder); err != nil {
+		t.Fatal(err)
+	}
+	plain, _, _ := made(t, home, Session{Directory: project})
+	broken, _, spoiled := made(t, home, Session{Directory: project})
+	testrepo.Write(t, spoiled, map[string]string{store.SessionFile: "{"})
+
+	const none = "{}"
+	given := func(grant *config.Grant) string {
+		switch {
+		case grant == nil:
+			return ""
+		case grant.Flags() == "":
+			return none
+		}
+		return grant.Flags()
+	}
+	for name, test := range map[string]struct {
+		dir       string
+		flag, env *string
+		want      string
+	}{
+		"no session":                 {},
+		"none":                       {env: text(None)},
+		"unknown":                    {env: text("bs_no")},
+		"not strict":                 {env: text(plain)},
+		"strict":                     {env: text(strict), want: "--git"},
+		"ended":                      {env: text(ended), want: "--git"},
+		"another directory":          {dir: other, env: text(strict), want: "--git"},
+		"a file that cannot be read": {env: text(broken), want: none},
+		// Values that give no session accept nothing, if one of them can require the sandbox.
+		"two values":              {flag: text(plain), env: text(strict), want: none},
+		"a handle and none":       {flag: text(strict), env: text(None), want: none},
+		"a broken one and none":   {flag: text(broken), env: text(None), want: none},
+		"an empty value":          {flag: text(""), env: text(strict), want: none},
+		"two that are not strict": {flag: text(plain), env: text(None)},
+	} {
+		dir := test.dir
+		if dir == "" {
+			dir = project
+		}
+		view := catalog.Resolve(Bind(catalog.Caller{Dir: dir, Role: scope.DefaultRole}, test.flag, test.env))
+		if got := given(view.Session.Maximum); got != test.want {
+			t.Errorf("%s: %q, want %q", name, got, test.want)
+		}
+	}
+}

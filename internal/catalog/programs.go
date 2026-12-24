@@ -34,6 +34,8 @@ type Package struct {
 	// Confined means that a matching rule puts its programs into the sandbox, and Grant is what counts for its source.
 	Confined bool
 	Grant    config.Grant
+	// Maximum is set when the host of the session requires the sandbox. A grant above it stops the program.
+	Maximum *config.Grant
 	// Unconfinable says why Beech cannot tell whether it needs the sandbox. Then nothing of it starts.
 	Unconfinable string
 	// Options are the userConfig options of the package.
@@ -42,17 +44,22 @@ type Package struct {
 
 // Package returns the one package that the name means, if the caller may run its programs.
 func (v View) Package(name string) (Package, error) {
-	if !v.Write {
+	switch {
+	case v.Session.ReadOnly:
+		return Package{}, errors.New("this child session is read-only")
+	case !v.Write:
 		return Package{}, errors.New("the role may not run programs")
+	case v.noPrograms:
+		return Package{}, errors.New(byChild)
 	}
 	found := map[string]Package{}
 	for _, item := range v.Items {
-		if item.Allowed && (name == item.Package || name == item.PackageName()) {
+		if (item.Allowed || item.byAgent) && (name == item.Package || name == item.PackageName()) {
 			found[item.PackageName()] = Package{Name: item.Package, Root: item.Root, Data: item.Data}
 		}
 	}
 	for _, s := range v.Servers {
-		if s.Allowed && !s.Own() && (name == s.Package || name == s.PackageName()) {
+		if (s.Allowed || s.byAgent) && !s.Own() && (name == s.Package || name == s.PackageName()) {
 			found[s.PackageName()] = Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data}
 		}
 	}
@@ -138,7 +145,7 @@ func (v View) complete(key string, result Package) Package {
 
 // runLine is the shell command that runs a program of the package, or nothing when the caller cannot use one.
 func (v View) runLine(item Item) (string, error) {
-	if !v.Write {
+	if !v.MayRun() {
 		return "", nil
 	}
 	runnable := false

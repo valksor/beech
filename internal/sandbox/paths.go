@@ -104,11 +104,13 @@ func expand(path, project string) (string, error) {
 	return path, nil
 }
 
-// followed is a path with its links resolved, the folders that hold the links that it passed, and those links.
+// followed is a path with its links resolved, the folders that hold the links that it passed, and those links. With
+// an error, path is what was resolved and left is the rest.
 type followed struct {
 	path    string
 	links   []string
 	crossed []crossing
+	left    []string
 }
 
 // crossing is one link: where it is, and what it points to.
@@ -131,7 +133,8 @@ func follow(path string) (followed, error) {
 		next := filepath.Join(result.path, name)
 		info, err := os.Lstat(next)
 		if err != nil {
-			return followed{}, fmt.Errorf("resolve %q: %w", path, err)
+			result.left = append([]string{name}, rest...)
+			return result, fmt.Errorf("resolve %q: %w", path, err)
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			result.path = next

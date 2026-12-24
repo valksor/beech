@@ -25,6 +25,8 @@ type ToolEvent struct {
 	// Response is for PostToolUse, and Error for PostToolUseFailure.
 	Response any
 	Error    string
+	// Ask means that a person can be asked before the call. Without it an "ask" is a deny.
+	Ask bool
 	// Fixed means that a changed input would change the meaning of the call, so that it is a deny.
 	Fixed bool
 	// Own is a package whose hooks get OwnInput, because they compare with the short name of its agent.
@@ -42,6 +44,9 @@ type ToolAnswer struct {
 	Input, Output jsontext.Value
 	// Notes are texts for the agent.
 	Notes []string
+	// Ask means that a person has to say yes before the call. Asked are the texts of the hooks for that person.
+	Ask   bool
+	Asked []string
 }
 
 // RunTool runs the hooks of the event. An error means that Beech cannot tell what the hooks allow.
@@ -78,12 +83,15 @@ func RunTool(ctx context.Context, call ToolEvent) (_ ToolAnswer, err error) {
 	if err != nil {
 		return ToolAnswer{}, err
 	}
+	r.request.Ask = call.Ask && call.Name == "PreToolUse"
 	r.refuseAsk(&verdict)
 	result := ToolAnswer{Input: verdict.input, Notes: verdict.notes}
 	switch {
 	// A client stops its agent at "continue": false, so the call must not happen either.
 	case beforeTool(call.Name) && (verdict.decision == deny || verdict.stop):
 		result.Denied, result.Input = cmp.Or(joined(append(verdict.reasons, verdict.stopReasons...)), neutral), nil
+	case verdict.decision == ask:
+		result.Ask, result.Asked = true, verdict.asked
 	case call.Name == "PostToolUse":
 		result.Output = verdict.specific["updatedToolOutput"]
 		if result.Output == nil && strings.HasPrefix(call.Tool, "mcp__") {

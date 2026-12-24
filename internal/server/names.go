@@ -13,10 +13,10 @@ func ClaudeNames(view catalog.View) []string {
 		// reason: a list that cannot be read is a problem of the catalog, which reports it
 		tools, _, saved, _ := savedTools(view, server)
 		if !saved {
-			result = append(result, claudePrefix(server)+unlisted)
+			result = append(result, server.ClaudePrefix()+unlisted)
 		}
 		for _, tool := range tools {
-			result = append(result, claudePrefix(server)+replaced(tool.Name))
+			result = append(result, server.ClaudePrefix()+catalog.ClaudeWord(tool.Name))
 		}
 	}
 	return result

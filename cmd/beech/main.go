@@ -56,6 +56,9 @@ const usage = `usage:
   beech run [--role <name>] [--project <directory>] [--session <handle>]
             <package> -- <command> [<argument>...]
                                               a program with the environment of a package
+  beech command <package>:<command> [--role <name>] [-- <argument>...]
+                                              start a command or a skill in a terminal, also one that only a
+                                              person may run, without a session
   beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <name> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <package> --scripts <VARIABLE> [--expires <YYYY-MM-DD>]
@@ -73,7 +76,9 @@ const usage = `usage:
                     [--network <origin>|all]... [--decide] [--here-documents]]
                                               run the hooks of the project itself in clients other than
                                               Claude Code, with pinned only those that you approved,
-                                              with --sandbox in the sandbox with that grant
+                                              with --sandbox in the sandbox with that grant. In
+                                              Claude Code, the shell wrapper of "beech connect"
+                                              gives them the packages of Beech
   beech project approve <directory>           show what changed, ask, and approve it
   beech project list [--json]                 the projects whose hooks Beech runs
   beech project remove <directory>            run them no longer
@@ -120,6 +125,9 @@ const usage = `usage:
   beech role remove <name>
   beech show [<directory>] [--role <name>] [--json]
                                               what a caller gets there, and why not the rest
+  beech export [<file>]                       your choices for another computer, without secrets and
+                                              logins, see docs/second-computer.md
+  beech import <file>                         show what a file of "beech export" gives, ask, and apply it
 
 <p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program|hook>/<name> or server/<name> for a
 server that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
@@ -173,8 +181,14 @@ func run(ctx context.Context, args []string) error {
 			return runRole(ctx, args[1:])
 		case "show":
 			return runShow(args[1:])
+		case "export":
+			return runExport(ctx, args[1:])
+		case "import":
+			return runImport(ctx, args[1:])
 		case "run":
 			return runProgram(ctx, args[1:])
+		case "command":
+			return runCommand(ctx, args[1:])
 		case "program":
 			return runPrograms(ctx, args[1:])
 		case "secret":

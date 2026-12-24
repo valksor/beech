@@ -162,7 +162,11 @@ func projectNotes(entry config.Project, project projecthooks.Project) []string {
 		runs = "In clients other than Claude Code, Beech runs these hooks in its sandbox. Claude Code runs them " +
 			"itself, outside of it."
 	}
-	notes := []string{runs, "They are code of the branch that is checked out, so another branch can run other code."}
+	notes := []string{
+		runs,
+		"In Claude Code, the shell wrapper of \"beech connect\" gives these hooks the packages of Beech.",
+		"They are code of the branch that is checked out, so another branch can run other code.",
+	}
 	if entry.Grant != nil {
 		notes = append(notes, grantNotes(*entry.Grant)...)
 	}

@@ -54,7 +54,7 @@ func TestMirrorHomeAndSandboxChoices(t *testing.T) {
 		t.Errorf("%v", got.FixedPaths)
 	}
 	output, err = inTerminal(t, "yes\n", append(project, "--mirror-home", "--sandbox", "--read", "/usr/share")...)
-	if err != nil || !strings.Contains(output, "in its sandbox") || !strings.Contains(output, "read /usr/share") ||
+	if err != nil || !strings.Contains(output, "in its sandbox") || !strings.Contains(output, "shell wrapper") || !strings.Contains(output, "read /usr/share") ||
 		!strings.Contains(output, "Mirrored home: these hooks") {
 		t.Fatalf("%v: %s", err, output)
 	}

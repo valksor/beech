@@ -150,7 +150,7 @@ func (r *runner) hostAnswer(v verdict) (HostAnswer, error) {
 		reasons = append(slices.Clone(reasons), v.stopReasons...)
 	}
 	if v.decision == ask {
-		reasons, person = []string{askText}, append(slices.Clone(person), v.asked...)
+		reasons, person = []string{AskText}, append(slices.Clone(person), v.asked...)
 	}
 	switch {
 	case stops(name):

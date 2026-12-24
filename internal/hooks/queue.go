@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/launch"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/session"
@@ -44,6 +45,8 @@ type queued struct {
 	// Host is the folder of the session of a host, and HostID the ID that the host gave.
 	Host   string `json:"host,omitzero"`
 	HostID string `json:"host_id,omitzero"`
+	// Maximum is that of the session, so that the sandbox also holds when the session cannot be read later.
+	Maximum *config.Grant `json:"max_grants,omitzero"`
 	// Project and Directory are the two directories of the event.
 	Project   string `json:"project"`
 	Directory string `json:"directory"`
@@ -97,7 +100,7 @@ func (r *runner) add(j job) error {
 		Client: r.request.Client, Package: h.Package, Name: h.Name, Digest: h.Digest, Event: r.event.name,
 		Session: r.event.session, Project: r.projectDir, Directory: r.event.directory, Input: input,
 		Env: launch.Kept(r.request.Env), Time: time.Now().UTC(),
-		Host: r.project.Session.Folder, HostID: r.project.Session.ID,
+		Host: r.project.Session.Folder, HostID: r.project.Session.ID, Maximum: r.project.Session.Maximum,
 		Profile: r.request.Caller.Profile, OwnProjectHooks: r.ownProjectHooks,
 	}, json.Deterministic(true), lenient)
 	if err != nil {
@@ -182,8 +185,9 @@ func (q queued) find(ctx context.Context) (*runner, *found) {
 		event:  event{name: q.Event, session: q.Session, directory: q.Directory},
 		ending: ctx, projectDir: q.Project, ownProjectHooks: q.OwnProjectHooks,
 	}
-	if q.Host != "" {
+	if q.Host != "" || q.Maximum != nil {
 		later := session.Later(q.Host, q.HostID)
+		later.Maximum = q.Maximum
 		r.request.Caller.Session = func() catalog.Session { return later }
 	}
 	r.find()

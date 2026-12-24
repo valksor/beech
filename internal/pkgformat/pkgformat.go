@@ -86,7 +86,7 @@ type Item struct {
 	ArgumentNames   []string `json:"argument_names,omitempty"`
 	UserInvocable   bool     `json:"user_invocable"`
 	PersonOnly      bool     `json:"person_only"`
-	AllowedTools    []string `json:"allowed_tools,omitempty"`
+	AllowedTools    []string `json:"allowed_tools,omitzero"`
 	DisallowedTools []string `json:"disallowed_tools,omitempty"`
 	Model           string   `json:"model,omitempty"`
 	// File has the text of the item. For an inline one it is the file that declares it, or nothing for the entry.

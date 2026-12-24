@@ -41,12 +41,17 @@ type runOutput struct {
 func (s *session) run(ctx context.Context, request *mcp.CallToolRequest, in runInput) (
 	*mcp.CallToolResult, runOutput, error,
 ) {
+	ctx, request, refused := s.answeredAsk(ctx, request)
+	if refused != nil {
+		return refused, runOutput{}, nil
+	}
 	view := catalog.Resolve(s.caller)
 	limit, err := timeLimit(in.Timeout)
 	if err != nil {
 		return nil, runOutput{}, err
 	}
 	around := aroundShell(view, request, in.Command)
+	around.of = in.Package
 	var denied *mcp.CallToolResult
 	found, err := launch.Run(ctx, s.ending, view, os.Environ(), launch.Call{
 		Package: in.Package, Command: in.Command, Directory: in.Directory, Input: in.Input, Timeout: limit,

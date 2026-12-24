@@ -63,7 +63,7 @@ func addHooks(out *shown, view catalog.View) {
 		case hook.Unsupported != "":
 			entry.State = "not supported: " + hook.Unsupported
 		case hooks.Withheld(hook) && !entry.Required:
-			entry.State = "off by the privacy rule: its package has items that only a person may run"
+			entry.State = "off by the privacy rule, unless a person can start the person-only commands of its package"
 		default:
 			entry.State = hookOn
 		}

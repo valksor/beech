@@ -49,11 +49,12 @@ func TestSessionThatIsRefused(t *testing.T) {
 		new(`,"tools":[""]`):                     codeBadRequest,
 		new(`,"off":["beds"]`):                   codeBadRequest,
 		new(`,"off":["beds@garden/skill/a/b"]`):  codeBadRequest,
-		new(`,"sandbox":"required"`):             codeSandboxNotReady,
+		new(`,"max_grants":{}`):                  codeBadRequest,
 		new(`,"role":"absent"`):                  codeUnknownRole,
 		new(`,"events":["PostCompact"]`):         codeUnknownEvent,
-		new(`,"parent":"bs_x"`):                  codeNotSupported,
-		new(`,"read_only":true`):                 codeNotSupported,
+		new(`,"parent":"bs_x"`):                  codeBadRequest,
+		new(`,"read_only":true`):                 codeBadRequest,
+		`{"action":"new","parent":"bs_x"}`:       codeUnknownSession,
 		`{"action":"attach"}`:                    codeBadRequest,
 		`{"action":"attach","handle":"bs_x"}`:    codeUnknownSession,
 		`{"action":"end","handle":"bs_x"}`:       codeUnknownSession,
@@ -147,7 +148,7 @@ func TestOffList(t *testing.T) {
 	w := newWorld(t)
 	w.both()
 	c := dial(t)
-	full := w.session(c, "")
+	full := w.session(c, `,"commands":true`)
 	all := listed(c, full)
 	for off, gone := range map[string][]string{
 		`beds@garden`:                      {"beds@garden/skill/watering"},
@@ -182,7 +183,8 @@ func TestOffList(t *testing.T) {
 		t.Errorf("%v", problems)
 	}
 
-	// "change" says what the session loses, and only "change" turns it on again.
+	// "change" says what the session loses of what it loaded, and only "change" turns it on again.
+	c.call("command", full.of(`,"name":"beds:watering"`))
 	change := func(more string) map[string]any {
 		return c.call("session", `{"action":"change","handle":"`+full.handle+`"`+more+`}`)
 	}
@@ -193,7 +195,7 @@ func TestOffList(t *testing.T) {
 	if got := removed(change(`,"off":[]`)); got != `[]` || !slices.Equal(listed(c, full), all) {
 		t.Errorf("%s", got)
 	}
-	if got := change(`,"role":"idle"`); len(got["removed"].([]any)) != len(all) || len(listed(c, full)) != 0 {
+	if got := change(`,"role":"idle"`); len(got["removed"].([]any)) != 1 || len(listed(c, full)) != 0 {
 		t.Errorf("%v", got)
 	}
 	if change(`,"role":""`); !slices.Equal(listed(c, full), all) {
@@ -326,5 +328,34 @@ func TestSessionWritesNothingOnAnError(t *testing.T) {
 	c.ask("session", `{"action":"new","directory":`+quoted(t, w.dir)+`,"role":"absent"}`)
 	if _, err := os.Stat(filepath.Join(w.beech, "sessions")); !os.IsNotExist(err) {
 		t.Error("a refused session is stored", err, context.Background().Err())
+	}
+}
+
+// A host can support what Beech does not run, but only of what the session gets.
+func TestComponentsForTheHost(t *testing.T) {
+	w := newWorld(t)
+	w.configure(`"rules":[{"name":"bees","directory":"` + w.dir + `","packages":["beds@garden","bees@garden"]}],
+		"roles":{"idle":{},"hives":{"packages":["bees@garden"]},"beds":{"packages":["beds@garden"]}}`)
+	c := dial(t)
+	for more, want := range map[string]int{
+		"":                       1,
+		`,"role":"hives"`:        1,
+		`,"role":"beds"`:         0,
+		`,"role":"idle"`:         0,
+		`,"off":["bees@garden"]`: 0,
+		`,"off":["beds@garden"]`: 1,
+	} {
+		found := c.call("catalog", w.session(c, more).of(""))["not_run"].([]any)
+		if len(found) != want {
+			t.Fatalf("%s: %v", more, found)
+		}
+		if want == 0 {
+			continue
+		}
+		got := found[0].(map[string]any)
+		if got["package"] != "bees@garden" || got["kind"] != "lsp-server" || got["name"] != "comb" ||
+			got["file"] != ".lsp.json" || quoted(t, got["declaration"]) != `{"command":"comb"}` {
+			t.Errorf("%s: %v", more, got)
+		}
 	}
 }

@@ -27,12 +27,20 @@ func limits(
 	if pkg.Unconfinable != "" {
 		return nil, nil, fmt.Errorf("%w: %s", ErrSandbox, pkg.Unconfinable)
 	}
+	// Before anything is made: a grant is not cut down, so the program does not start at all.
+	if above := sandbox.Above(pkg, view.Directory).Flags(); above != "" {
+		return nil, nil, fmt.Errorf("%w: it needs more than the host of the session accepts: %s", ErrSandbox, above)
+	}
 	name, market, _ := strings.Cut(pkg.Key, "@")
 	state, data := store.SandboxDir(view.Home, market, name), pkg.Data
-	// The hooks of a project are in no package, so each project has its own private folders.
-	if pkg.Key == config.ProjectKey {
+	switch pkg.Key {
+	case config.ProjectKey:
+		// The hooks of a project are in no package, so each project has its own private folders.
 		state = store.ProjectSandboxDir(view.Home, view.Directory)
 		data = filepath.Join(state, "data")
+	case "":
+		// A server that a person added has no package, and its data folder has its name.
+		state = store.SandboxServerDir(view.Home, filepath.Base(pkg.Data))
 	}
 	result := &sandbox.Limits{
 		Home: view.Home, State: state, Root: pkg.Root, Requires: pkg.Requires,

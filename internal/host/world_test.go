@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
@@ -22,6 +23,8 @@ const hostWord = "host-of-the-test"
 
 // TestMain makes the test binary act as "beech host", or as the worker that a hook starts.
 func TestMain(m *testing.M) {
+	// The sandbox of Linux starts the test binary as its relay.
+	sandbox.RunRelay()
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == hooks.WorkerCommand:
 		if err := hooks.Work(context.Background(), os.Args[2]); err != nil {
@@ -45,7 +48,10 @@ func files() map[string]string {
 	hook := func(name string) string { return `"command":"sh \"${CLAUDE_PLUGIN_ROOT}/h/` + name + `\""` }
 	return map[string]string{
 		".claude-plugin/marketplace.json": `{"name":"garden","plugins":[{"name":"beds","source":"./beds"},
-			{"name":"seeds","source":"./seeds"},{"name":"notes","source":"./notes"}]}`,
+			{"name":"seeds","source":"./seeds"},{"name":"notes","source":"./notes"},
+			{"name":"hives","source":"./hives"},
+			{"name":"keepers","source":"./keepers"},{"name":"bees","source":"./bees"},
+			{"name":"twin","source":"./twin"},{"name":"pair","source":"./pair"}]}`,
 		"notes/hooks/hooks.json": `{"hooks":{
 			"PostToolUse":[{"hooks":[{"type":"command",` + hook("keep.sh") + `}]}],
 			"Stop":[{"hooks":[{"type":"command",` + hook("keep.sh") + `}]}],
@@ -72,6 +78,42 @@ esac
 			"argument-hint: <bed>\n---\nWarn.\n",
 		"seeds/commands/sow.md": "---\ndescription: Sow one bed.\n---\nSow.\n",
 		"seeds/.mcp.json":       `{"mcpServers":{"almanac":{"command":"almanac","args":["${BED_SOIL}"]}}}`,
+		// "hives" has commands with their text in the declaration, and no rule turns it on by default.
+		"hives/.claude-plugin/plugin.json": `{"name":"hives","userConfig":{"zone":{"type":"string","default":"east"}},
+			"commands":{
+			"label":{"content":"---\narguments: [bed, season]\n---\nLabel $bed for $season in ${user_config.zone}."},
+			"smoke":{"content":"---\ndisable-model-invocation: true\n---\nSmoke $ARGUMENTS."},
+			"close":{"content":"---\ndisable-model-invocation: true\n---\nClose."},
+			"move":{"content":"Move."}}}`,
+		"hives/hooks/hooks.json": `{"hooks":{
+			"UserPromptExpansion":[{"matcher":"hives:close","hooks":[{"type":"command",` + hook("close.sh") + `}]},
+				{"matcher":"hives:move","hooks":[{"type":"command",` + hook("move.sh") + `}]},
+				{"matcher":"hives:label","hooks":[{"type":"command",` + hook("note.sh") + `}]}],
+			"Stop":[{"hooks":[{"type":"command",` + hook("kept.sh") + `}]}]}}`,
+		"hives/h/close.sh": `cat >/dev/null
+printf '%s' '{"decision":"block","reason":"The hive stays open.\n\tCome back at noon.","systemMessage":"Closed."}'
+`,
+		"hives/h/move.sh": "cat >/dev/null\necho 'no ladder' >&2\nexit 1\n",
+		"hives/h/note.sh": `cat >"$HOME/typed"
+echo "The bees are calm."
+`,
+		"hives/h/kept.sh": `cat >"$HOME/hive.kept"`,
+		// "keepers" has agents and needs "seeds". "bees" has a server, and nothing needs it.
+		"keepers/.claude-plugin/plugin.json": `{"name":"keepers","dependencies":["seeds"]}`,
+		"keepers/agents/keeper.md": "---\ndescription: Keep the garden.\nmodel: opus\n" +
+			"tools: Read, Bash(git *), mcp__plugin_seeds_almanac, mcp__almanac__tides, mcp__plugin_bees_hum, " +
+			"mcp__nothing__x\n---\nKeep.\n",
+		"keepers/agents/plain.md": "---\ndescription: Help.\n---\nHelp with $ARGUMENTS.\n",
+		"keepers/hooks/hooks.json": `{"hooks":{"PreToolUse":[{"matcher":"Task","hooks":[{"type":"command",` +
+			hook("task.sh") + `}]}]}}`,
+		"keepers/h/task.sh": `cat >"$HOME/task"`,
+		"bees/.mcp.json":    `{"mcpServers":{"hum":{"command":"hum"}}}`,
+		"bees/.lsp.json":    `{"comb":{"command":"comb"}}`,
+		// "twin" has a server of the same name as that of "seeds", and "pair" needs both.
+		"twin/.mcp.json":                  `{"mcpServers":{"almanac":{"command":"twin"}}}`,
+		"pair/.claude-plugin/plugin.json": `{"name":"pair","dependencies":["seeds","twin"]}`,
+		"pair/agents/both.md": "---\ndescription: Ask both.\n" +
+			"tools: mcp__almanac__tides, mcp__plugin_twin_almanac__tides\n---\nAsk.\n",
 	}
 }
 
@@ -84,13 +126,19 @@ type world struct {
 // beds is the rule that turns "beds" on in the project.
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldOf(t, files())
+}
+
+// newWorldOf is newWorld with other files of the marketplace.
+func newWorldOf(t *testing.T, content map[string]string) *world {
+	t.Helper()
 	beech := testrepo.Isolate(t)
 	w := &world{t: t, beech: beech, home: os.Getenv("HOME"), dir: testrepo.Dir(t)}
 	home, err := store.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := home.Prepare(context.Background(), testrepo.New(t, files()), "")
+	found, err := home.Prepare(context.Background(), testrepo.New(t, content), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +181,8 @@ type talk struct {
 	answers chan string
 	ended   chan error
 	next    int
+	// notices are those that came between the answers.
+	notices []answered
 }
 
 // silent starts a connection that no "hello" has greeted.
@@ -189,6 +239,8 @@ func (c *talk) write(line string) {
 
 type answered struct {
 	ID     any            `json:"id"`
+	Method string         `json:"method"`
+	Params map[string]any `json:"params"`
 	Result map[string]any `json:"result"`
 	Error  *struct {
 		Code    string         `json:"code"`
@@ -206,6 +258,35 @@ func (a answered) code() string {
 }
 
 func (c *talk) read() answered {
+	c.t.Helper()
+	for {
+		got := c.line()
+		if got.Method == "" {
+			return got
+		}
+		c.notices = append(c.notices, got)
+	}
+}
+
+// notice is the next one with the method.
+func (c *talk) notice(method string) answered {
+	c.t.Helper()
+	for {
+		for i, got := range c.notices {
+			if got.Method == method {
+				c.notices = append(c.notices[:i], c.notices[i+1:]...)
+				return got
+			}
+		}
+		got := c.line()
+		if got.Method == "" {
+			c.t.Fatalf("an answer and no notice: %s", got.raw)
+		}
+		c.notices = append(c.notices, got)
+	}
+}
+
+func (c *talk) line() answered {
 	c.t.Helper()
 	select {
 	case text := <-c.answers:

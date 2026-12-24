@@ -378,3 +378,14 @@ func TestSeemsToNeed(t *testing.T) {
 		t.Errorf("%d packages need here-documents: %s", got, output)
 	}
 }
+
+// No rule of macOS closes the environment of other programs, so a person hears of it where it can leave the computer.
+func TestGrantOfTheNetworkNamesTheEnvironment(t *testing.T) {
+	for _, network := range []config.Network{{}, {All: true}, {Origins: []string{"https://example.invalid"}}} {
+		open := network.All || len(network.Origins) > 0
+		notes := strings.Join(grantNotes(config.Grant{Git: true, Network: network}), "\n")
+		if got := strings.Contains(notes, "the environment"); got != (open && runtime.GOOS == "darwin") {
+			t.Errorf("%+v: %s", network, notes)
+		}
+	}
+}

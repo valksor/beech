@@ -85,7 +85,7 @@ func (p Project) checkStart(at string) error {
 		if !p.Sandbox || p.Grant.Source != "" {
 			return fmt.Errorf("%q: a grant of a project is for \"sandbox\": true and has no \"source\"", at)
 		}
-		if err := p.Grant.check(at + ".grant"); err != nil {
+		if err := CheckGrant(at+".grant", *p.Grant); err != nil {
 			return err
 		}
 	}

@@ -129,8 +129,8 @@ func printWrapperRemoval(out io.Writer, profile config.Profile, file string) {
 // tidy is the part of the cleanup that the store does not know: the mirrored homes and the shell wrapper.
 func tidy(home store.Store) error {
 	err := mirror.Cleanup(home.Dir())
-	// reason: a broken file is reported where it is used, and the last valid copy applies here
-	settings, _ := config.Load(home.Dir())
+	// reason: Load also writes the valid copy, and a refused change must leave each file as it is
+	settings, _, _ := config.Read(home.Dir())
 	if slices.ContainsFunc(settings.Profiles, func(p config.Profile) bool { return p.Client == config.ClientClaude }) {
 		err = errors.Join(err, connect.WriteWrapper(home.Dir()))
 	}

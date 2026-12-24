@@ -256,7 +256,33 @@ func (s Store) Login(ctx context.Context, of Binding) (entry Entry, value string
 
 // Renew replaces the content of a login that Login gave. It does nothing when a person removed the login or logged in
 // again since, so that a refresh never brings a login back.
-func (s Store) Renew(ctx context.Context, old Entry, value string) (err error) {
+func (s Store) Renew(ctx context.Context, old Entry, value string) error {
+	return s.changeLogin(ctx, old, func(entry *Entry) error {
+		// A login that works again has not ended.
+		entry.Expires = ""
+		if s.plain {
+			entry.Value = &value
+			return nil
+		}
+		key, err := s.readKey(ctx)
+		if err != nil {
+			return err
+		}
+		entry.Sealed, err = seal(key, old.Binding, value)
+		return err
+	})
+}
+
+// End marks a login that its service refuses, with a date that is over. It does nothing when the login changed since.
+func (s Store) End(ctx context.Context, old Entry) error {
+	return s.changeLogin(ctx, old, func(entry *Entry) error {
+		entry.Expires = time.Now().AddDate(0, 0, -1).Format(time.DateOnly)
+		return nil
+	})
+}
+
+// changeLogin changes the stored entry of a login, if it is still the one that Login gave.
+func (s Store) changeLogin(ctx context.Context, old Entry, change func(*Entry) error) (err error) {
 	unlock, err := s.home.Lock(ctx)
 	if err != nil {
 		return err
@@ -271,16 +297,8 @@ func (s Store) Renew(ctx context.Context, old Entry, value string) (err error) {
 	if i < 0 {
 		return nil
 	}
-	if s.plain {
-		entries[i].Value = &value
-	} else {
-		key, err := s.readKey(ctx)
-		if err != nil {
-			return err
-		}
-		if entries[i].Sealed, err = seal(key, old.Binding, value); err != nil {
-			return err
-		}
+	if err := change(&entries[i]); err != nil {
+		return err
 	}
 	return store.WriteJSON(s.file(), content{version, entries})
 }

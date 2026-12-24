@@ -13,6 +13,7 @@ import (
 var (
 	durations = regexp.MustCompile(`"duration_ms":\d+`)
 	revisions = regexp.MustCompile(`"revision":"[0-9a-f]{40}"`)
+	folders   = regexp.MustCompile(`Folder of this skill: [^\\]+`)
 )
 
 // TestExampleOfTheDocumentation runs the complete example of docs/hosts.md, so that the page stays true.
@@ -49,11 +50,14 @@ func TestExampleOfTheDocumentation(t *testing.T) {
 		}
 		actual := strings.NewReplacer(handle, "bs_HANDLE", key, "bk_KEY").Replace(got.raw)
 		actual = revisions.ReplaceAllString(durations.ReplaceAllString(actual, `"duration_ms":0`), `"revision":"REVISION"`)
+		if strings.Contains(want, `"status":"prompt"`) {
+			actual = folders.ReplaceAllString(actual, "Folder of this skill: FOLDER")
+		}
 		if !reflect.DeepEqual(parsed(t, actual), parsed(t, durations.ReplaceAllString(want, `"duration_ms":0`))) {
 			t.Errorf("request %d: the page says\n%s\nand Beech answers\n%s", requests, want, actual)
 		}
 	}
-	if requests != 8 {
+	if requests != 9 {
 		t.Errorf("%d requests", requests)
 	}
 }

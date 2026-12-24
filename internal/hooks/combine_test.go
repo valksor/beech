@@ -33,8 +33,8 @@ func TestCombination(t *testing.T) {
 	}{
 		"allow and deny": {map[string]string{"first": says(allow, "yes"), "second": says(deny, "no")}, deny, "no"},
 		"deny and allow": {map[string]string{"first": says(deny, "no"), "second": says(allow, "yes")}, deny, "no"},
-		"ask and allow":  {map[string]string{"first": says(allow, "yes"), "second": says(ask, "sure?")}, deny, askText},
-		"two asks":       {map[string]string{"first": says(ask, "one?"), "second": says(ask, "two?")}, deny, askText},
+		"ask and allow":  {map[string]string{"first": says(allow, "yes"), "second": says(ask, "sure?")}, deny, AskText},
+		"two asks":       {map[string]string{"first": says(ask, "one?"), "second": says(ask, "two?")}, deny, AskText},
 		"two denies, in order": {
 			map[string]string{"third": says(deny, "c"), "second": says(deny, "b"), "first": says(deny, "a")},
 			deny, "a\n\nb\n\nc",
@@ -72,7 +72,7 @@ func TestCombination(t *testing.T) {
 	// An ask for the old input stays.
 	got = send(map[string]string{"first": changes("new"), "second": `case "$input" in *new*) :;; *) ` +
 		says(ask, "old?") + `;; esac`})
-	if got.decided() != deny || got.why() != askText {
+	if got.decided() != deny || got.why() != AskText {
 		t.Errorf("an ask of round 1: %q", got.raw)
 	}
 

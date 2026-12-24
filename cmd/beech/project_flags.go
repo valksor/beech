@@ -72,7 +72,7 @@ func (c *projectChoice) register(flags *flag.FlagSet) {
 // entry is the entry of the directory, without the approval of "pinned".
 func (c *projectChoice) entry(directory, beech string) (config.Project, error) {
 	result := config.Project{Directory: directory, Hooks: c.hooks, Home: c.mirror.home, Sandbox: c.sandbox}
-	granted := grantText(c.grant) != "nothing" || len(c.network) > 0
+	granted := c.grant.Flags() != "" || len(c.network) > 0
 	if !granted {
 		return result, nil
 	}

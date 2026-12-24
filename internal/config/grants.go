@@ -90,15 +90,15 @@ func checkGrants(grants map[string]Grant) error {
 		if grant.Source == "" {
 			return fmt.Errorf("%q is missing", at+".source")
 		}
-		if err := grant.check(at); err != nil {
+		if err := CheckGrant(at, grant); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// check checks what a grant opens.
-func (grant Grant) check(at string) error {
+// CheckGrant checks how the paths, programs and origins of a grant are written. at names it in an error.
+func CheckGrant(at string, grant Grant) error {
 	for _, path := range slices.Concat(grant.Read, grant.Write) {
 		if err := CheckGrantPath(path); err != nil {
 			return fmt.Errorf("%q: %w", at, err)
@@ -115,6 +115,33 @@ func (grant Grant) check(at string) error {
 		}
 	}
 	return nil
+}
+
+// Flags are the grant as the flags that give it, and empty for one that gives nothing.
+func (g Grant) Flags() string {
+	var parts []string
+	add := func(flag string, values ...string) {
+		for _, value := range values {
+			parts = append(parts, flag+" "+value)
+		}
+	}
+	if g.Git {
+		parts = append(parts, "--git")
+	}
+	add("--read", g.Read...)
+	add("--write", g.Write...)
+	add("--program", g.Programs...)
+	add("--network", g.Network.Origins...)
+	if g.Network.All {
+		add("--network", allNetwork)
+	}
+	if g.Decide {
+		parts = append(parts, "--decide")
+	}
+	if g.HereDocuments {
+		parts = append(parts, "--here-documents")
+	}
+	return strings.Join(parts, " ")
 }
 
 func checkSandbox(key string, packages []string) error {

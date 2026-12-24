@@ -370,7 +370,7 @@ func (s Store) fetchCandidate(
 			err = errors.Join(err, candidate.Close())
 		}
 	}()
-	commit, err := fetch(ctx, candidate.repo(), address, ref, true)
+	commit, err := others.source(ctx, candidate.repo(), address, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -400,18 +400,26 @@ func (s Store) unchanged(name string, seen Source) (state, error) {
 
 // Activate puts an approved candidate into the store and makes it the active snapshot.
 func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
-	approved, before := candidate.Snapshot, candidate.Before
-	name := approved.Marketplace.Name
 	unlock, err := s.Lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
 
-	current, err := s.expected(name, before)
+	current, err := s.expected(candidate.Snapshot.Marketplace.Name, candidate.Before)
 	if err != nil {
 		return err
 	}
+	if err := s.activate(ctx, &current, candidate); err != nil {
+		return err
+	}
+	return WriteJSON(s.stateFile(), current)
+}
+
+// activate builds the snapshot of an approved candidate in the store and names it in current, which the caller writes.
+func (s Store) activate(ctx context.Context, current *state, candidate *Candidate) error {
+	approved, before := candidate.Snapshot, candidate.Before
+	name := approved.Marketplace.Name
 	dir := s.marketDir(name)
 	if before == nil {
 		// A removed source or a crash can have left snapshots. A program can still hold one.
@@ -444,9 +452,13 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 		}
 	}
 	next.record(kind, approved.Commits[0].Commit)
-	s.keepNames(&current, name, approved)
+	// A rollback must not go to a snapshot of another source.
+	if before != nil && before.Address != approved.Source {
+		next.Previous = ""
+	}
+	s.keepNames(current, name, approved)
 	current.Marketplaces[name] = next
-	return WriteJSON(s.stateFile(), current)
+	return nil
 }
 
 // expected returns the state, if it still is what a person saw: the source as before, or no source of this name.
@@ -601,6 +613,11 @@ func ProjectSandboxDir(home, directory string) string {
 	return filepath.Join(home, "sandbox", "project", hex.EncodeToString(sum[:16]))
 }
 
+// SandboxServerDir is the private folder of a confined server that a person added.
+func SandboxServerDir(home, name string) string {
+	return filepath.Join(home, "sandbox", "server", name)
+}
+
 // RemoveData removes the data folder of one package, and its private folder of the sandbox.
 func (s Store) RemoveData(ctx context.Context, market, pkg string) error {
 	// An empty part would name more than one package.
@@ -622,13 +639,13 @@ func (s Store) removeLocked(ctx context.Context, dir string) (err error) {
 // ServerDir is the data folder of a server that a person added.
 func (s Store) ServerDir(name string) string { return filepath.Join(s.dir, "servers", name) }
 
-// RemoveServerData removes the data folder of a server that a person added.
+// RemoveServerData removes the data folder of a server that a person added, and its private folder of the sandbox.
 func (s Store) RemoveServerData(ctx context.Context, name string) error {
 	// Another text would name another folder.
 	if err := CheckOwnName(name); err != nil {
 		return err
 	}
-	return s.removeLocked(ctx, s.ServerDir(name))
+	return errors.Join(s.removeLocked(ctx, s.ServerDir(name)), s.removeLocked(ctx, SandboxServerDir(s.dir, name)))
 }
 
 func (s Store) marketDir(name string) string { return filepath.Join(s.dir, "store", name) }

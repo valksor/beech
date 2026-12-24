@@ -275,7 +275,9 @@ func (r *reader) describe(item *Item, meta map[string]any, body string) error {
 		case "disable-model-invocation":
 			item.PersonOnly, err = boolean(value)
 		case allowed:
+			// An empty list is not the same as none: it gives no tool.
 			item.AllowedTools, err = names(value)
+			item.AllowedTools = append([]string{}, item.AllowedTools...)
 		case disallowed:
 			item.DisallowedTools, err = names(value)
 		case "model":

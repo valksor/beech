@@ -64,6 +64,7 @@ func (s *session) runDeclared(
 		return answered(view, nil, err)
 	}
 	around := aroundShell(view, request, slices.Concat(program.Command, in.Args))
+	around.of = program.Package
 	var denied *mcp.CallToolResult
 	found, err := launch.RunDeclared(ctx, s.ending, view, os.Environ(), program, in.Args,
 		launch.Call{Directory: in.Directory, Timeout: limit, Before: around.gate(ctx, &denied)})
@@ -73,6 +74,7 @@ func (s *session) runDeclared(
 	case found == nil:
 		return answered(view, nil, err)
 	}
+	record(ctx, view, program.Ref(program.Name))
 	result, out, err := programResult(found, err)
 	if err != nil {
 		return answered(view, nil, err)
@@ -107,7 +109,7 @@ func programCallWith(view catalog.View, program catalog.Program) string {
 }
 
 // loadProgram describes one declared program.
-func loadProgram(view catalog.View, program catalog.Program, in loadInput) (string, error) {
+func loadProgram(ctx context.Context, view catalog.View, program catalog.Program, in loadInput) (string, error) {
 	if err := oneServerOnly(in); err != nil {
 		return "", err
 	}
@@ -119,6 +121,7 @@ func loadProgram(view catalog.View, program catalog.Program, in loadInput) (stri
 	if err != nil {
 		return "", fmt.Errorf("write the input schema of %s: %w", program.Tool(), err)
 	}
+	record(ctx, view, program.Ref(program.Name))
 	return fmt.Sprintf("Program %s of the package %s, which a person declared as read-only.\n%s\nIt runs: %s\n"+
 		"Input schema: %s\n\n%s\n",
 		program.Tool(), program.Package, call, catalog.ShellLine(program.Command), schema, programDescription(program)), nil

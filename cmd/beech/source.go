@@ -478,8 +478,9 @@ func privacyLines(pkg pkgformat.Package) []string {
 	result := []string{sendsData}
 	if len(withheld) > 0 {
 		slices.Sort(withheld)
-		result = append(result, "Only a person may run some items of this package, so these hooks do not run in "+
-			"clients, unless a rule names them: "+strings.Join(slices.Compact(withheld), ", "))
+		result = append(result, "Only a person may run some items of this package, so these hooks run only where a "+
+			"person can start them (a host with commands, or Claude Code with the entries of Beech), or when a rule names "+
+			"them: "+strings.Join(slices.Compact(withheld), ", "))
 	}
 	return result
 }

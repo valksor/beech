@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -144,6 +146,9 @@ func grantNotes(grant config.Grant) []string {
 	add(grant.Network.All, "the network: they can send away everything that they can read")
 	add(len(grant.Network.Origins) > 0, "the network, only to %s: they can send these everything that they can read",
 		strings.Join(grant.Network.Origins, ", "))
+	// reason: no rule of sandbox-exec closes KERN_PROCARGS2, also not one that denies every sysctl and that call
+	add(runtime.GOOS == "darwin" && (grant.Network.All || len(grant.Network.Origins) > 0), "on macOS, that includes "+
+		"the environment and the command line of your other programs, which can hold passwords and keys")
 	add(grant.Decide, "answer \"allow\" and change the input and the results of tools, so they can run any command "+
 		"through the client")
 	add(grant.HereDocuments, "write here-documents in /tmp on macOS: they can then read and change the "+
@@ -152,36 +157,6 @@ func grantNotes(grant config.Grant) []string {
 		return []string{"This grant gives nothing beyond what is always open."}
 	}
 	return notes
-}
-
-// grantText is one grant as the flags that give it.
-func grantText(grant config.Grant) string {
-	var parts []string
-	add := func(flag string, values ...string) {
-		for _, value := range values {
-			parts = append(parts, flag+" "+value)
-		}
-	}
-	if grant.Git {
-		parts = append(parts, "--git")
-	}
-	add("--read", grant.Read...)
-	add("--write", grant.Write...)
-	add("--program", grant.Programs...)
-	add("--network", grant.Network.Origins...)
-	if grant.Network.All {
-		add("--network", "all")
-	}
-	if grant.Decide {
-		parts = append(parts, "--decide")
-	}
-	if grant.HereDocuments {
-		parts = append(parts, "--here-documents")
-	}
-	if len(parts) == 0 {
-		return "nothing"
-	}
-	return strings.Join(parts, " ")
 }
 
 const otherSource = " (for another source of the marketplace, so it does not count)"
@@ -215,7 +190,7 @@ func listGrants(out io.Writer, asJSON bool) error {
 		if ref, err := config.ParseRef(key); err == nil && sources[ref.Marketplace].Address != grant.Source {
 			note = otherSource
 		}
-		line(out, "%s  %s%s", key, grantText(grant), note)
+		line(out, "%s  %s%s", key, cmp.Or(grant.Flags(), "nothing"), note)
 	}
 	return nil
 }

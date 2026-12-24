@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"io"
 	"maps"
 	"slices"
@@ -65,7 +66,7 @@ func printShownSandbox(out io.Writer, entries []shownSandbox) {
 		text := "  " + entry.Package + ": "
 		switch {
 		case entry.Grant != nil:
-			text += "grants " + grantText(*entry.Grant)
+			text += "grants " + cmp.Or(entry.Grant.Flags(), "nothing")
 		case entry.OtherSource:
 			text += "no grant" + otherSource
 		default:
