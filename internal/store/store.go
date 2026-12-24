@@ -2,6 +2,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -33,6 +34,8 @@ type Source struct {
 	Address string `json:"source"`
 	Ref     string `json:"ref,omitempty"`
 	Active  string `json:"active"` // snapshot ID
+	// Previous is the snapshot that was active before, for a rollback.
+	Previous string `json:"previous,omitempty"`
 }
 
 type state struct {
@@ -68,15 +71,24 @@ func (s Store) Sources() (map[string]Source, error) {
 	return current.Marketplaces, err
 }
 
-// Load returns the active snapshot of a marketplace.
-func (s Store) Load(name string) (Snapshot, error) {
+// Source returns one added marketplace.
+func (s Store) Source(name string) (Source, error) {
 	current, err := s.state()
 	if err != nil {
-		return Snapshot{}, err
+		return Source{}, err
 	}
 	source, ok := current.Marketplaces[name]
 	if !ok {
-		return Snapshot{}, fmt.Errorf("no marketplace has the name %q: \"beech source list\" shows the names", name)
+		return Source{}, fmt.Errorf("no marketplace has the name %q: \"beech source list\" shows the names", name)
+	}
+	return source, nil
+}
+
+// Load returns the active snapshot of a marketplace.
+func (s Store) Load(name string) (Snapshot, error) {
+	source, err := s.Source(name)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	return s.Snapshot(name, source)
 }
@@ -155,6 +167,8 @@ func (s Store) state() (state, error) {
 			return current, fmt.Errorf("%s: %q: empty", file, key+".source")
 		case !idForm.MatchString(source.Active):
 			return current, fmt.Errorf("%s: %q: not a snapshot ID", file, key+".active")
+		case source.Previous != "" && !idForm.MatchString(source.Previous):
+			return current, fmt.Errorf("%s: %q: not a snapshot ID", file, key+".previous")
 		}
 		seen[strings.ToLower(name)] = true
 		current.Marketplaces[name] = source
@@ -175,7 +189,9 @@ func conflict(current state, name string) error {
 // Candidate is a fetched snapshot that waits for a person's answer. It is outside the home folder.
 type Candidate struct {
 	Snapshot Snapshot
-	temp     string
+	// Before is the source as it was at the fetch, or nil for a new one.
+	Before *Source
+	temp   string
 }
 
 func (c *Candidate) repo() string { return filepath.Join(c.temp, "repo") }
@@ -183,13 +199,42 @@ func (c *Candidate) repo() string { return filepath.Join(c.temp, "repo") }
 // Close removes the temporary files.
 func (c *Candidate) Close() error { return removeAll(c.temp) }
 
-// Prepare fetches a marketplace and builds its snapshot in a temporary folder.
-func (s Store) Prepare(ctx context.Context, address, ref string) (_ *Candidate, err error) {
-	if err := errors.Join(checkAddress(address), checkRef(ref)); err != nil {
-		return nil, err
-	}
+// Prepare fetches a new marketplace and builds its snapshot in a temporary folder.
+func (s Store) Prepare(ctx context.Context, address, ref string) (*Candidate, error) {
 	current, err := s.state()
 	if err != nil {
+		return nil, err
+	}
+	candidate, err := fetchCandidate(ctx, address, ref)
+	if err != nil {
+		return nil, err
+	}
+	if err := conflict(current, candidate.Snapshot.Marketplace.Name); err != nil {
+		return nil, errors.Join(err, candidate.Close())
+	}
+	return candidate, nil
+}
+
+// PrepareUpdate fetches the address and ref of an added marketplace again.
+func (s Store) PrepareUpdate(ctx context.Context, name string) (*Candidate, error) {
+	source, err := s.Source(name)
+	if err != nil {
+		return nil, err
+	}
+	candidate, err := fetchCandidate(ctx, source.Address, source.Ref)
+	if err != nil {
+		return nil, err
+	}
+	if found := candidate.Snapshot.Marketplace.Name; found != name {
+		err := fmt.Errorf("the new commit names the marketplace %q and not %q: nothing changed", found, name)
+		return nil, errors.Join(err, candidate.Close())
+	}
+	candidate.Before = &source
+	return candidate, nil
+}
+
+func fetchCandidate(ctx context.Context, address, ref string) (_ *Candidate, err error) {
+	if err := errors.Join(checkAddress(address), checkRef(ref)); err != nil {
 		return nil, err
 	}
 	temp, err := os.MkdirTemp("", "beech-")
@@ -215,15 +260,23 @@ func (s Store) Prepare(ctx context.Context, address, ref string) (_ *Candidate, 
 		return nil, err
 	}
 	candidate.Snapshot.Dir = dest
-	if err := conflict(current, candidate.Snapshot.Marketplace.Name); err != nil {
-		return nil, err
-	}
 	return candidate, nil
+}
+
+var errChanged = errors.New("the source changed while you answered: nothing changed. Run the command again")
+
+// unchanged returns the state, if it still has the source as a person saw it.
+func (s Store) unchanged(name string, seen Source) (state, error) {
+	current, err := s.state()
+	if err == nil && current.Marketplaces[name] != seen {
+		err = errChanged
+	}
+	return current, err
 }
 
 // Activate puts an approved candidate into the store and makes it the active snapshot.
 func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
-	approved := candidate.Snapshot
+	approved, before := candidate.Snapshot, candidate.Before
 	name := approved.Marketplace.Name
 	unlock, err := s.Lock(ctx)
 	if err != nil {
@@ -231,18 +284,49 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
 
-	current, err := s.state()
+	current, err := s.expected(name, before)
 	if err != nil {
 		return err
 	}
-	if err := conflict(current, name); err != nil {
+	dir := s.marketDir(name)
+	if before == nil {
+		// A removed source or a crash can have left snapshots. A program can still hold one.
+		if err := clearSnapshots(dir); err != nil {
+			return err
+		}
+	}
+	if err := rebuild(ctx, candidate, dir); err != nil {
 		return err
 	}
-	// No source has this name, so nothing uses the folder. A crash can leave a snapshot there.
-	dir := filepath.Join(s.dir, "store", name)
-	if err := removeAll(dir); err != nil {
-		return err
+	next := Source{Address: approved.Source, Ref: approved.Ref, Active: approved.ID}
+	if before != nil {
+		next.Previous = before.Active
+		// Before the write: a snapshot that is no longer named must not look old.
+		if dropped := before.Previous; dropped != "" && dropped != approved.ID {
+			if err := stamp(filepath.Join(dir, dropped), now()); err != nil {
+				return err
+			}
+		}
 	}
+	current.Marketplaces[name] = next
+	return WriteJSON(s.stateFile(), current)
+}
+
+// expected returns the state, if it still is what a person saw: the source as before, or no source of this name.
+func (s Store) expected(name string, before *Source) (state, error) {
+	if before != nil {
+		return s.unchanged(name, *before)
+	}
+	current, err := s.state()
+	if err == nil {
+		err = conflict(current, name)
+	}
+	return current, err
+}
+
+// rebuild builds the approved snapshot again in the folder of its marketplace, and refuses another result.
+func rebuild(ctx context.Context, candidate *Candidate, dir string) (err error) {
+	approved := candidate.Snapshot
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("make %s: %w", dir, err)
 	}
@@ -259,16 +343,134 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 	if built.ID != approved.ID || built.Digest != approved.Digest {
 		return errors.New("the second build differs from the one that you approved")
 	}
-	target := filepath.Join(dir, built.ID)
-	if err := os.Rename(temp, target); err != nil {
+	if err := place(temp, filepath.Join(dir, built.ID), built.Digest); err != nil {
 		return fmt.Errorf("activate the snapshot: %w", err)
+	}
+	return nil
+}
+
+// place renames the built snapshot to its name. A stored one is kept if it is whole, and else set aside.
+func place(built, target, digest string) error {
+	aside := ""
+	switch _, err := os.Lstat(target); {
+	case err == nil:
+		if whole(target, built, digest) {
+			return nil
+		}
+		// A program can hold the changed folder, so the cleanup removes it, not this step.
+		aside = fmt.Sprintf("%s.changed-%d", target, now().UnixNano())
+		if err := os.Rename(target, aside); err != nil {
+			return err
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	if err := os.Rename(built, target); err != nil {
+		if aside != "" {
+			err = errors.Join(err, os.Rename(aside, target))
+		}
+		return err
 	}
 	if err := os.Chmod(target, 0o555); err != nil {
 		return fmt.Errorf("make the snapshot read-only: %w", err)
 	}
-	current.Marketplaces[name] = Source{Address: approved.Source, Ref: approved.Ref, Active: built.ID}
+	return nil
+}
+
+// whole reports whether a stored snapshot still is what a new build of it gives.
+func whole(stored, built, want string) bool {
+	found, err := digest(stored)
+	if err != nil || found != want {
+		return false // reason: a folder that cannot be read is not whole
+	}
+	have, haveErr := os.ReadFile(filepath.Join(stored, snapshotFile))
+	fresh, freshErr := os.ReadFile(filepath.Join(built, snapshotFile))
+	return haveErr == nil && freshErr == nil && bytes.Equal(have, fresh)
+}
+
+// Rollback makes the previous snapshot active and the active one previous. seen is the source that a person saw.
+func (s Store) Rollback(ctx context.Context, name string, seen Source) (err error) {
+	unlock, err := s.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	current, err := s.unchanged(name, seen)
+	if err != nil {
+		return err
+	}
+	if seen.Previous == "" {
+		return errNoPrevious(name)
+	}
+	if _, err := os.Stat(filepath.Join(s.marketDir(name), seen.Previous, snapshotFile)); err != nil {
+		return fmt.Errorf("find the previous snapshot: %w", err)
+	}
+	next := seen
+	next.Active, next.Previous = seen.Previous, seen.Active
+	current.Marketplaces[name] = next
 	return WriteJSON(s.stateFile(), current)
 }
+
+func errNoPrevious(name string) error {
+	return fmt.Errorf("the marketplace %q has no previous snapshot", name)
+}
+
+// Previous returns the source and its previous snapshot.
+func (s Store) Previous(name string) (Source, Snapshot, error) {
+	source, err := s.Source(name)
+	if err != nil {
+		return source, Snapshot{}, err
+	}
+	if source.Previous == "" {
+		return source, Snapshot{}, errNoPrevious(name)
+	}
+	earlier := source
+	earlier.Active = source.Previous
+	snapshot, err := s.Snapshot(name, earlier)
+	return source, snapshot, err
+}
+
+// RemoveSource forgets a marketplace and removes its data. The cleanup removes its snapshots.
+func (s Store) RemoveSource(ctx context.Context, name string, seen Source) (err error) {
+	unlock, err := s.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	current, err := s.unchanged(name, seen)
+	if err != nil {
+		return err
+	}
+	delete(current.Marketplaces, name)
+	if err := WriteJSON(s.stateFile(), current); err != nil {
+		return err
+	}
+	if err := removeAll(s.DataDir(name, "")); err != nil {
+		return fmt.Errorf("the marketplace is removed, but its data is not: %w", err)
+	}
+	return nil
+}
+
+// DataDir is the data folder of a package, or of a whole marketplace when pkg is empty.
+func (s Store) DataDir(market, pkg string) string { return filepath.Join(s.dir, "data", market, pkg) }
+
+// RemoveData removes the data folder of one package.
+func (s Store) RemoveData(ctx context.Context, market, pkg string) (err error) {
+	// An empty part would name more than one package.
+	if !pkgformat.ValidName(market) || !pkgformat.ValidName(pkg) {
+		return fmt.Errorf("%q is not a package", pkg+"@"+market)
+	}
+	unlock, err := s.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+	return removeAll(s.DataDir(market, pkg))
+}
+
+func (s Store) marketDir(name string) string { return filepath.Join(s.dir, "store", name) }
 
 // Lock makes the home folder and serializes each change in it. It also removes what a crash left.
 func (s Store) Lock(ctx context.Context) (func() error, error) {

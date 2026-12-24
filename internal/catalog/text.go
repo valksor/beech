@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -212,7 +213,8 @@ func (v View) File(item Item, name string) (_ string, err error) {
 	if err != nil {
 		return "", fmt.Errorf("read %q: %w", name, err)
 	}
-	if !utf8.Valid(data) {
+	// The diff of an update shows a file with a NUL byte as binary.
+	if !utf8.Valid(data) || bytes.ContainsRune(data, 0) {
 		return "", fmt.Errorf("%q is not UTF-8 text. Read it at %s", name, full)
 	}
 	return string(data), nil

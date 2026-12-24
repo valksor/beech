@@ -295,6 +295,10 @@ var (
 )
 
 func frontMatter(text string) (map[string]any, string, error) {
+	// Git calls such a file binary, so the diff of an update would not show its text.
+	if strings.ContainsRune(text, 0) {
+		return nil, "", errors.New("the text has a NUL byte")
+	}
 	text = strings.ReplaceAll(strings.TrimPrefix(text, "\ufeff"), "\r\n", "\n")
 	// Claude Code allows spaces after the dashes.
 	isFence := func(line string) bool { return strings.TrimRight(line, " \t") == "---" }

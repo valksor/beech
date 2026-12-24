@@ -58,6 +58,7 @@ func TestText(t *testing.T) {
 		"a/large.txt":          strings.Repeat("x", maxFileBytes+1),
 		"a/exact.txt":          strings.Repeat("x", maxFileBytes),
 		"a/picture.bin":        "\xff\xfe",
+		"a/hidden.txt":         "text \x00 hidden from a diff",
 	})
 	if err := os.Symlink("commands/secret.md", filepath.Join(repo, "a", "shortcut.md")); err != nil {
 		t.Fatal(err)
@@ -91,7 +92,7 @@ func TestText(t *testing.T) {
 		t.Errorf("exact: %d %v", len(got), err)
 	}
 	for name, want := range map[string]string{
-		"large.txt": "larger than 1 MB", "picture.bin": "not UTF-8", "absent": "has no file",
+		"large.txt": "larger than 1 MB", "picture.bin": "not UTF-8", "hidden.txt": "not UTF-8", "absent": "has no file",
 		"../a/notes.md": "has no file", "/etc/hosts": "has no file",
 		// The role hides these commands, also through a link.
 		"commands/secret.md": "has no file", "commands/own.md": "has no file", "shortcut.md": "has no file",

@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/store"
+)
+
+func removeSource(ctx context.Context, name string) error {
+	if err := requireTerminal(); err != nil {
+		return err
+	}
+	home, err := store.Open()
+	if err != nil {
+		return err
+	}
+	source, err := home.Source(name)
+	if err != nil {
+		return err
+	}
+	sources, err := home.Sources()
+	if err != nil {
+		return err
+	}
+	line(os.Stdout, "Marketplace %s, source %s", name, source.Address)
+	// A damaged snapshot must not keep the source.
+	if snapshot, err := home.Snapshot(name, source); err != nil {
+		line(os.Stdout, "problem: its packages cannot be listed: %v", err)
+	} else {
+		for _, pkg := range snapshot.Marketplace.Packages {
+			line(os.Stdout, "  package %s@%s", pkg.Name, name)
+		}
+	}
+	data, err := home.DataFolders(name)
+	if err != nil {
+		line(os.Stdout, "problem: %v", err)
+	}
+	printData(os.Stdout, data)
+	for _, mention := range configured(os.Stdout, home).Mentions(func(ref config.Ref) bool { return ref.Marketplace == name }) {
+		line(os.Stdout, "  %s names %s", mention.Where(), strings.Join(mention.Refs, ", "))
+	}
+	for _, other := range slices.Sorted(maps.Keys(sources)) {
+		if other == name {
+			continue
+		}
+		snapshot, err := home.Snapshot(other, sources[other])
+		if err != nil {
+			line(os.Stdout, "problem: %v", err)
+			continue
+		}
+		for _, pkg := range snapshot.Marketplace.Packages {
+			for _, dependency := range pkg.Dependencies {
+				if dependency.Marketplace == name {
+					line(os.Stdout, "  %s@%s needs %s", pkg.Name, other, dependencyName(dependency))
+				}
+			}
+		}
+	}
+	line(os.Stdout, "The rules and roles stay. They apply again if a marketplace with the name %s is added.", name)
+	if err := confirm(ctx, "Type yes to remove the marketplace, its snapshots and its data: "); err != nil {
+		return err
+	}
+	err = home.RemoveSource(ctx, name, source)
+	// Also after a failure, because it removes only what state.json does not name.
+	cleanup(ctx, home)
+	if err != nil {
+		return err
+	}
+	line(os.Stdout, "Removed the marketplace %s.", name)
+	return nil
+}
+
+func runPackage(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "remove" {
+		return errors.New("unknown command\n" + usage)
+	}
+	flags := flag.NewFlagSet("package remove", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	values, err := parseWant(flags, args[1:], 1)
+	if err != nil {
+		return err
+	}
+	return removePackage(ctx, values[0])
+}
+
+// removePackage takes a package out of each rule and role and removes its data. It stays in the snapshot.
+func removePackage(ctx context.Context, key string) error {
+	if err := requireTerminal(); err != nil {
+		return err
+	}
+	ref, err := config.ParseRef(key)
+	if err != nil || ref.Kind != "" {
+		return fmt.Errorf("%q is not <package>@<marketplace>", key)
+	}
+	home, err := store.Open()
+	if err != nil {
+		return err
+	}
+	installed, err := isInstalled(home, ref)
+	if err != nil {
+		return err
+	}
+	settings, before, err := config.Read(home.Dir())
+	if err != nil {
+		return err
+	}
+	fits := func(other config.Ref) bool { return other.PackageRef() == key }
+	mentions := settings.Mentions(fits)
+	data, err := home.DataFolders(ref.Marketplace)
+	if err != nil {
+		line(os.Stdout, "problem: %v", err)
+	}
+	data = slices.DeleteFunc(data, func(folder store.DataFolder) bool { return folder.Package != ref.Package })
+	if len(mentions)+len(data) == 0 {
+		if !installed {
+			return fmt.Errorf("no package %q is installed, and no rule, role or data folder has it", key)
+		}
+		line(os.Stdout, "No rule, role or data folder has %s: there is nothing to remove.", key)
+		return nil
+	}
+	// The check is on the new rules: an "off" of this package goes with it.
+	next := settings.Without(fits)
+	needing, err := catalog.Needing(home, next.Rules, key)
+	if err != nil {
+		return fmt.Errorf("find the packages that need %s: %w", key, err)
+	}
+	if len(needing) > 0 {
+		return fmt.Errorf("cannot remove %s: %s", key, strings.Join(needing, "; "))
+	}
+
+	line(os.Stdout, "Package %s", key)
+	for _, mention := range mentions {
+		line(os.Stdout, "  %s loses %s", mention.Where(), strings.Join(mention.Refs, ", "))
+	}
+	printData(os.Stdout, data)
+	if installed {
+		line(os.Stdout, "The package stays in the snapshot, because a source updates as a whole.")
+	}
+	if err := confirm(ctx, "Type yes to remove it from the rules and roles, and to remove its data: "); err != nil {
+		return err
+	}
+	if len(mentions) > 0 {
+		if err := config.Write(ctx, home, before, next); err != nil {
+			return err
+		}
+	}
+	var removal error
+	if len(data) > 0 {
+		removal = home.RemoveData(ctx, ref.Marketplace, ref.Package)
+	}
+	cleanup(ctx, home)
+	if removal != nil {
+		return fmt.Errorf("the rules and roles are changed, but the data is not removed: %w", removal)
+	}
+	line(os.Stdout, "Removed %s.", key)
+	return nil
+}
+
+// isInstalled refuses another spelling of a package, which some file systems would take for its data folder.
+func isInstalled(home store.Store, ref config.Ref) (bool, error) {
+	sources, err := home.Sources()
+	if err != nil {
+		return false, err
+	}
+	for market, source := range sources {
+		if !strings.EqualFold(market, ref.Marketplace) {
+			continue
+		}
+		snapshot, err := home.Snapshot(market, source)
+		if err != nil {
+			return false, err
+		}
+		for _, pkg := range snapshot.Marketplace.Packages {
+			if !strings.EqualFold(pkg.Name, ref.Package) {
+				continue
+			}
+			if pkg.Name != ref.Package || market != ref.Marketplace {
+				return false, fmt.Errorf("%q is written %s@%s", ref.PackageRef(), pkg.Name, market)
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func printData(out io.Writer, data []store.DataFolder) {
+	for _, folder := range data {
+		line(out, "  data folder %s, %s", folder.Path, sizeText(folder.Size))
+	}
+}
+
+func sizeText(size int64) string {
+	switch {
+	case size < 1<<10:
+		return fmt.Sprintf("%d bytes", size)
+	case size < 1<<20:
+		return fmt.Sprintf("%.1f KB", float64(size)/(1<<10))
+	}
+	return fmt.Sprintf("%.1f MB", float64(size)/(1<<20))
+}

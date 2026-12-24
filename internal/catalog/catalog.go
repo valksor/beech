@@ -123,20 +123,7 @@ func Resolve(caller Caller) View {
 	sources, err := home.Sources()
 	problem(err)
 
-	r := resolution{
-		packages: map[string]installed{}, on: map[string]bool{}, off: map[string]string{},
-		items: map[string]bool{}, named: map[string]bool{}, reasons: map[string]string{},
-	}
-	for _, market := range slices.Sorted(maps.Keys(sources)) {
-		snapshot, err := home.Snapshot(market, sources[market])
-		if err != nil {
-			problem(err)
-			continue
-		}
-		for _, pkg := range snapshot.Marketplace.Packages {
-			r.packages[pkg.Name+"@"+market] = installed{market, snapshot.Dir, pkg}
-		}
-	}
+	r := newResolution(installedPackages(home, sources, problem))
 
 	role, known := settings.Roles[view.Role]
 	if !known && view.Role == scope.DefaultRole {
@@ -282,10 +269,7 @@ func (r *resolution) apply(rules []config.Rule) {
 	for _, ref := range items {
 		key := ref.PackageRef()
 		text := key + "/" + ref.Kind + "/" + ref.Name
-		exists := slices.ContainsFunc(r.packages[key].pkg.Items, func(i pkgformat.Item) bool {
-			return i.Kind == ref.Kind && i.Name == ref.Name
-		})
-		if exists && r.off[key] == "" && r.off[text] == "" && r.broken(key) == "" {
+		if r.has(ref) && r.off[key] == "" && r.off[text] == "" && r.broken(key) == "" {
 			for _, dependency := range r.packages[key].pkg.Dependencies {
 				r.turnOn(dependencyKey(dependency))
 			}
@@ -325,7 +309,7 @@ func (r *resolution) broken(key string) string {
 		return reason
 	}
 	reason := ""
-	if r.inCycle(key) {
+	if r.dependsOn(key, key) {
 		reason = "it is part of a dependency cycle"
 	} else {
 		for _, dependency := range r.packages[key].pkg.Dependencies {
@@ -348,13 +332,14 @@ func (r *resolution) broken(key string) string {
 	return reason
 }
 
-func (r *resolution) inCycle(key string) bool {
+// dependsOn follows the dependencies, also indirect ones. A package that depends on itself is in a cycle.
+func (r *resolution) dependsOn(key, target string) bool {
 	seen := map[string]bool{}
 	next := slices.Clone(r.packages[key].pkg.Dependencies)
 	for len(next) > 0 {
 		other := dependencyKey(next[0])
 		next = next[1:]
-		if other == key {
+		if other == target {
 			return true
 		}
 		if !seen[other] {

@@ -290,9 +290,19 @@ func writeFile(root *os.Root, name string, executable bool, data []byte) (err er
 	return err
 }
 
-// digest is the SHA-256 of the sorted lines "<mode> <sha256 of content or link target> <path>".
-func digest(dir string) (string, error) {
-	var lines []string
+// File is what a snapshot records of one file: its mode, and the SHA-256 of its content or link target.
+type File struct {
+	Mode, Sum string
+	// Target is set for a link.
+	Target string
+}
+
+// Executable reports whether the file can run.
+func (f File) Executable() bool { return f.Mode == modeExec }
+
+// fileList reads the files below dir by their path.
+func fileList(dir string) (map[string]File, error) {
+	files := map[string]File{}
 	err := filepath.WalkDir(dir, func(name string, found fs.DirEntry, err error) error {
 		if err != nil || found.IsDir() {
 			return err
@@ -302,31 +312,46 @@ func digest(dir string) (string, error) {
 			return err
 		}
 		sum := sha256.New()
-		mode := modeFile
-		if found.Type()&fs.ModeSymlink != 0 {
-			mode = modeLink
-			target, err := os.Readlink(name)
-			if err != nil {
+		file := File{Mode: modeFile}
+		switch {
+		case found.Type()&fs.ModeSymlink != 0:
+			file.Mode = modeLink
+			if file.Target, err = os.Readlink(name); err != nil {
 				return err
 			}
-			sum.Write([]byte(target))
-		} else {
+			sum.Write([]byte(file.Target))
+		case !found.Type().IsRegular():
+			// Opening a pipe would wait for a writer.
+			return fmt.Errorf("%s is not a file or a link", name)
+		default:
 			info, err := found.Info()
 			if err != nil {
 				return err
 			}
 			if info.Mode()&0o100 != 0 {
-				mode = modeExec
+				file.Mode = modeExec
 			}
 			if err := hashFile(sum, name); err != nil {
 				return err
 			}
 		}
-		lines = append(lines, fmt.Sprintf("%s %x %s\n", mode, sum.Sum(nil), filepath.ToSlash(relative)))
+		file.Sum = hex.EncodeToString(sum.Sum(nil))
+		files[filepath.ToSlash(relative)] = file
 		return nil
 	})
+	return files, err
+}
+
+// digest is the SHA-256 of the sorted lines "<mode> <sha256 of content or link target> <path>", without snapshot.json.
+func digest(dir string) (string, error) {
+	files, err := fileList(dir)
 	if err != nil {
 		return "", fmt.Errorf("compute the content digest: %w", err)
+	}
+	delete(files, snapshotFile)
+	lines := make([]string, 0, len(files))
+	for name, file := range files {
+		lines = append(lines, fmt.Sprintf("%s %s %s\n", file.Mode, file.Sum, name))
 	}
 	slices.Sort(lines)
 	total := sha256.Sum256([]byte(strings.Join(lines, "")))

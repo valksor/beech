@@ -157,7 +157,7 @@ func makeFolders(paths Paths, identity []byte) error {
 	if err := os.MkdirAll(paths.Config, 0o700); err != nil {
 		return errors.Join(data, err)
 	}
-	file := filepath.Join(paths.Config, "beech.json")
+	file := filepath.Join(paths.Config, store.ClaudeProjectFile)
 	if found, err := os.ReadFile(file); err == nil && string(found) == string(identity) {
 		return data
 	}

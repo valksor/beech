@@ -47,6 +47,26 @@ func Share(snapshot string) (*os.File, error) {
 	return file, nil
 }
 
+// claim takes the lock of a snapshot for its removal, or reports that a program holds it.
+func claim(snapshot string) (release func() error, inUse bool, err error) {
+	release = func() error { return nil }
+	file, err := os.Open(filepath.Join(snapshot, snapshotFile))
+	// Without the file, no program can hold the folder.
+	if errors.Is(err, fs.ErrNotExist) {
+		return release, false, nil
+	}
+	if err != nil {
+		return release, false, fmt.Errorf("open the snapshot: %w", err)
+	}
+	switch err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return release, true, file.Close()
+	case err != nil:
+		return release, false, errors.Join(fmt.Errorf("lock %s: %w", file.Name(), err), file.Close())
+	}
+	return file.Close, false, nil
+}
+
 // Hold takes a shared lock that stays in the program which replaces this process.
 func Hold(snapshot string) (err error) {
 	file, err := Share(snapshot)

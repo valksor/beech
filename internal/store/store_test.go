@@ -117,8 +117,8 @@ func TestSnapshotLayout(t *testing.T) {
 		!reflect.DeepEqual(loaded.Marketplace, snapshot.Marketplace) {
 		t.Errorf("loaded:\n%+v\nbuilt:\n%+v", loaded, snapshot)
 	}
-	if got, err := digest(dir); err != nil || got == snapshot.Digest {
-		t.Errorf("the digest does not cover snapshot.json, so it differs with it: %s %v", got, err)
+	if got, err := digest(dir); err != nil || got != snapshot.Digest {
+		t.Errorf("the digest of the stored folder leaves out snapshot.json: %s %v", got, err)
 	}
 
 	// The same commit gives the same snapshot in another home folder.
@@ -429,6 +429,8 @@ func TestMalformedState(t *testing.T) {
 		"unsafe name": {`{"version":1,"marketplaces":{"..":` + source + `}}`, "marketplaces..."},
 		"unsafe ID":   {`{"version":1,"marketplaces":{"m":{"source":"/x","active":"../../x"}}}`, "marketplaces.m.active"},
 		"no source":   {`{"version":1,"marketplaces":{"m":{"active":"` + id + `"}}}`, "marketplaces.m.source"},
+		"unsafe previous": {`{"version":1,"marketplaces":{"m":{"source":"/x","active":"` + id + `","previous":".."}}}`,
+			"marketplaces.m.previous"},
 		"new version": {`{"version":2,"marketplaces":{}}`, "version"},
 	}
 	for name, test := range bad {

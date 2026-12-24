@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
 )
@@ -34,6 +35,8 @@ func runSource(ctx context.Context, args []string) error {
 	case "show":
 		flags.BoolVar(&asJSON, "json", false, "")
 		want = 1
+	case "update", "rollback", "remove":
+		want = 1
 	default:
 		return errors.New("unknown command\n" + usage)
 	}
@@ -41,8 +44,15 @@ func runSource(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if args[0] == "add" {
+	switch args[0] {
+	case "add":
 		return addSource(ctx, values[0], ref)
+	case "update":
+		return updateSource(ctx, values[0])
+	case "rollback":
+		return rollbackSource(ctx, values[0])
+	case "remove":
+		return removeSource(ctx, values[0])
 	}
 	home, err := store.Open()
 	if err != nil {
@@ -51,14 +61,32 @@ func runSource(ctx context.Context, args []string) error {
 	if args[0] == "list" {
 		return listSources(os.Stdout, home, asJSON)
 	}
-	snapshot, err := home.Load(values[0])
+	return showSource(os.Stdout, home, values[0], asJSON)
+}
+
+type shownSource struct {
+	store.Snapshot
+	// Previous is the snapshot that a rollback goes back to.
+	Previous string `json:"previous,omitempty"`
+}
+
+func showSource(out io.Writer, home store.Store, name string, asJSON bool) error {
+	source, err := home.Source(name)
+	if err != nil {
+		return err
+	}
+	snapshot, err := home.Snapshot(name, source)
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		return printJSON(os.Stdout, snapshot)
+		return printJSON(out, shownSource{snapshot, source.Previous})
 	}
-	describe(os.Stdout, snapshot)
+	describe(out, snapshot)
+	if source.Previous != "" {
+		line(out, "")
+		line(out, "Previous snapshot: %s", source.Previous)
+	}
 	return nil
 }
 
@@ -100,6 +128,7 @@ func addSource(ctx context.Context, address, ref string) (err error) {
 
 	describe(os.Stdout, candidate.Snapshot)
 	name := candidate.Snapshot.Marketplace.Name
+	printRulesFor(os.Stdout, home, candidate.Snapshot)
 	found, err := newRuntimes(ctx, os.Stdout, home, candidate.Snapshot)
 	if err != nil {
 		return err
@@ -111,10 +140,28 @@ func addSource(ctx context.Context, address, ref string) (err error) {
 		return err
 	}
 	line(os.Stdout, "Added the marketplace %s.", name)
+	cleanup(ctx, home)
 	if err := recordRuntimes(ctx, home, found); err != nil {
 		return fmt.Errorf("the marketplace is added, but its runtimes are not recorded: %w", err)
 	}
 	return nil
+}
+
+// printRulesFor lists the rules that already name a package of the new marketplace, so that they apply after a yes.
+func printRulesFor(out io.Writer, home store.Store, snapshot store.Snapshot) {
+	market := snapshot.Marketplace.Name
+	mentions := configured(out, home).Mentions(func(ref config.Ref) bool {
+		return ref.Marketplace == market && has(snapshot, config.Ref{Package: ref.Package, Marketplace: market})
+	})
+	mentions = slices.DeleteFunc(mentions, func(m config.Mention) bool { return !m.Rule })
+	if len(mentions) == 0 {
+		return
+	}
+	line(out, "")
+	line(out, "Rules that already name a package of this marketplace, and apply after a yes:")
+	for _, mention := range mentions {
+		line(out, "  %s: %s", mention.Where(), strings.Join(mention.Refs, ", "))
+	}
 }
 
 type listed struct {
@@ -142,6 +189,9 @@ func listSources(out io.Writer, home store.Store, asJSON bool) error {
 		ref := ""
 		if source.Ref != "" {
 			ref = " ref " + source.Ref
+		}
+		if source.Previous != "" {
+			ref += "  previous " + source.Previous
 		}
 		line(out, "%s  %s  %s%s", source.Marketplace, source.Active, source.Address, ref)
 	}
@@ -180,12 +230,12 @@ func describe(out io.Writer, snapshot store.Snapshot) {
 		line(out, "  not supported: %s %s", component.Kind, component.Name)
 	}
 	for _, pkg := range market.Packages {
+		line(out, "")
 		describePackage(out, market.Name, pkg)
 	}
 }
 
 func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
-	line(out, "")
 	if pkg.Unavailable != "" {
 		line(out, "Package %s@%s is not available: %s", pkg.Name, market, pkg.Unavailable)
 		return
@@ -194,55 +244,77 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	if pkg.Description != "" {
 		line(out, "  %s", pkg.Description)
 	}
-	license := pkg.License
-	if license == "" {
-		license = "not declared"
-	}
-	line(out, "  license: %s", license)
+	line(out, "  license: %s", declared(pkg.License))
 	for _, dependency := range pkg.Dependencies {
-		version := ""
-		if dependency.Version != "" {
-			version = ", version " + dependency.Version
-		}
-		line(out, "  depends on: %s@%s%s", dependency.Name, dependency.Marketplace, version)
+		line(out, "  %s", dependencyText(dependency))
 	}
 	for _, component := range pkg.Components {
 		if slices.Contains(runnable, component.Kind) {
-			line(out, "  can run%s: %s", support(component.Kind), describeComponent(component))
+			line(out, "  %s", componentText(component))
 		}
 	}
 	for _, item := range pkg.Items {
 		if item.InlineShell {
-			line(out, "  can run: inline shell in the %s %s:%s (%s)", item.Kind, pkg.Name, item.Name, item.File)
+			line(out, "  %s", inlineText(pkg.Name, item))
 		}
 	}
 	for _, item := range pkg.Items {
 		for _, file := range item.Executables {
-			line(out, "  can run: executable file %s in the %s %s:%s", file, item.Kind, pkg.Name, item.Name)
+			line(out, "  %s", executableText(pkg.Name, item, file))
 		}
 	}
 	for _, item := range pkg.Items {
-		if item.Broken != "" {
-			line(out, "  broken, not offered: %s %s:%s (%s): %s", item.Kind, pkg.Name, item.Name, item.File, item.Broken)
-			continue
-		}
-		var marks string
-		if item.PersonOnly {
-			marks += " [only a person can run it]"
-		}
-		if len(item.AllowedTools) > 0 {
-			marks += " [asks for: " + strings.Join(item.AllowedTools, ", ") + "]"
-		}
-		if len(item.Unsupported) > 0 {
-			marks += " [not supported: " + strings.Join(item.Unsupported, ", ") + "]"
-		}
-		line(out, "  %s %s:%s%s: %s", item.Kind, pkg.Name, item.Name, marks, item.Description)
+		line(out, "  %s", itemText(pkg.Name, item))
 	}
 	for _, component := range pkg.Components {
 		if !slices.Contains(runnable, component.Kind) {
-			line(out, "  not supported: %s", describeComponent(component))
+			line(out, "  %s", componentText(component))
 		}
 	}
+}
+
+func dependencyName(dependency pkgformat.Dependency) string {
+	return dependency.Name + "@" + dependency.Marketplace
+}
+
+func dependencyText(dependency pkgformat.Dependency) string {
+	text := "depends on: " + dependencyName(dependency)
+	if dependency.Version != "" {
+		text += ", version " + dependency.Version
+	}
+	return text
+}
+
+func componentText(component pkgformat.Component) string {
+	if slices.Contains(runnable, component.Kind) {
+		return "can run" + support(component.Kind) + ": " + describeComponent(component)
+	}
+	return "not supported: " + describeComponent(component)
+}
+
+func inlineText(pkg string, item pkgformat.Item) string {
+	return fmt.Sprintf("can run: inline shell in the %s %s:%s (%s)", item.Kind, pkg, item.Name, item.File)
+}
+
+func executableText(pkg string, item pkgformat.Item, file string) string {
+	return fmt.Sprintf("can run: executable file %s in the %s %s:%s", file, item.Kind, pkg, item.Name)
+}
+
+func itemText(pkg string, item pkgformat.Item) string {
+	if item.Broken != "" {
+		return fmt.Sprintf("broken, not offered: %s %s:%s (%s): %s", item.Kind, pkg, item.Name, item.File, item.Broken)
+	}
+	var marks string
+	if item.PersonOnly {
+		marks += " [only a person can run it]"
+	}
+	if len(item.AllowedTools) > 0 {
+		marks += " [asks for: " + strings.Join(item.AllowedTools, ", ") + "]"
+	}
+	if len(item.Unsupported) > 0 {
+		marks += " [not supported: " + strings.Join(item.Unsupported, ", ") + "]"
+	}
+	return fmt.Sprintf("%s %s:%s%s: %s", item.Kind, pkg, item.Name, marks, item.Description)
 }
 
 func support(kind string) string {

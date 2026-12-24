@@ -27,6 +27,11 @@ const usage = `usage:
   beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
+  beech source update <marketplace>           show what changed, ask, and switch to it
+  beech source rollback <marketplace>         go back to the previous snapshot
+  beech source remove <marketplace>           remove the marketplace, its snapshots and its data
+  beech package remove <package>@<marketplace>
+                                              remove a package from the rules and roles, and its data
   beech run [--role <name>] [--project <directory>] <package> -- <command> [<argument>...]
                                               a program with the environment of a package
   beech runtime list [--json]                 the runtimes, and their versions now
@@ -63,6 +68,8 @@ func run(ctx context.Context, args []string) error {
 		switch args[0] {
 		case "source":
 			return runSource(ctx, args[1:])
+		case "package":
+			return runPackage(ctx, args[1:])
 		case "rule":
 			return runRule(ctx, args[1:])
 		case "role":

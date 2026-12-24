@@ -322,6 +322,7 @@ func TestFrontMatter(t *testing.T) {
 		"disable-model-invocation: true\ndisable-model-invocation: false",
 		"description: [a\ndisable-model-invocation: true\n  - b",
 		"description: {a: b}",
+		"description: a\n---\nText \x00 hidden from a diff.\n---",
 	} {
 		if got := item(head); got.Broken == "" || got.UserInvocable {
 			t.Errorf("%q must be broken: %+v", head, got)

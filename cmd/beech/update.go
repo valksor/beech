@@ -1,0 +1,258 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/store"
+)
+
+func updateSource(ctx context.Context, name string) (err error) {
+	if err := requireTerminal(); err != nil {
+		return err
+	}
+	home, err := store.Open()
+	if err != nil {
+		return err
+	}
+	candidate, err := home.PrepareUpdate(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, candidate.Close()) }()
+
+	before := *candidate.Before
+	if candidate.Snapshot.ID == before.Active {
+		line(os.Stdout, "The marketplace %s is up to date: commit %s.", name, candidate.Snapshot.Commits[0].Commit)
+		return nil
+	}
+	old, err := home.Snapshot(name, before)
+	if err != nil {
+		return err
+	}
+	diff, err := candidate.Diff(ctx, old)
+	if err != nil {
+		return err
+	}
+	for text := range bytes.SplitSeq(bytes.TrimSuffix(diff, []byte("\n")), []byte("\n")) {
+		line(os.Stdout, "%s", text)
+	}
+	found, err := newRuntimes(ctx, os.Stdout, home, candidate.Snapshot)
+	if err != nil {
+		return err
+	}
+	// The summary is last, so that it is on the screen at the question.
+	if err := summarize(os.Stdout, home, old, candidate.Snapshot); err != nil {
+		return err
+	}
+	if err := confirm(ctx, "Type yes to approve and activate this snapshot: "); err != nil {
+		return err
+	}
+	if err := home.Activate(ctx, candidate); err != nil {
+		return err
+	}
+	line(os.Stdout, "Updated the marketplace %s. To go back, run: beech source rollback %s", name, name)
+	cleanup(ctx, home)
+	if err := recordRuntimes(ctx, home, found); err != nil {
+		return fmt.Errorf("the marketplace is updated, but its runtimes are not recorded: %w", err)
+	}
+	return nil
+}
+
+func rollbackSource(ctx context.Context, name string) error {
+	if err := requireTerminal(); err != nil {
+		return err
+	}
+	home, err := store.Open()
+	if err != nil {
+		return err
+	}
+	source, previous, err := home.Previous(name)
+	if err != nil {
+		return err
+	}
+	active, err := home.Snapshot(name, source)
+	if err != nil {
+		return err
+	}
+	if err := summarize(os.Stdout, home, active, previous); err != nil {
+		return err
+	}
+	if err := confirm(ctx, "Type yes to go back to the previous snapshot: "); err != nil {
+		return err
+	}
+	if err := home.Rollback(ctx, name, source); err != nil {
+		return err
+	}
+	line(os.Stdout, "Rolled back the marketplace %s.", name)
+	cleanup(ctx, home)
+	return nil
+}
+
+// cleanup follows each change of the store. The change has succeeded, so a failure is only a warning.
+func cleanup(ctx context.Context, home store.Store) {
+	if err := home.Cleanup(ctx); err != nil {
+		// reason: a warning that cannot be printed changes nothing
+		_, _ = fmt.Fprintln(os.Stderr, escapeLines("beech: warning: the cleanup failed: "+err.Error()))
+	}
+}
+
+// configured reads config.json for a message. A broken file is shown, and the last valid copy applies.
+func configured(out io.Writer, home store.Store) config.Config {
+	settings, err := config.Load(home.Dir())
+	if err != nil {
+		line(out, "problem: %v", err)
+	}
+	return settings
+}
+
+// summarize shows what changes from old to next, and each rule and role that names what next does not have.
+func summarize(out io.Writer, home store.Store, old, next store.Snapshot) error {
+	changes, err := store.Compare(old, next)
+	if err != nil {
+		return err
+	}
+	market := next.Marketplace.Name
+	line(out, "")
+	line(out, "Summary of the change of the marketplace %s:", market)
+	for _, commit := range old.Commits {
+		line(out, "  old commit: %s", commit.Commit)
+	}
+	for _, commit := range next.Commits {
+		line(out, "  new commit: %s", commit.Commit)
+	}
+	if len(changes) == 0 {
+		line(out, "Nothing in the packages changed.")
+	}
+	for _, change := range changes {
+		line(out, "")
+		printChange(out, market, change)
+	}
+	missing := func(ref config.Ref) bool { return ref.Marketplace == market && !has(next, ref) }
+	mentions := configured(out, home).Mentions(missing)
+	if len(mentions) > 0 {
+		line(out, "")
+	}
+	for _, mention := range mentions {
+		for _, ref := range mention.Refs {
+			line(out, "%s names %s, which the new snapshot does not have", mention.Where(), ref)
+		}
+	}
+	return nil
+}
+
+// has reports whether a snapshot has the package or the item of a reference.
+func has(snapshot store.Snapshot, ref config.Ref) bool {
+	return slices.ContainsFunc(snapshot.Marketplace.Packages, func(pkg pkgformat.Package) bool {
+		return pkg.Name == ref.Package && pkg.Unavailable == "" &&
+			(ref.Kind == "" || slices.ContainsFunc(pkg.Items, func(item pkgformat.Item) bool {
+				return item.Kind == ref.Kind && item.Name == ref.Name
+			}))
+	})
+}
+
+func printChange(out io.Writer, market string, change store.PackageChange) {
+	old, next := change.Old, change.New
+	switch {
+	case old == nil:
+		line(out, "Added:")
+		describePackage(out, market, *next)
+		return
+	case next == nil:
+		line(out, "Removed: package %s@%s", change.Name, market)
+		return
+	case next.Unavailable != "":
+		line(out, "Package %s@%s is no longer available: %s", change.Name, market, next.Unavailable)
+		return
+	case old.Unavailable != "":
+		line(out, "Available again:")
+		describePackage(out, market, *next)
+		return
+	}
+	line(out, "Changed: package %s@%s", change.Name, market)
+	if old.Version != next.Version {
+		line(out, "  version: %s to %s", declared(old.Version), declared(next.Version))
+	}
+	if old.License != next.License {
+		line(out, "  license: %s to %s", declared(old.License), declared(next.License))
+	}
+	printDelta(out, change.Dependencies, dependencyText)
+	printDelta(out, change.Components, componentText)
+	printDelta(out, change.InlineShell, func(item pkgformat.Item) string { return inlineText(change.Name, item) })
+	printDelta(out, change.Programs, func(p store.Program) string {
+		return executableText(change.Name, p.Item, p.File)
+	})
+	for _, pair := range change.Items.Changed {
+		if pair.Old.PersonOnly != pair.New.PersonOnly {
+			what := "removed"
+			if pair.New.PersonOnly {
+				what = "added"
+			}
+			line(out, "  %s the mark [only a person can run it]: %s %s:%s", what, pair.New.Kind, change.Name, pair.New.Name)
+		}
+	}
+	printDelta(out, change.Items, func(item pkgformat.Item) string { return itemText(change.Name, item) })
+	for _, file := range change.Files.Added {
+		line(out, "  added file: %s%s", file.Path, fileKind(file.File))
+	}
+	for _, file := range change.Files.Removed {
+		line(out, "  removed file: %s%s", file.Path, fileKind(file.File))
+	}
+	for _, pair := range change.Files.Changed {
+		line(out, "  changed file: %s (%s)", pair.New.Path, fileDifference(pair.Old.File, pair.New.File))
+	}
+}
+
+func printDelta[T any](out io.Writer, delta store.Delta[T], text func(T) string) {
+	for _, value := range delta.Added {
+		line(out, "  added: %s", text(value))
+	}
+	for _, value := range delta.Removed {
+		line(out, "  removed: %s", text(value))
+	}
+	for _, pair := range delta.Changed {
+		line(out, "  changed: %s", text(pair.New))
+		if was := text(pair.Old); was != text(pair.New) {
+			line(out, "    was: %s", was)
+		}
+	}
+}
+
+func declared(value string) string {
+	if value == "" {
+		return "not declared"
+	}
+	return value
+}
+
+func fileKind(file store.File) string {
+	switch {
+	case file.Target != "":
+		return " (link to " + file.Target + ")"
+	case file.Executable():
+		return " (executable)"
+	}
+	return ""
+}
+
+func fileDifference(old, next store.File) string {
+	if old.Target != "" && next.Target != "" {
+		return "link from " + old.Target + " to " + next.Target
+	}
+	var parts []string
+	if old.Sum != next.Sum {
+		parts = append(parts, "content")
+	}
+	if old.Mode != next.Mode {
+		parts = append(parts, "mode "+old.Mode+" to "+next.Mode)
+	}
+	return strings.Join(parts, ", ")
+}
