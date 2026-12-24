@@ -179,8 +179,10 @@ func TestAsyncHookAndTotalLimit(t *testing.T) {
 	if !strings.Contains(got.SystemMessage, "the time limit of all hooks was reached") {
 		t.Errorf("%q", got.raw)
 	}
-	if w.count("later") != 0 {
-		t.Error("an async hook ran")
+	// The async hook is not one of them: it runs after the answer.
+	w.settle()
+	if w.count("later") != 1 {
+		t.Errorf("the async hook ran %d times", w.count("later"))
 	}
 }
 

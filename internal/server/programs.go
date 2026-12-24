@@ -79,7 +79,7 @@ func programMatches(view catalog.View, contains func(texts ...string) bool) []ma
 	var byName, others []match
 	for _, program := range offeredPrograms(view) {
 		found := match{
-			Name: program.Tool(), Kind: kindProgram, Description: short(programDescription(program), maxToolDescription),
+			Name: program.Tool(), Kind: kindProgram, Description: catalog.Short(programDescription(program), maxToolDescription),
 			Package: program.Package, CallWith: programCallWith(view, program), InputSchema: programSchema(program),
 		}
 		switch {

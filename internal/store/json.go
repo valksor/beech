@@ -10,7 +10,8 @@ import (
 	"path/filepath"
 )
 
-func readJSON(file string, target any) error {
+// ReadJSON reads a file of the home folder as DecodeJSON does.
+func ReadJSON(file string, target any) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", file, err)

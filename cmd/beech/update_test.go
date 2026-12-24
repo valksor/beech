@@ -227,7 +227,7 @@ func TestUpdateShowsEachChange(t *testing.T) {
 		"version: 1.0.0 to 1.1.0",
 		"license: MIT to Apache-2.0",
 		"added: depends on: soil@m", "removed: depends on: beds@m",
-		"changed: can run, not supported yet: hook PreToolUse Bash", "new-frost.sh", "was: can run, not supported yet: hook",
+		"changed: can run: hook PreToolUse:command-", "on Bash: sh new-frost.sh", "was: can run: hook PreToolUse:command-",
 		"changed: can run: mcp-server almanac", "https://new.example.invalid/mcp",
 		"added: can run: inline shell in the skill tools:pruning",
 		"changed: can run: executable file skills/count/count.sh in the skill tools:count",

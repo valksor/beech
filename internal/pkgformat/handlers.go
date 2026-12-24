@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -20,6 +21,9 @@ var hookEvents = map[string]bool{
 	"PostModelSwitch": false, "Notification": false, "CwdChanged": false, "DirectoryAdded": false,
 }
 
+// Events are the hook events that Beech knows.
+func Events() []string { return slices.Sorted(maps.Keys(hookEvents)) }
+
 // KnownEvent reports whether Beech knows the hook event.
 func KnownEvent(event string) bool {
 	_, ok := hookEvents[event]
@@ -32,12 +36,16 @@ func CanStop(event string) bool { return hookEvents[event] }
 // Handler is one entry of an inner "hooks" list of a package, or one portable hook.
 type Handler struct {
 	Event, Matcher string
+	// Type is that of the declaration, such as "command".
+	Type string
 	// File is what the command names, and Name is "<Event>:<File>". Two handlers can have one name.
 	File, Name string
 	If         string
 	Command    string
 	// Args is nil when the command is a command of a shell.
 	Args []string
+	// Digest is that of the declaration.
+	Digest string
 	// Timeout is in seconds, and 0 without one.
 	Timeout float64
 	// Async is also true for "asyncRewake", and Block for "onFailure": "block".
@@ -99,11 +107,12 @@ func handler(result Handler, raw jsontext.Value) Handler {
 		result.Unsupported = "its declaration cannot be read"
 		return result.named(raw, nil)
 	}
+	result.Type = value.Type
 	result.Command, result.Args, result.If, result.Timeout = value.Command, value.Args, value.If, value.Timeout
 	result.Async, result.Block = value.Async || value.AsyncRewake, value.OnFailure == "block"
 	words := slices.Concat([]string{value.Command}, value.Args)
 	if value.Args == nil {
-		words = shellWords(value.Command)
+		words = ShellWords(value.Command)
 	}
 	switch {
 	case !KnownEvent(result.Event):
@@ -121,7 +130,7 @@ func handler(result Handler, raw jsontext.Value) Handler {
 }
 
 func portableHandler(component Component) Handler {
-	result := Handler{Event: component.Name, Portable: true}
+	result := Handler{Event: component.Name, Type: "command", Portable: true}
 	var value struct {
 		Command string   `json:"command"`
 		Args    []string `json:"args"`
@@ -155,16 +164,18 @@ func (h Handler) named(declaration jsontext.Value, words []string) Handler {
 			break
 		}
 	}
+	sum := sha256.Sum256(declaration)
+	h.Digest = hex.EncodeToString(sum[:])
 	if !ValidName(h.File) {
-		sum := sha256.Sum256(declaration)
-		h.File = "command-" + hex.EncodeToString(sum[:4])
+		h.File = "command-" + h.Digest[:8]
 	}
 	h.Name = h.Event + ":" + h.File
 	return h
 }
 
-// shellWords splits a command of a shell into words without quotes. It is only for a name, so it is no full parser.
-func shellWords(command string) []string {
+// ShellWords splits a command of a shell into words without quotes. It is for names and for what a message says, so
+// it is no full parser.
+func ShellWords(command string) []string {
 	var words []string
 	var word strings.Builder
 	quote, escaped := rune(0), false

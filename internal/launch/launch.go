@@ -25,6 +25,9 @@ var inherited = []string{"HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ
 
 var systemDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 
+// envFile names the file of Claude Code that a hook can write variables to.
+const envFile = "CLAUDE_ENV_FILE"
+
 // ErrNotOnPath says that no folder of PATH has the program.
 var ErrNotOnPath = errors.New("not on PATH")
 
@@ -34,6 +37,19 @@ type Paths struct {
 	Runtimes, Root        string
 	Requires              []string
 	Data, Project, Config string
+}
+
+// Kept are the variables of a client that the start of a hook reads, so that a later start gets the same.
+func Kept(client []string) []string {
+	var result []string
+	for _, entry := range client {
+		name, _, _ := strings.Cut(entry, "=")
+		if slices.Contains(inherited, name) || strings.HasPrefix(name, "LC_") || name == "PATH" ||
+			name == envFile {
+			result = append(result, entry)
+		}
+	}
+	return result
 }
 
 // Environment builds the environment of a package program from nothing. Only the listed values of client pass.

@@ -3,6 +3,8 @@ package hooks
 import (
 	"slices"
 	"time"
+
+	"github.com/valksor/beech/internal/pkgformat"
 )
 
 // The clients that run "beech hook".
@@ -23,6 +25,14 @@ func Limits(client, event string) Limit {
 		return Limit{30 * time.Second, 28 * time.Second}
 	}
 	return Limit{600 * time.Second, 590 * time.Second}
+}
+
+// Events are those of the client that Beech knows.
+func Events(client string) []string {
+	if client == Codex {
+		return slices.Clone(codexEvents)
+	}
+	return pkgformat.Events()
 }
 
 var codexEvents = []string{

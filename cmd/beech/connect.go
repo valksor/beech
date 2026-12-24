@@ -43,6 +43,7 @@ func runConnect(ctx context.Context, args []string) error {
 	runTool := flags.Bool("run-tool", false, "")
 	tools := config.ToolsFlag(flags)
 	fromHost := flags.Bool("mcp-from-host", false, "")
+	ask := flags.Bool("ask", false, "")
 	values, err := parseWant(flags, args, 1)
 	if err != nil {
 		return err
@@ -60,13 +61,15 @@ func runConnect(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	profile.RunTool, profile.Tools, profile.MCPFromHost = *runTool, *tools, *fromHost
+	profile.RunTool, profile.Tools, profile.MCPFromHost, profile.Ask = *runTool, *tools, *fromHost, *ask
 	info, err := os.Stat(profile.Directory)
 	switch {
 	case err != nil:
 		return fmt.Errorf("the profile folder: %w", err)
 	case !info.IsDir():
 		return fmt.Errorf("the profile %q is not a folder", profile.Directory)
+	case profile.Ask && profile.Client == config.ClientCodex:
+		return errors.New(`--ask cannot be used for codex: Codex continues with the call after an "ask"`)
 	case profile.MCPFromHost && (givenRole != nil || profile.RunTool || profile.Tools != ""):
 		return errors.New("--mcp-from-host cannot be used with --role, --run-tool or --tools direct, " +
 			"because the host makes the entry")
@@ -91,6 +94,9 @@ func runConnect(ctx context.Context, args []string) error {
 	if err := printSetup(profile); err != nil {
 		return err
 	}
+	if err := printHookSetup(profile); err != nil {
+		return err
+	}
 	return apply(ctx, func(settings *config.Config) (change, error) {
 		result := change{title: "profile " + profile.ID(), new: profile}
 		index := slices.IndexFunc(settings.Profiles, func(p config.Profile) bool { return p.ID() == profile.ID() })
@@ -105,7 +111,7 @@ func runConnect(ctx context.Context, args []string) error {
 
 func printSetup(profile config.Profile) error {
 	if profile.MCPFromHost {
-		line(os.Stdout, "A host gives this profile the entry, so there is nothing to add.")
+		line(os.Stdout, "A host gives this profile the entry, so there is no MCP entry to add.")
 		return nil
 	}
 	setup, err := connect.Prepare(profile)
@@ -133,6 +139,29 @@ func printSetup(profile config.Profile) error {
 	line(os.Stdout, "")
 	if profile.Role == "" {
 		line(os.Stdout, "The entry has no role, so a role from BEECH_ROLE of the host is used.")
+	}
+	return nil
+}
+
+// printHookSetup prints the second entry. A host that gives the MCP entry does not give this one.
+func printHookSetup(profile config.Profile) error {
+	setup, err := connect.PrepareHooks(profile)
+	if err != nil {
+		return err
+	}
+	line(os.Stdout, "")
+	line(os.Stdout, "Hooks are optional. Only with this second entry do the hooks of packages run in this client, "+
+		"do required hooks block, and does a session start with the list of skills.")
+	line(os.Stdout, "Add it to %s, and keep the hooks that the file already has:", setup.File)
+	line(os.Stdout, "")
+	fmt.Println(escapeLines(setup.Entry))
+	line(os.Stdout, "")
+	if profile.Client == config.ClientCodex {
+		line(os.Stdout, "Codex skips a hook until you trust it. Open /hooks in Codex and trust each entry.")
+	}
+	if profile.Ask {
+		line(os.Stdout, "Warning: with --ask, an \"ask\" of a hook goes to Claude Code. Use it only for a terminal "+
+			"where a person is present, because some hosts approve each such request.")
 	}
 	return nil
 }
@@ -166,8 +195,13 @@ func runDisconnect(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	hookSetup, err := connect.PrepareHooks(old)
+	if err != nil {
+		return err
+	}
+	line(os.Stdout, "If you added the hook entry, remove the hooks of Beech from %s.", hookSetup.File)
 	if old.MCPFromHost {
-		line(os.Stdout, "The entry of this profile comes from a host. Remove it there.")
+		line(os.Stdout, "The MCP entry of this profile comes from a host. Remove it there.")
 		return nil
 	}
 	setup, err := connect.Prepare(old)

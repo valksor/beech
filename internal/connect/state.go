@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -22,25 +23,74 @@ type Start struct {
 
 func seenFile(home, id string) string { return filepath.Join(home, "seen", id+".json") }
 
+// HookRun is the last run of "beech hook" that Beech saw for a profile.
+type HookRun struct {
+	Time  time.Time `json:"time"`
+	Event string    `json:"event"`
+	// Failure is the last one of any run, so that a later run does not hide it.
+	Failure *HookFailure `json:"last_failure,omitzero"`
+}
+
+// HookFailure is a hook that failed.
+type HookFailure struct {
+	Time    time.Time `json:"time"`
+	Event   string    `json:"event"`
+	Package string    `json:"package"`
+	Hook    string    `json:"hook"`
+	Reason  string    `json:"reason"`
+}
+
+func hookRunFile(home, id string) string { return filepath.Join(home, "seen", id+".hook.json") }
+
 // Record keeps the start, if config.json has the profile. Any other ID changes nothing.
 func Record(id string, start Start) error {
+	home, ok, err := known(id)
+	if err != nil || !ok {
+		return err
+	}
+	return write(seenFile(home, id), start)
+}
+
+// RecordHook keeps a run of "beech hook" of a profile, as Record does for a start.
+func RecordHook(id, event string, failed *hooks.Failure) error {
+	home, ok, err := known(id)
+	if err != nil || !ok {
+		return err
+	}
+	path := hookRunFile(home, id)
+	run := HookRun{Time: time.Now().UTC(), Event: event}
+	if failed != nil {
+		run.Failure = &HookFailure{run.Time, event, failed.Package, failed.Hook, failed.Reason}
+	} else {
+		var before HookRun
+		if err := store.ReadJSON(path, &before); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		run.Failure = before.Failure
+	}
+	return write(path, run)
+}
+
+// known reports whether config.json has the profile, and returns the home folder.
+func known(id string) (string, bool, error) {
 	home, err := store.Open()
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	settings, _, err := config.Read(home.Dir())
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	// Only an ID that Beech computed matches, so no other text becomes a file name.
-	if !slices.ContainsFunc(settings.Profiles, func(p config.Profile) bool { return p.ID() == id }) {
-		return nil
-	}
-	path := seenFile(home.Dir(), id)
+	found := slices.ContainsFunc(settings.Profiles, func(p config.Profile) bool { return p.ID() == id })
+	return home.Dir(), found, nil
+}
+
+func write(path string, value any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("make %s: %w", filepath.Dir(path), err)
 	}
-	return store.WriteJSON(path, start)
+	return store.WriteJSON(path, value)
 }
 
 // State is what Beech knows about one profile.
@@ -51,11 +101,13 @@ type State struct {
 	File   string `json:"file"`
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
-	// LastStart is nil when Beech has seen none.
+	// LastStart is nil when Beech has seen none, and LastHook too.
 	LastStart *Start `json:"last_start,omitempty"`
+	HookState
+	LastHook *HookRun `json:"last_hook,omitempty"`
 }
 
-// Inspect reads the file of the client and the last start. It changes nothing.
+// Inspect reads the files of the client, the last start and the last hook run. It changes nothing.
 // With an error, the state has all that could be read.
 func Inspect(home string, profile config.Profile) (State, error) {
 	state := State{Client: profile.Client, Folder: profile.Directory, ID: profile.ID()}
@@ -66,18 +118,23 @@ func Inspect(home string, profile config.Profile) (State, error) {
 	if state.Status, state.Detail, err = check(profile, state.File); err != nil {
 		return state, err
 	}
-	path := seenFile(home, state.ID)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return state, nil
-	}
-	if err != nil {
-		return state, fmt.Errorf("read %s: %w", path, err)
-	}
-	var seen Start
-	if err := store.DecodeJSON(path, data, &seen); err != nil {
+	if state.HookState, err = inspectHooks(profile); err != nil {
 		return state, err
 	}
-	state.LastStart = &seen
-	return state, nil
+	var seen Start
+	var ran HookRun
+	startErr := store.ReadJSON(seenFile(home, state.ID), &seen)
+	if startErr == nil {
+		state.LastStart = &seen
+	}
+	hookErr := store.ReadJSON(hookRunFile(home, state.ID), &ran)
+	if hookErr == nil {
+		state.LastHook = &ran
+	}
+	for _, failed := range []*error{&startErr, &hookErr} {
+		if errors.Is(*failed, fs.ErrNotExist) {
+			*failed = nil
+		}
+	}
+	return state, errors.Join(startErr, hookErr)
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/server"
 )
@@ -23,8 +24,9 @@ const usage = `usage:
                                               also a tool that runs programs outside the client's sandbox,
                                               with --tools direct each tool of an MCP server as its own tool
   beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--tools <search|direct>]
-                [--mcp-from-host]
-                                              the entry for a client profile, and remember the profile
+                [--mcp-from-host] [--ask]
+                                              the MCP and hook entries for a client profile, and remember the
+                                              profile, with --ask an "ask" of a hook goes to Claude Code
   beech disconnect <claude-code|codex> [--profile <path>]
                                               forget a profile, and say which entry to remove
   beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
@@ -67,9 +69,10 @@ const usage = `usage:
   beech runtime list [--json]                 the runtimes, and their versions now
   beech runtime set <name> <path> [--minimum <version>]
   beech runtime remove <name>
-  beech hook <claude-code|codex> [--role <name>] [--profile <id>] [--ask]
+  beech hook <claude-code|codex> [--role <name>] [--profile <id>] [--ask] [--catalog]
                                               run the hooks of packages for the event on standard input,
-                                              with --ask an "ask" of a hook goes to Claude Code
+                                              with --ask an "ask" of a hook goes to Claude Code, with
+                                              --catalog only list the skills when a session starts
   beech rule list [--json]                    the rules, and their hooks
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
                  [--env <NAME>=<value>]... [--required <h>]... [--required-program <h>=<program>]...
@@ -113,6 +116,8 @@ func run(ctx context.Context, args []string) error {
 			return runRule(ctx, args[1:])
 		case "hook":
 			return runHook(ctx, args[1:])
+		case hooks.WorkerCommand: // not in the usage, because only "beech hook" starts it
+			return runHookWorker(ctx, args[1:])
 		case "role":
 			return runRole(ctx, args[1:])
 		case "show":

@@ -48,6 +48,8 @@ type Profile struct {
 	RunTool   bool   `json:"run_tool,omitzero"`
 	// Tools is ToolsDirect, or empty for the default.
 	Tools string `json:"tools,omitzero"`
+	// Ask passes an "ask" of a hook on to Claude Code, for a terminal where a person is present.
+	Ask bool `json:"ask,omitzero"`
 	// MCPFromHost means that a host gives the profile its MCP entry.
 	MCPFromHost bool `json:"mcp_from_host,omitzero"`
 }
@@ -73,6 +75,10 @@ func checkProfiles(profiles []Profile) error {
 			return fmt.Errorf("%q: %q is not %s", key+".tools", profile.Tools, ToolsDirect)
 		case profile.MCPFromHost && (profile.Role != "" || profile.RunTool || profile.Tools != ""):
 			return fmt.Errorf("%q: a profile with \"mcp_from_host\" has no \"role\", \"run_tool\" or \"tools\"", key)
+		}
+		if profile.Ask && profile.Client == ClientCodex {
+			return fmt.Errorf("%q: %q cannot have \"ask\": Codex continues with the call after an \"ask\"",
+				key+".ask", ClientCodex)
 		}
 		if profile.Role != "" {
 			if _, err := scope.Role(&profile.Role, nil); err != nil {

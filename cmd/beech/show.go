@@ -29,6 +29,10 @@ type shown struct {
 	Servers []shownServer `json:"servers"`
 	// Programs are those that a person declared as read-only.
 	Programs []shownProgram `json:"programs"`
+	// Hooks are those of each installed package, and the required ones that are not there.
+	Hooks []shownHook `json:"hooks"`
+	// CanSendData are packages that keep items from agents, and whose hooks and tools can send data.
+	CanSendData []string `json:"can_send_data"`
 	// Values are what the rules give the programs of packages and servers.
 	Values []shownValue `json:"values"`
 	// Profiles are the connected client profiles. They do not depend on the directory.
@@ -106,6 +110,7 @@ func runShow(args []string) error {
 	addPrograms(&out, view)
 	addValues(&out, view)
 	addProfiles(&out, view.Home)
+	addHooks(&out, view)
 	if *asJSON {
 		return printJSON(os.Stdout, out)
 	}
@@ -119,7 +124,7 @@ func shownFrom(view catalog.View) shown {
 		Rules:    append([]string{}, view.Rules...),
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
 		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Values: []shownValue{},
-		Programs: []shownProgram{}, Profiles: []connect.State{},
+		Programs: []shownProgram{}, Profiles: []connect.State{}, Hooks: []shownHook{}, CanSendData: []string{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -265,6 +270,7 @@ func printShown(out io.Writer, view shown) {
 	}
 	printShownServers(out, view.Servers)
 	printShownPrograms(out, view.Programs)
+	printShownHooks(out, view)
 	if len(view.Values) > 0 {
 		line(out, "values from rules:")
 	}
@@ -288,5 +294,6 @@ func printShown(out io.Writer, view shown) {
 		} else {
 			line(out, "    last start: never seen")
 		}
+		printHookProfile(out, profile)
 	}
 }

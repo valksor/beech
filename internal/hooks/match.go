@@ -44,6 +44,19 @@ func matches(matcher, event string, names []string) bool {
 	})
 }
 
+// Unreadable reports whether Beech cannot read the matcher, so that it takes each call.
+func Unreadable(matcher, event string) bool {
+	exact := exactNames
+	if event == "StopFailure" {
+		exact = exactErrorNames
+	}
+	if matcher == "*" || exact.MatchString(matcher) {
+		return false
+	}
+	_, err := regexp2.Compile(matcher, regexp2.ECMAScript)
+	return err != nil
+}
+
 var canonicalModel = regexp.MustCompile(`^claude-[a-z]+(-\d{1,2}){1,2}$`)
 
 var modelSuffix = regexp.MustCompile(`(\[1m\]|-\d{8}|-v\d|@).*$`)

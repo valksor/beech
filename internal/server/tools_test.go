@@ -698,7 +698,7 @@ func TestCatalogWithManyServers(t *testing.T) {
 		t.Errorf("%d bytes, first line %q", len(got), first)
 	}
 	shown := strings.Count(got, "\n- ")
-	contains(t, got, "\nMCP servers:\n", ": tools not listed yet", "Not listed here: "+plural(151-shown, "item"))
+	contains(t, got, "\nMCP servers:\n", ": tools not listed yet", "Not listed here: "+catalog.Plural(151-shown, "item"))
 }
 
 // A stored value is in no text of Beech and in no file apart from credentials.json.

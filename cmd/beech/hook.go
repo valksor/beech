@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/hooks"
 )
 
@@ -28,6 +29,7 @@ func runHook(ctx context.Context, args []string) (err error) {
 	role := flags.String("role", "", "")
 	profile := flags.String("profile", "", "")
 	ask := flags.Bool("ask", false, "")
+	list := flags.Bool("catalog", false, "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
 	}
@@ -55,9 +57,25 @@ func runHook(ctx context.Context, args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	out, err := hooks.Run(ctx, hooks.Request{
+	request := hooks.Request{
 		Client: args[0], Ask: *ask, Caller: caller, Env: os.Environ(), Input: input, Clean: escapeLines,
-	})
+	}
+	if *list {
+		return writeAnswer(hooks.Catalog(ctx, request))
+	}
+	var event string
+	var failed *hooks.Failure
+	request.Ran = func(name string, failure *hooks.Failure) { event, failed = name, failure }
+	err = writeAnswer(hooks.Run(ctx, request))
+	if event != "" && *profile != "" {
+		// reason: the record is only for "beech show", and the answer of a hook must not depend on it
+		_ = connect.RecordHook(*profile, event, failed)
+	}
+	return err
+}
+
+// writeAnswer prints what the client gets.
+func writeAnswer(out []byte, err error) error {
 	if err != nil {
 		return err
 	}
@@ -65,6 +83,21 @@ func runHook(ctx context.Context, args []string) (err error) {
 		return fmt.Errorf("write the answer: %w", err)
 	}
 	return nil
+}
+
+// runHookWorker runs the async hooks of one queue. It has no terminal, so what it returns reaches nobody.
+func runHookWorker(ctx context.Context, args []string) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("beech hook-worker failed by a fault of its own")
+		}
+	}()
+	if len(args) != 1 {
+		return errors.New("unknown command\n" + usage)
+	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGQUIT)
+	defer stop()
+	return hooks.Work(ctx, args[0])
 }
 
 func readEvent(ctx context.Context, from io.Reader) ([]byte, error) {

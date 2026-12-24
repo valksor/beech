@@ -266,6 +266,17 @@ func TestShow(t *testing.T) {
     }
   ],
   "programs": [],
+  "hooks": [
+    {
+      "name": "PreToolUse:check-frost.sh",
+      "package": "seeds@garden",
+      "event": "PreToolUse",
+      "matcher": "Bash",
+      "type": "command",
+      "state": "on"
+    }
+  ],
+  "can_send_data": [],
   "values": [],
   "profiles": []
 }

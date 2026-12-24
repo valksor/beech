@@ -58,7 +58,55 @@ func Reasons(old, next store.Snapshot, settings config.Config, unread error) []s
 			add("%s names %s, which the new snapshot does not have or offer", mention.Where(), ref)
 		}
 	}
+	hookReasons(before, after, old.Marketplace.Name, settings, add)
 	return reasons
+}
+
+// hookReasons looks for a required hook that guards less after the change. One that is gone is found as any other
+// reference.
+func hookReasons(
+	before, after map[string]pkgformat.Package, market string, settings config.Config, add func(string, ...any),
+) {
+	for _, rule := range settings.Rules {
+		for _, required := range rule.Required {
+			ref, err := config.ParseRef(required.Hook)
+			if err != nil || ref.Marketplace != market {
+				continue // reason: the configuration was validated
+			}
+			fitting := func(pkg pkgformat.Package) []pkgformat.Handler {
+				return slices.DeleteFunc(pkgformat.Handlers(pkg), func(h pkgformat.Handler) bool { return !h.Fits(ref.Name) })
+			}
+			was, is := fitting(before[ref.Package]), fitting(after[ref.Package])
+			// Only what was there can guard less.
+			if len(was) == 0 || len(is) == 0 {
+				continue
+			}
+			idle := func(handlers []pkgformat.Handler) (count int, why string) {
+				for _, h := range handlers {
+					switch {
+					case h.Async:
+						count, why = count+1, "it is async"
+					case h.Unsupported != "":
+						count, why = count+1, h.Unsupported
+					}
+				}
+				return count, why
+			}
+			oldCount, _ := idle(was)
+			if count, why := idle(is); count > oldCount {
+				add("the rule %q requires %s, which Beech cannot require in the new snapshot: %s",
+					rule.Name, required.Hook, why)
+				continue
+			}
+			for _, event := range required.Events {
+				same := func(h pkgformat.Handler) bool { return h.Event == event.Event && h.Matcher == event.Matcher }
+				if slices.ContainsFunc(was, same) && !slices.ContainsFunc(is, same) {
+					add("the rule %q requires %s, which has no hook for %s in the new snapshot", rule.Name, required.Hook,
+						strings.TrimSpace(event.Event+" "+event.Matcher))
+				}
+			}
+		}
+	}
 }
 
 func byName(market pkgformat.Marketplace) map[string]pkgformat.Package {

@@ -57,6 +57,11 @@ func (r *runner) run(jobs []job) {
 		})
 	}
 	wait.Wait()
+	for _, j := range jobs {
+		if j.answer.failure != nil {
+			r.lastFailure = j.answer.failure
+		}
+	}
 }
 
 // one is the answer of one run, also when the run failed.
@@ -103,30 +108,49 @@ func (r *runner) check(j job, result *answer) error {
 	return nil
 }
 
-// start runs the command of the hook and reads what it printed. stderr is the end of its standard error.
-func (r *runner) start(j job) (_ answer, stderr string, err error) {
-	h, name := j.hook, r.event.name
-	if j.unreadable {
-		return answer{}, "", errPatch
+// input is what the hook of the job gets on its standard input.
+func (r *runner) input(j job) ([]byte, error) {
+	switch {
+	case j.unreadable:
+		return nil, errPatch
+	case j.hook.Portable:
+		return portableInput(r.event.name, r.event.directory, j.call)
 	}
-	var input []byte
-	if h.Portable {
-		input, err = portableInput(name, r.event.directory, j.call)
-	} else {
-		input, err = json.Marshal(j.call.fields, lenient, json.Deterministic(true))
-	}
+	input, err := json.Marshal(j.call.fields, lenient, json.Deterministic(true))
 	if err != nil {
-		return answer{}, "", err
+		return nil, fmt.Errorf("encode the input: %w", err)
 	}
+	return input, nil
+}
+
+// prepare builds the start of the hook, and says where it starts.
+func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string, error) {
 	pkg := h.view.ProgramPackage(h.Package)
-	command, err := launch.PrepareHook(r.ending, r.project, r.request.Env, launch.Hook{
+	command, err := launch.PrepareHook(ctx, r.project, r.request.Env, launch.Hook{
 		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
-		EnvFile: name == "SessionStart" || name == "CwdChanged",
+		EnvFile: h.Event == "SessionStart" || h.Event == "CwdChanged",
 	})
 	switch {
 	case errors.Is(err, launch.ErrNotOnPath):
-		return answer{}, "", errors.New("its program is not on PATH")
+		return launch.Command{}, "", errors.New("its program is not on PATH")
 	case err != nil:
+		return launch.Command{}, "", err
+	}
+	if h.Portable {
+		return command, pkg.Root, nil
+	}
+	return command, r.directory, nil
+}
+
+// start runs the command of the hook and reads what it printed. stderr is the end of its standard error.
+func (r *runner) start(j job) (_ answer, stderr string, err error) {
+	h, name := j.hook, r.event.name
+	input, err := r.input(j)
+	if err != nil {
+		return answer{}, "", err
+	}
+	command, directory, err := r.prepare(r.ending, h)
+	if err != nil {
 		return answer{}, "", err
 	}
 	path := value(command.Env, "PATH")
@@ -136,10 +160,6 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 				return answer{}, "", fmt.Errorf("the program %q is not on its PATH", program)
 			}
 		}
-	}
-	directory := r.directory
-	if h.Portable {
-		directory = pkg.Root
 	}
 	limit := timeout(name, h.Timeout)
 	ctx, cancel := context.WithTimeout(r.ending, limit)
@@ -185,7 +205,7 @@ func tail(text string) string {
 func (r *runner) failed(j job, cause error, stderr string) answer {
 	h := j.hook
 	text := fmt.Sprintf("Beech: the hook %s of %s failed: %s", h.Name, h.Package, cause)
-	result := answer{person: []string{text}}
+	result := answer{person: []string{text}, failure: &Failure{h.Package, h.Name, cause.Error()}}
 	if stderr != "" && h.Open {
 		result.person[0] += "\n" + r.request.Clean(stderr)
 	}

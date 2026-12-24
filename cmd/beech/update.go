@@ -256,14 +256,17 @@ func printChange(out io.Writer, market string, change store.PackageChange) {
 	if old.License != next.License {
 		line(out, "  license: %s to %s", declared(old.License), declared(next.License))
 	}
-	printDelta(out, change.Dependencies, dependencyText)
-	printDelta(out, change.Components, func(component pkgformat.Component) string {
-		return componentText(component, next.Layout)
+	printDelta(out, change.Dependencies, oneLine(dependencyText))
+	printDelta(out, change.Components, func(component pkgformat.Component) []string {
+		return componentLines(component, next.Layout)
 	})
-	printDelta(out, change.InlineShell, func(item pkgformat.Item) string { return inlineText(change.Name, item) })
-	printDelta(out, change.Programs, func(p store.Program) string {
+	for _, text := range privacyLines(*next) {
+		line(out, "  %s", text)
+	}
+	printDelta(out, change.InlineShell, oneLine(func(item pkgformat.Item) string { return inlineText(change.Name, item) }))
+	printDelta(out, change.Programs, oneLine(func(p store.Program) string {
 		return executableText(change.Name, p.Item, p.File)
-	})
+	}))
 	for _, pair := range change.Items.Changed {
 		if pair.Old.PersonOnly != pair.New.PersonOnly {
 			what := "removed"
@@ -273,7 +276,7 @@ func printChange(out io.Writer, market string, change store.PackageChange) {
 			line(out, "  %s the mark [only a person can run it]: %s %s:%s", what, pair.New.Kind, change.Name, pair.New.Name)
 		}
 	}
-	printDelta(out, change.Items, func(item pkgformat.Item) string { return itemText(change.Name, item) })
+	printDelta(out, change.Items, oneLine(func(item pkgformat.Item) string { return itemText(change.Name, item) }))
 	for _, file := range change.Files.Added {
 		line(out, "  added file: %s%s", file.Path, fileKind(file.File))
 	}
@@ -285,19 +288,31 @@ func printChange(out io.Writer, market string, change store.PackageChange) {
 	}
 }
 
-func printDelta[T any](out io.Writer, delta store.Delta[T], text func(T) string) {
-	for _, value := range delta.Added {
-		line(out, "  added: %s", text(value))
-	}
-	for _, value := range delta.Removed {
-		line(out, "  removed: %s", text(value))
-	}
-	for _, pair := range delta.Changed {
-		line(out, "  changed: %s", text(pair.New))
-		if was := text(pair.Old); was != text(pair.New) {
-			line(out, "    was: %s", was)
+func printDelta[T any](out io.Writer, delta store.Delta[T], text func(T) []string) {
+	each := func(label string, value T) {
+		for _, one := range text(value) {
+			line(out, "  %s: %s", label, one)
 		}
 	}
+	for _, value := range delta.Added {
+		each("added", value)
+	}
+	for _, value := range delta.Removed {
+		each("removed", value)
+	}
+	for _, pair := range delta.Changed {
+		each("changed", pair.New)
+		if !slices.Equal(text(pair.Old), text(pair.New)) {
+			for _, one := range text(pair.Old) {
+				line(out, "    was: %s", one)
+			}
+		}
+	}
+}
+
+// oneLine is for what printDelta shows in one line.
+func oneLine[T any](text func(T) string) func(T) []string {
+	return func(value T) []string { return []string{text(value)} }
 }
 
 func declared(value string) string {

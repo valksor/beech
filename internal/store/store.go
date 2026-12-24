@@ -168,7 +168,7 @@ func (s Store) state() (state, error) {
 	current := state{Version: stateVersion, Marketplaces: map[string]Source{}}
 	file := s.stateFile()
 	var read state
-	err := readJSON(file, &read)
+	err := ReadJSON(file, &read)
 	if errors.Is(err, fs.ErrNotExist) {
 		return current, nil
 	}

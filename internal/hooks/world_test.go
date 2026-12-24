@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
@@ -88,6 +89,8 @@ type world struct {
 func newWorld(t *testing.T, plugins map[string]plugin) *world {
 	t.Helper()
 	beech := testrepo.Isolate(t)
+	// A worker with the race detector would sleep one second after its test.
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	w := &world{t: t, beech: beech, home: os.Getenv("HOME"), dir: testrepo.Dir(t)}
 	files := map[string]string{}
 	var entries []map[string]string
@@ -105,7 +108,37 @@ func newWorld(t *testing.T, plugins map[string]plugin) *world {
 	w.install(testrepo.New(t, files))
 	w.env = []string{"HOME=" + w.home, "PATH=" + os.Getenv("PATH"), "CLAUDE_PROJECT_DIR=" + w.dir}
 	w.rules(w.rule(slices.Sorted(maps.Keys(plugins))...))
+	// No test may leave a worker behind.
+	t.Cleanup(w.settle)
 	return w
+}
+
+// TestMain makes the test binary act as the worker that a hook starts.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == WorkerCommand {
+		if err := Work(context.Background(), os.Args[2]); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// settle waits until each worker has removed its queue, which it does at its end.
+func (w *world) settle() {
+	w.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		queues, err := filepath.Glob(filepath.Join(w.beech, "queue", strings.Repeat("?", 32)))
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if len(queues) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("a worker is left: %v", queues)
+		}
+	}
 }
 
 func (w *world) install(repo string) {

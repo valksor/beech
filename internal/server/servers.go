@@ -137,7 +137,7 @@ func (f *found) toolMatch(server catalog.Server, tool *mcp.Tool, readOnly []stri
 		f.schemas[name] = schema
 	}
 	return match{
-		Name: name, Kind: kindTool, Description: short(tool.Description, maxToolDescription),
+		Name: name, Kind: kindTool, Description: catalog.Short(tool.Description, maxToolDescription),
 		Package: server.PackageName(), CallWith: call, Note: note,
 	}
 }
@@ -274,7 +274,7 @@ func (s *session) loadServer(
 		next = "Call a tool by its name. If your client does not have it yet, call it once more. " +
 			"load a tool for its schema."
 	}
-	fmt.Fprintf(&text, "MCP server %q %s: %s. %s\n", server.Name, server.Of(), plural(len(tools), kindTool), next)
+	fmt.Fprintf(&text, "MCP server %q %s: %s. %s\n", server.Name, server.Of(), catalog.Plural(len(tools), kindTool), next)
 	forms := formsIn(view, server, tools)
 	for _, tool := range tools {
 		name, with, left := reach(server, tool.Name, readOnly, forms)
@@ -284,7 +284,7 @@ func (s *session) loadServer(
 		case !view.Direct:
 			name += " (" + with + ")"
 		}
-		fmt.Fprintf(&text, "- %s: %s\n", name, short(tool.Description, loadedLine))
+		fmt.Fprintf(&text, "- %s: %s\n", name, catalog.Short(tool.Description, loadedLine))
 	}
 	return text.String(), nil
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/valksor/beech/internal/catalog"
 )
@@ -21,12 +20,6 @@ const (
 		"mcp__plugin_<package>_<server>__<tool> or mcp__<server>__<tool>, load that name to get the name to call."
 )
 
-// entry is one line of the catalog and the number of items that it stands for.
-type entry struct {
-	line  string
-	items int
-}
-
 // describe is the catalog that the description of search and the server instructions hold.
 // It shortens the descriptions before it leaves out items, because a name alone can still match a task.
 func describe(view catalog.View) string {
@@ -42,112 +35,66 @@ func describe(view catalog.View) string {
 }
 
 // serverEntries names each offered server with the number of tools of its saved list.
-func serverEntries(view catalog.View) []entry {
-	var result []entry
+func serverEntries(view catalog.View) []catalog.Entry {
+	var result []catalog.Entry
 	for _, server := range offered(view) {
 		count := "tools not listed yet"
 		// reason: search reports a list that cannot be read
 		if tools, _, saved, _ := savedTools(view, server); saved {
-			count = plural(len(tools), kindTool)
+			count = catalog.Plural(len(tools), kindTool)
 		}
-		result = append(result, entry{"- " + server.Name + ": " + count, 1})
+		result = append(result, catalog.Entry{Line: "- " + server.Name + ": " + count, Items: 1})
 	}
 	return result
 }
 
 // describeWith gives each description at most width bytes, and returns the number of items that do not fit.
-func describeWith(view catalog.View, servers []entry, width int) (string, int) {
-	var skills, packages []entry
-	counts := map[string]map[string]int{}
+func describeWith(view catalog.View, servers []catalog.Entry, width int) (string, int) {
+	skills, packages := view.ItemEntries(width)
 	var labels []string
 	total := 0
 	for _, item := range view.Items {
-		if !item.Offered() {
-			continue
+		if item.Offered() {
+			total++
+			labels = append(labels, strings.TrimSuffix(item.Name, ":"+item.Info.Name))
 		}
-		total++
-		labels = append(labels, strings.TrimSuffix(item.Name, ":"+item.Info.Name))
-		if item.Info.Kind == "skill" {
-			skills = append(skills, entry{"- " + item.Name + ": " + short(item.Info.Description, width), 1})
-			continue
-		}
-		label := strings.TrimSuffix(item.Name, ":"+item.Info.Name)
-		if counts[label] == nil {
-			counts[label] = map[string]int{}
-			packages = append(packages, entry{line: label})
-		}
-		counts[label][item.Info.Kind]++
 	}
 	for _, server := range offered(view) {
 		if !server.Own() {
 			labels = append(labels, server.Package)
 		}
 	}
-	var programs []entry
+	var programs []catalog.Entry
 	for _, program := range offeredPrograms(view) {
 		name, _, _ := strings.Cut(program.Package, "@")
 		labels = append(labels, name)
-		programs = append(programs, entry{"- " + program.Tool() + ": " + short(programDescription(program), width), 1})
+		line := "- " + program.Tool() + ": " + catalog.Short(programDescription(program), width)
+		programs = append(programs, catalog.Entry{Line: line, Items: 1})
 	}
 	total += len(servers) + len(programs)
 	if total == 0 {
 		return basicIntro + "\nNothing is available here.", 0
-	}
-	slices.SortFunc(packages, func(a, b entry) int { return strings.Compare(a.line, b.line) })
-	for i, pkg := range packages {
-		var parts []string
-		for _, kind := range []string{"command", "agent"} {
-			count := counts[pkg.line][kind]
-			if count > 0 {
-				parts = append(parts, plural(count, kind))
-				packages[i].items += count
-			}
-		}
-		packages[i].line = "- " + pkg.line + ": " + strings.Join(parts, ", ")
 	}
 
 	intro := firstLine(labels)
 	if view.Direct && len(servers) > 0 {
 		intro += "\n" + directNote
 	}
-	var entries []entry
-	if len(skills) > 0 {
-		entries = append(append(entries, entry{line: "Skills:"}), skills...)
-	}
-	if len(packages) > 0 {
-		entries = append(append(entries, entry{line: "Commands and agents per package:"}), packages...)
-	}
-	if len(servers) > 0 {
-		entries = append(append(entries, entry{line: "MCP servers:"}), servers...)
-	}
-	if len(programs) > 0 {
-		entries = append(append(entries, entry{line: "Programs:"}), programs...)
-	}
-	full := intro
-	for _, e := range entries {
-		full += "\n" + e.line
-	}
-	if len(full) <= maxDescription {
-		return full, 0
-	}
-
-	note := func(hidden int) string {
-		return fmt.Sprintf("\nNot listed here: %s. search finds them.", plural(hidden, "item"))
-	}
-	room := maxDescription - len(note(total))
-	text, heading, shown := intro, "", 0
-	for _, e := range entries {
-		if e.items == 0 {
-			heading = "\n" + e.line // it is written only with its first line
-			continue
+	var entries []catalog.Entry
+	for _, section := range []struct {
+		heading string
+		lines   []catalog.Entry
+	}{
+		{"Skills:", skills}, {"Commands and agents per package:", packages}, {"MCP servers:", servers},
+		{"Programs:", programs},
+	} {
+		if len(section.lines) > 0 {
+			entries = append(append(entries, catalog.Entry{Line: section.heading}), section.lines...)
 		}
-		next := heading + "\n" + e.line
-		if len(text)+len(next) > room {
-			break
-		}
-		text, heading, shown = text+next, "", shown+e.items
 	}
-	return text + note(total-shown), total - shown
+	return catalog.Fit(intro, entries, total, maxDescription, func(hidden int) string {
+		return fmt.Sprintf("\nNot listed here: %s. search finds them.", catalog.Plural(hidden, "item"))
+	})
 }
 
 // firstLine names as many packages as fit.
@@ -164,24 +111,4 @@ func firstLine(labels []string) string {
 		}
 	}
 	return basicIntro
-}
-
-func plural(count int, word string) string {
-	if count == 1 {
-		return "1 " + word
-	}
-	return fmt.Sprintf("%d %ss", count, word)
-}
-
-// short is one line of at most width bytes, cut between characters.
-func short(text string, width int) string {
-	text = strings.Join(strings.Fields(text), " ")
-	if len(text) <= width {
-		return text
-	}
-	end := width - len("...")
-	for !utf8.RuneStart(text[end]) {
-		end--
-	}
-	return text[:end] + "..."
 }

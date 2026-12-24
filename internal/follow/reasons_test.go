@@ -32,6 +32,24 @@ func marketplace(name string, packages ...string) string {
 	return `{"name":"` + name + `","plugins":[` + strings.Join(entries, ",") + `]}`
 }
 
+const hooksFile = "tools/hooks/hooks.json"
+
+// hooksOf is a hooks file with one hook.
+func hooksOf(event, matcher, members string) string {
+	return `{"hooks":{"` + event + `":[{"matcher":"` + matcher + `","hooks":[{"type":"command",` + members + `}]}]}}`
+}
+
+func guard(matcher, members string) string {
+	return hooksOf("PreToolUse", matcher, `"command":"sh \"${CLAUDE_PLUGIN_ROOT}/guard.sh\""`+members)
+}
+
+// guarded requires the hook of guard for Bash.
+func guarded() config.Config {
+	return config.Config{Rules: []config.Rule{{Name: "beds", Global: true, Required: []config.Required{{
+		Hook: "tools@garden/hook/guard.sh", Events: []config.HookEvent{{Event: "PreToolUse", Matcher: "Bash"}},
+	}}}}}
+}
+
 // parsed is the snapshot of the small garden with other files on top. An empty content removes a file.
 func parsed(t *testing.T, changes files) store.Snapshot {
 	t.Helper()
@@ -241,6 +259,45 @@ func TestReasons(t *testing.T) {
 		"a configuration that cannot be read": {
 			new: files{}, unread: errors.New("broken"),
 			want: []string{"config.json cannot be read, so the rules and roles are not known: broken"},
+		},
+		"a removed hook that a rule names": {
+			old: files{hooksFile: hooksOf("PreToolUse", "Bash", `"command":"sh \"${CLAUDE_PLUGIN_ROOT}/guard.sh\""`)},
+			new: files{}, settings: rules("tools@garden/hook/guard.sh"),
+			want: []string{`the rule "beds" names tools@garden/hook/guard.sh, which the new snapshot does not have or offer`},
+		},
+		"a required hook that is gone": {
+			old: files{hooksFile: guard("Bash", "")}, new: files{}, settings: guarded(),
+			want: []string{`the rule "beds" names tools@garden/hook/guard.sh`},
+		},
+		"a required hook that lost its stored event": {
+			old: files{hooksFile: guard("Bash", "")}, new: files{hooksFile: guard("Write", "")}, settings: guarded(),
+			want: []string{`the rule "beds" requires tools@garden/hook/guard.sh, which has no hook for PreToolUse Bash`},
+		},
+		"a required hook that became async": {
+			old: files{hooksFile: guard("Bash", "")}, new: files{hooksFile: guard("Bash", `,"async":true`)},
+			settings: guarded(),
+			want:     []string{"which Beech cannot require in the new snapshot: it is async"},
+		},
+		"a required hook of a type that Beech cannot run": {
+			old: files{hooksFile: guard("Bash", "")},
+			new: files{hooksFile: guard("Bash", `,"shell":"powershell"`)}, settings: guarded(),
+			want: []string{`cannot require in the new snapshot: "shell": "powershell" is not supported`},
+		},
+		"a required hook with only another text": {
+			old: files{hooksFile: guard("Bash", `,"timeout":5`)}, new: files{hooksFile: guard("Bash", `,"timeout":9`)},
+			settings: guarded(),
+		},
+		"a required hook with only another command": {
+			old:      files{hooksFile: guard("Bash", "")},
+			new:      files{hooksFile: hooksOf("PreToolUse", "Bash", `"command":"sh \"${CLAUDE_PLUGIN_ROOT}/guard.sh\" --rows"`)},
+			settings: guarded(),
+		},
+		"a required hook that the old snapshot did not have": {
+			new: files{hooksFile: guard("Bash", `,"async":true`)}, settings: guarded(),
+		},
+		"a hook that no rule requires": {
+			old: files{hooksFile: guard("Bash", "")}, new: files{hooksFile: guard("Write", `,"async":true`)},
+			settings: rules("tools@garden/hook/guard.sh"),
 		},
 		"two reasons": {
 			new:  files{frost: open, manifestFile: options(secret)},

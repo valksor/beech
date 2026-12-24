@@ -27,7 +27,12 @@ type Request struct {
 	Input  []byte
 	// Clean makes text that a hook printed safe for the terminal of a person.
 	Clean func(string) string
+	// Ran, when set, gets the event and the last of the hooks that failed for it, or nil.
+	Ran func(event string, failed *Failure)
 }
+
+// Failure is one hook that failed. It has no text that the hook printed.
+type Failure struct{ Package, Hook, Reason string }
 
 // found is one hook as both directories of the event give it.
 type found struct {
@@ -41,13 +46,17 @@ type runner struct {
 	request Request
 	event   event
 	// project is the view of the project directory.
-	project      catalog.View
+	project catalog.View
+	// projectDir is the project directory, as the client names it.
+	projectDir   string
 	hooks        []*found
 	requirements []catalog.Requirement
 	// directory is where a hook starts, and home is that of the client.
 	directory, home string
 	// ending ends with a signal to "beech hook" and at the total time limit.
 	ending context.Context
+	// lastFailure is that of the last run that failed, in the order of the hooks.
+	lastFailure *Failure
 }
 
 // Run returns what "beech hook" prints for the event. It is nothing when there is nothing to say.
@@ -62,6 +71,10 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	var failed *Failure
+	if request.Ran != nil {
+		defer func() { request.Ran(event.name, failed) }()
+	}
 	if event.ofBeech() {
 		return nil, nil
 	}
@@ -72,35 +85,45 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 		return nil, err
 	}
 	verdict, err := r.decide()
+	failed = r.lastFailure
 	if err != nil {
 		return nil, err
 	}
 	return r.reply(verdict)
 }
 
-// load resolves the project directory and that of the event, because the rules of both count.
+// load finds the hooks of the event and makes its calls.
 func (r *runner) load() error {
-	project := r.request.Caller.Dir
-	if set := value(r.request.Env, "CLAUDE_PROJECT_DIR"); r.request.Client == ClaudeCode && set != "" {
-		project = set
-	}
+	r.projectDir = projectDirectory(r.request)
 	if !filepath.IsAbs(r.event.directory) {
-		r.event.directory = project
+		r.event.directory = r.projectDir
 	}
-	r.directory = r.event.directory
-	if nearest := existing(r.directory); nearest != r.directory {
-		r.directory = existing(project)
-	}
-	views := []catalog.View{r.resolve(existing(project))}
-	if other := existing(r.event.directory); !scope.SameDir(other, existing(project)) {
-		views = append(views, r.resolve(other))
-	}
-	r.project = views[0]
+	r.find()
 	if err := r.event.translate(r.project); err != nil {
 		return err
 	}
-	r.merge(views)
 	return r.event.split(r.request.Client)
+}
+
+func projectDirectory(request Request) string {
+	if set := value(request.Env, "CLAUDE_PROJECT_DIR"); request.Client == ClaudeCode && set != "" {
+		return set
+	}
+	return request.Caller.Dir
+}
+
+// find resolves the project directory and that of the event, because the rules of both count.
+func (r *runner) find() {
+	r.directory = r.event.directory
+	if nearest := existing(r.directory); nearest != r.directory {
+		r.directory = existing(r.projectDir)
+	}
+	views := []catalog.View{r.resolve(existing(r.projectDir))}
+	if other := existing(r.event.directory); !scope.SameDir(other, existing(r.projectDir)) {
+		views = append(views, r.resolve(other))
+	}
+	r.project = views[0]
+	r.merge(views)
 }
 
 func (r *runner) resolve(directory string) catalog.View {
@@ -155,8 +178,14 @@ func (r *runner) allowed(h *found) bool {
 	if r.event.session != "" && (!h.Private || canStart(r.request.Client, r.event.session)) {
 		return true
 	}
-	return len(h.needs) > 0 || h.Named || beforeTool(h.Event)
+	return len(h.needs) > 0 || Guards(h.Hook)
 }
+
+// Withheld reports whether the privacy rule keeps the hook from running in the clients.
+func Withheld(h catalog.Hook) bool { return h.Private && !canStart("", "") && !Guards(h) }
+
+// Guards reports whether the hook runs also when the privacy rule applies: a rule names it, or it can stop a call.
+func Guards(h catalog.Hook) bool { return h.Named || beforeTool(h.Event) && !h.Async }
 
 // native reports whether the hook gets the event as the client sent it, and not as Claude Code would.
 func (h *found) native() bool {
@@ -165,7 +194,7 @@ func (h *found) native() bool {
 
 // runs reports whether the hook can run for the event at all.
 func (r *runner) runs(e event, h *found) bool {
-	return h.Reason == "" && h.Unsupported == "" && h.Event == e.name && !h.Async
+	return h.Reason == "" && h.Unsupported == "" && h.Event == e.name
 }
 
 // fit is the call as the hook gets it, if its matcher takes it. weak says that an allow and a changed input of the
@@ -182,7 +211,6 @@ func fit(matcher, name string, c call) (_ call, weak, ok bool) {
 func (r *runner) jobs(e event) []job {
 	var result []job
 	for index, h := range r.hooks {
-		// An async hook runs after the answer. It is queued here when that is built.
 		if !r.runs(e, h) || !r.allowed(h) {
 			continue
 		}
@@ -223,7 +251,7 @@ func (r *runner) missing(e event) []catalog.Requirement {
 	for _, requirement := range r.requirements {
 		served := func(c call) bool {
 			return slices.ContainsFunc(r.hooks, func(h *found) bool {
-				if !requirement.Fits(h.Hook) || !r.runs(e, h) {
+				if !requirement.Fits(h.Hook) || !r.runs(e, h) || h.Async {
 					return false
 				}
 				_, _, ok := fit(h.Matcher, e.name, c)

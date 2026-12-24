@@ -155,7 +155,7 @@ func TestRuleRequiresHooks(t *testing.T) {
 	talk := startTalk(t, append(set, "--required", hook, "--required-program", hook+"=sh", "--required-explicit", hook)...)
 	for _, text := range []string{
 		"Hooks that this rule turns on. They run outside the sandbox of the client:",
-		"hook bed@garden PreToolUse:pretooluse.sh", "(does not run yet: it is async)",
+		"hook bed@garden PreToolUse:pretooluse.sh", "(async: Beech does not wait for it",
 		`(does not run: the type "prompt" is not supported)`,
 		"Required: " + hook + " (PreToolUse; programs sh; answer explicit)", "Beech blocks what it guards",
 		"Type yes",

@@ -226,7 +226,7 @@ func TestAddAsks(t *testing.T) {
 	}
 	for _, shown := range []string{
 		"Package tools@garden, version 1.2.0", "license: MIT", "license: not declared", "depends on: tools@garden",
-		"hook PreToolUse Bash", "check-frost.sh", "mcp-server almanac", "inline shell in the command seeds:harvest",
+		"can run: hook PreToolUse:check-frost.sh on Bash: ", "check-frost.sh", "mcp-server almanac", "inline shell in the command seeds:harvest",
 		"unknown-key gardenNotes", "  can run: program rows (bin/rows)",
 		"can run: executable file skills/pruning/scripts/count.sh in the skill tools:pruning", "broken, not offered: skill tools:tangled", "[only a person can run it]",
 		"Added the marketplace garden",
@@ -345,7 +345,7 @@ func TestPreviewNamesTheLayout(t *testing.T) {
 		return out.String()
 	}
 	for _, want := range []string{"  layout: agent-plugins\n",
-		`  can run, not supported yet: portable-hook Stop (hooks.json): {"command":"./x"}`} {
+		"  can run: hook Stop:x: ./x\n"} {
 		if got := shown(portable); !strings.Contains(got, want) {
 			t.Errorf("%q is not in %q", want, got)
 		}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
@@ -291,10 +292,9 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	for _, dependency := range pkg.Dependencies {
 		line(out, "  %s", dependencyText(dependency))
 	}
-	for _, component := range pkg.Components {
-		if slices.Contains(runnable, component.Kind) {
-			line(out, "  %s", componentText(component, pkg.Layout))
-		}
+	describeComponents(out, pkg, true)
+	for _, text := range privacyLines(pkg) {
+		line(out, "  %s", text)
 	}
 	for _, item := range pkg.Items {
 		if item.InlineShell {
@@ -309,9 +309,17 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	for _, item := range pkg.Items {
 		line(out, "  %s", itemText(pkg.Name, item))
 	}
+	describeComponents(out, pkg, false)
+}
+
+// describeComponents lists those that can run, or all the others.
+func describeComponents(out io.Writer, pkg pkgformat.Package, canRun bool) {
 	for _, component := range pkg.Components {
-		if !slices.Contains(runnable, component.Kind) {
-			line(out, "  %s", componentText(component, pkg.Layout))
+		if slices.Contains(runnable, component.Kind) != canRun {
+			continue
+		}
+		for _, text := range componentLines(component, pkg.Layout) {
+			line(out, "  %s", text)
 		}
 	}
 }
@@ -326,6 +334,83 @@ func dependencyText(dependency pkgformat.Dependency) string {
 		text += ", version " + dependency.Version
 	}
 	return text
+}
+
+// componentLines describe a component. A hook has one line for each of its handlers.
+func componentLines(component pkgformat.Component, layout string) []string {
+	if component.Kind == "hook" || component.Kind == "portable-hook" {
+		single := pkgformat.Package{Layout: layout, Components: []pkgformat.Component{component}}
+		var result []string
+		for _, handler := range pkgformat.Handlers(single) {
+			result = append(result, handlerText(handler))
+		}
+		if len(result) > 0 {
+			return result
+		}
+		return []string{"not supported: " + describeComponent(component)}
+	}
+	return []string{componentText(component, layout)}
+}
+
+// handlerText is one readable line of a hook: its event, matcher and command.
+func handlerText(handler pkgformat.Handler) string {
+	text := "hook " + handler.Name
+	if handler.Matcher != "" {
+		text += " on " + handler.Matcher
+	}
+	command := handler.Command
+	if len(handler.Args) > 0 {
+		command = catalog.ShellLine(append([]string{handler.Command}, handler.Args...))
+	}
+	if command != "" {
+		text += ": " + command
+	}
+	if handler.Unsupported != "" {
+		return "not supported: " + text + " (" + handler.Unsupported + ")"
+	}
+	var marks []string
+	if handler.If != "" {
+		marks = append(marks, "only if "+handler.If)
+	}
+	if handler.Timeout > 0 {
+		marks = append(marks, fmt.Sprintf("timeout %g s", handler.Timeout))
+	}
+	if handler.Block {
+		marks = append(marks, "blocks when it fails")
+	}
+	if handler.Async {
+		marks = append(marks, asyncNote)
+	}
+	if len(marks) > 0 {
+		text += " [" + strings.Join(marks, "; ") + "]"
+	}
+	return "can run: " + text
+}
+
+// privacyLines say for a package with items that only a person may run which of its hooks do not run.
+func privacyLines(pkg pkgformat.Package) []string {
+	if !slices.ContainsFunc(pkg.Items, func(i pkgformat.Item) bool { return i.PersonOnly }) {
+		return nil
+	}
+	var withheld []string
+	handlers := pkgformat.Handlers(pkg)
+	for _, handler := range handlers {
+		if handler.Unsupported == "" && hooks.Withheld(catalog.Hook{Handler: handler, Private: true}) {
+			withheld = append(withheld, handler.Name)
+		}
+	}
+	if len(handlers) == 0 && !slices.ContainsFunc(pkg.Components, func(c pkgformat.Component) bool {
+		return c.Kind == pkgformat.KindServer
+	}) {
+		return nil
+	}
+	result := []string{sendsData}
+	if len(withheld) > 0 {
+		slices.Sort(withheld)
+		result = append(result, "Only a person may run some items of this package, so these hooks do not run in "+
+			"clients, unless a rule names them: "+strings.Join(slices.Compact(withheld), ", "))
+	}
+	return result
 }
 
 func componentText(component pkgformat.Component, layout string) string {

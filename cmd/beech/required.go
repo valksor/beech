@@ -9,6 +9,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/scope"
 )
@@ -21,9 +22,9 @@ func installedView() catalog.View {
 }
 
 // requiredHooks makes "required" of a rule from the three flags, with the events that each hook has now.
-func requiredHooks(view catalog.View, hooks, programs, explicit []string) ([]config.Required, error) {
+func requiredHooks(view catalog.View, names, programs, explicit []string) ([]config.Required, error) {
 	var result []config.Required
-	for _, text := range hooks {
+	for _, text := range names {
 		if slices.ContainsFunc(result, func(r config.Required) bool { return r.Hook == text }) {
 			continue
 		}
@@ -101,6 +102,9 @@ func requiredText(required config.Required) string {
 	return text + ")"
 }
 
+// asyncNote says what an async hook cannot do.
+const asyncNote = "async: Beech does not wait for it or use its answer, and asyncRewake wakes nobody"
+
 // hookLines describe the hooks that a rule turns on.
 func hookLines(view catalog.View, rule config.Rule) []string {
 	var lines []string
@@ -109,11 +113,16 @@ func hookLines(view catalog.View, rule config.Rule) []string {
 		if hook.Matcher != "" {
 			text += " on " + hook.Matcher
 		}
+		if command := unnamedCommand(hook); command != "" {
+			text += " [" + command + "]"
+		}
 		switch {
 		case hook.Unsupported != "":
 			text += " (does not run: " + hook.Unsupported + ")"
+		case hooks.Withheld(hook):
+			text += " (does not run: the privacy rule, because its package has items that only a person may run)"
 		case hook.Async:
-			text += " (does not run yet: it is async)"
+			text += " (" + asyncNote + ")"
 		}
 		lines = append(lines, text)
 	}

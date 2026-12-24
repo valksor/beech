@@ -19,6 +19,8 @@ type Hook struct {
 	Reason string
 	// Named means that a matching rule names the hook, in "items" or in "required".
 	Named bool
+	// Matched means that a matching rule names the package, or one that depends on it.
+	Matched bool
 	// Open means that the role gives something of the package.
 	Open bool
 	// Private means that the package has an item that only a person may run.
@@ -49,7 +51,7 @@ func (v View) Hooks() []Hook {
 		private := slices.ContainsFunc(entry.pkg.Items, func(i pkgformat.Item) bool { return i.PersonOnly })
 		open := v.gives(key)
 		for place, handler := range pkgformat.Handlers(entry.pkg) {
-			found := Hook{Handler: handler, Package: key, Place: place, Open: open, Private: private}
+			found := Hook{Handler: handler, Package: key, Place: place, Open: open, Private: private, Matched: v.resolved.named[key]}
 			found.Named, found.Reason = v.resolved.hook(key, handler)
 			result = append(result, found)
 		}

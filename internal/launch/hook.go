@@ -40,7 +40,7 @@ func PrepareHook(ctx context.Context, view catalog.View, client []string, hook H
 	}
 	result := Command{Env: withValues(env, values), Snapshots: hook.Package.Snapshots}
 	if hook.EnvFile {
-		if i := slices.IndexFunc(client, func(e string) bool { return strings.HasPrefix(e, "CLAUDE_ENV_FILE=") }); i >= 0 {
+		if i := slices.IndexFunc(client, func(e string) bool { return strings.HasPrefix(e, envFile+"=") }); i >= 0 {
 			result.Env = append(result.Env, client[i])
 		}
 	}

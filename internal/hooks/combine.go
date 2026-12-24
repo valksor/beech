@@ -26,7 +26,9 @@ type verdict struct {
 
 // decide runs the hooks and combines their answers.
 func (r *runner) decide() (verdict, error) {
-	jobs := r.jobs(r.event)
+	jobs, later := apart(r.jobs(r.event))
+	// Before the other hooks, so that the queue has the order of the events.
+	unqueued := r.enqueue(later)
 	r.run(jobs)
 	missing := r.missing(r.event)
 	var result verdict
@@ -48,7 +50,7 @@ func (r *runner) decide() (verdict, error) {
 		missing = append(missing, again.missing...)
 		result.input = changed[0].answer.input
 	}
-	r.combine(&result, jobs, missing)
+	r.combine(&result, append(jobs, unqueued...), missing)
 	return result, nil
 }
 
@@ -79,7 +81,8 @@ func (r *runner) again(first []job, changer job, result *verdict) (round, error)
 	if err := next.split(r.request.Client); err != nil {
 		return round{}, err
 	}
-	second := slices.DeleteFunc(r.jobs(next), func(j job) bool { return j.index == changer.index })
+	now, _ := apart(r.jobs(next))
+	second := slices.DeleteFunc(now, func(j job) bool { return j.index == changer.index })
 	r.run(second)
 	for _, j := range second {
 		if j.answer.input != nil {
