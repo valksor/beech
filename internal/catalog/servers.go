@@ -79,6 +79,8 @@ func Has(pkg pkgformat.Package, ref config.Ref) bool {
 		return slices.ContainsFunc(pkg.Components, func(c pkgformat.Component) bool {
 			return c.Kind == pkgformat.KindServer && c.Name == ref.Name
 		})
+	case config.KindHook:
+		return slices.ContainsFunc(pkgformat.Handlers(pkg), func(h pkgformat.Handler) bool { return h.Fits(ref.Name) })
 	}
 	return slices.ContainsFunc(pkg.Items, func(i pkgformat.Item) bool {
 		return i.Kind == ref.Kind && i.Name == ref.Name

@@ -1,0 +1,198 @@
+package pkgformat
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// hookEvents are the events that Beech knows. The value says that a hook of the event can stop something.
+var hookEvents = map[string]bool{
+	"SessionStart": false, "SessionEnd": false, "UserPromptSubmit": true, "UserPromptExpansion": true,
+	"PreToolUse": true, "PostToolUse": false, "PostToolUseFailure": false, "PermissionRequest": true, "Stop": true,
+	"StopFailure": false, "SubagentStart": false, "SubagentStop": true, "PreCompact": true, "PostCompact": false,
+	"PostModelSwitch": false, "Notification": false, "CwdChanged": false, "DirectoryAdded": false,
+}
+
+// KnownEvent reports whether Beech knows the hook event.
+func KnownEvent(event string) bool {
+	_, ok := hookEvents[event]
+	return ok
+}
+
+// CanStop reports whether a hook of the event can stop something, so that it can be required.
+func CanStop(event string) bool { return hookEvents[event] }
+
+// Handler is one entry of an inner "hooks" list of a package, or one portable hook.
+type Handler struct {
+	Event, Matcher string
+	// File is what the command names, and Name is "<Event>:<File>". Two handlers can have one name.
+	File, Name string
+	If         string
+	Command    string
+	// Args is nil when the command is a command of a shell.
+	Args []string
+	// Timeout is in seconds, and 0 without one.
+	Timeout float64
+	// Async is also true for "asyncRewake", and Block for "onFailure": "block".
+	Async, Block bool
+	// Portable is a hook of the Agent Plugins format, and Codex one of a package in the Codex layout.
+	Portable, Codex bool
+	// Unsupported says why Beech cannot run it.
+	Unsupported string
+}
+
+// Fits reports whether the last part of a reference names the handler: with the event or for all events.
+func (h Handler) Fits(name string) bool { return name == h.Name || name == h.File }
+
+// Handlers are the hooks of a package in the order of their declarations.
+func Handlers(pkg Package) []Handler {
+	var result []Handler
+	for _, component := range pkg.Components {
+		switch component.Kind {
+		case "hook":
+			result = append(result, groupHandlers(component, pkg.Layout == layoutCodex)...)
+		case "portable-hook":
+			result = append(result, portableHandler(component))
+		}
+	}
+	return result
+}
+
+// groupHandlers reads one matcher group. Its component is named "<Event>" or "<Event> <matcher>".
+func groupHandlers(component Component, codex bool) []Handler {
+	event, _, _ := strings.Cut(component.Name, " ")
+	var group struct {
+		Matcher string           `json:"matcher"`
+		Hooks   []jsontext.Value `json:"hooks"`
+	}
+	if json.Unmarshal(component.Declaration, &group) != nil {
+		broken := Handler{Event: event, Codex: codex, Unsupported: "its declaration cannot be read"}
+		return []Handler{broken.named(component.Declaration, nil)}
+	}
+	var result []Handler
+	for _, raw := range group.Hooks {
+		result = append(result, handler(Handler{Event: event, Matcher: group.Matcher, Codex: codex}, raw))
+	}
+	return result
+}
+
+func handler(result Handler, raw jsontext.Value) Handler {
+	var value struct {
+		Type        string   `json:"type"`
+		Command     string   `json:"command"`
+		Args        []string `json:"args"`
+		If          string   `json:"if"`
+		Shell       string   `json:"shell"`
+		Timeout     float64  `json:"timeout"`
+		Async       bool     `json:"async"`
+		AsyncRewake bool     `json:"asyncRewake"`
+		OnFailure   string   `json:"onFailure"`
+	}
+	if json.Unmarshal(raw, &value) != nil {
+		result.Unsupported = "its declaration cannot be read"
+		return result.named(raw, nil)
+	}
+	result.Command, result.Args, result.If, result.Timeout = value.Command, value.Args, value.If, value.Timeout
+	result.Async, result.Block = value.Async || value.AsyncRewake, value.OnFailure == "block"
+	words := slices.Concat([]string{value.Command}, value.Args)
+	if value.Args == nil {
+		words = shellWords(value.Command)
+	}
+	switch {
+	case !KnownEvent(result.Event):
+		result.Unsupported = fmt.Sprintf("the event %q is not known", result.Event)
+	case value.Type != "command":
+		result.Unsupported = fmt.Sprintf("the type %q is not supported", value.Type)
+	case value.Shell == "powershell":
+		result.Unsupported = `"shell": "powershell" is not supported`
+	case value.Command == "":
+		result.Unsupported = "it has no command"
+	case strings.Contains(value.Command+" "+strings.Join(value.Args, " "), "${user_config."):
+		result.Unsupported = `"${user_config.*}" is not supported yet`
+	}
+	return result.named(raw, words)
+}
+
+func portableHandler(component Component) Handler {
+	result := Handler{Event: component.Name, Portable: true}
+	var value struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}
+	if json.Unmarshal(component.Declaration, &value) != nil {
+		result.Unsupported = "its declaration cannot be read"
+		return result.named(component.Declaration, nil)
+	}
+	result.Command, result.Args = value.Command, value.Args
+	if result.Args == nil {
+		result.Args = []string{}
+	}
+	return result.named(component.Declaration, slices.Concat([]string{value.Command}, value.Args))
+}
+
+var rootReference = regexp.MustCompile(`\$(?:\{(?:CLAUDE_)?PLUGIN_ROOT\}|(?:CLAUDE_)?PLUGIN_ROOT)/(.*)`)
+
+// named takes the name from the first file of the package that a word of the command names.
+func (h Handler) named(declaration jsontext.Value, words []string) Handler {
+	for _, word := range words {
+		rest, found := strings.CutPrefix(word, "./")
+		if found = found && h.Portable; !found {
+			match := rootReference.FindStringSubmatch(word)
+			if found = match != nil; found {
+				rest = match[1]
+			}
+		}
+		// A folder is no file, so a later word can name one.
+		if found && rest != "" && !strings.HasSuffix(rest, "/") {
+			h.File = path.Base(rest)
+			break
+		}
+	}
+	if !ValidName(h.File) {
+		sum := sha256.Sum256(declaration)
+		h.File = "command-" + hex.EncodeToString(sum[:4])
+	}
+	h.Name = h.Event + ":" + h.File
+	return h
+}
+
+// shellWords splits a command of a shell into words without quotes. It is only for a name, so it is no full parser.
+func shellWords(command string) []string {
+	var words []string
+	var word strings.Builder
+	quote, escaped := rune(0), false
+	end := func() {
+		if word.Len() > 0 {
+			words = append(words, word.String())
+			word.Reset()
+		}
+	}
+	for _, c := range command {
+		switch {
+		case escaped:
+			word.WriteRune(c)
+			escaped = false
+		case c == '\\' && quote != '\'':
+			escaped = true
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+			word.WriteRune(c)
+		case c == '"' || c == '\'':
+			quote = c
+		case strings.ContainsRune(" \t\n;|&<>()", c):
+			end()
+		default:
+			word.WriteRune(c)
+		}
+	}
+	end()
+	return words
+}

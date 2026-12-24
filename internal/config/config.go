@@ -80,6 +80,8 @@ type Rule struct {
 	Off       []string `json:"off,omitzero"`
 	// Env are values that are no secret, for the programs of what this rule names.
 	Env map[string]string `json:"env,omitzero"`
+	// Required are hooks that block when they cannot run.
+	Required []Required `json:"required,omitzero"`
 }
 
 // Role limits what a caller gets from what the rules turn on.
@@ -90,14 +92,16 @@ type Role struct {
 	Write    bool     `json:"write"`
 }
 
-// The kinds of references that are no items: an MCP server of a package, and a declared program of it.
+// The kinds of references that are no items: an MCP server of a package, a declared program of it, and a hook.
 const (
 	KindServer  = "server"
 	KindProgram = "program"
+	KindHook    = "hook"
 )
 
-// Ref names a package, "<package>@<marketplace>", one item, server or declared program of it, ".../<kind>/<name>",
-// or a server that a person added, "server/<name>".
+// Ref names a package, "<package>@<marketplace>", one item, server, declared program or hook of it,
+// ".../<kind>/<name>", or a server that a person added, "server/<name>". The name of a hook is "<Event>:<file>" for
+// one event, or "<file>".
 type Ref struct{ Package, Marketplace, Kind, Name string }
 
 // Own reports whether the reference names a server that a person added.
@@ -131,6 +135,8 @@ func ParseRef(text string) (Ref, error) {
 			valid = valid && pkgformat.ValidName(ref.Name)
 		case KindProgram:
 			valid = valid && store.CheckProgramName(ref.Name) == nil
+		case KindHook:
+			valid = valid && validHookName(ref.Name)
 		default:
 			valid = false
 		}
@@ -167,6 +173,7 @@ func (c Config) Validate() error {
 			checkRefs(key+".items", rule.Items, true, false),
 			checkRefs(key+".off", rule.Off, true, true),
 			checkEnv(key+".env", rule.Env),
+			checkRequired(key, rule),
 		); err != nil {
 			return err
 		}
@@ -182,6 +189,7 @@ func (c Config) Validate() error {
 		if err := errors.Join(
 			checkRefs(key+".packages", role.Packages, false, true),
 			checkRefs(key+".items", role.Items, true, false),
+			checkNoHooks(key+".items", role.Items),
 		); err != nil {
 			return err
 		}
@@ -308,6 +316,15 @@ func checkRefs(key string, refs []string, items, packages bool) error {
 	return nil
 }
 
+func checkNoHooks(key string, refs []string) error {
+	for _, text := range refs {
+		if ref, err := ParseRef(text); err == nil && ref.Kind == KindHook {
+			return fmt.Errorf("%q: %q names a hook. Roles do not filter hooks, so only a rule can name one", key, text)
+		}
+	}
+	return nil
+}
+
 func parse(file string, data []byte) (Config, error) {
 	var read Config
 	if err := store.DecodeJSON(file, data, &read); err != nil {
@@ -324,6 +341,11 @@ func Read(dir string) (Config, []byte, error) {
 	file := filepath.Join(dir, configFile)
 	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
+		valid := filepath.Join(dir, validFile)
+		// A file that has gone must not turn required hooks off, and a new one must not drop its rules unseen.
+		if _, err := os.Stat(valid); err == nil {
+			return Config{}, nil, fmt.Errorf("%s is missing: copy %s to it, or remove both to start without rules", file, valid)
+		}
 		return Config{Version: version}, nil, nil
 	}
 	if err != nil {

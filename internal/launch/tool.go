@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,6 +32,9 @@ var (
 	sharedTemporary = "/tmp"
 )
 
+// ErrNotStarted says that a program never ran.
+var ErrNotStarted = errors.New("the program did not start")
+
 // Call is one start of a program by the run tool.
 type Call struct {
 	Package   string
@@ -38,6 +42,11 @@ type Call struct {
 	Directory string
 	Input     string
 	Timeout   time.Duration
+
+	// keep is what is kept of each output stream, when it is not outputLimit.
+	keep int
+	// background lets what a program leaves of its group stay after a normal end, as a hook may.
+	background bool
 }
 
 // Result is what a program did. ExitCode is -1 when the program did not end by itself.
@@ -160,6 +169,7 @@ func trustedPath(client []string, project, mainDirectory string) []string {
 // stream is one output pipe of a program, read here so that the end of the program is seen apart from it.
 type stream struct {
 	read, write *os.File
+	limit       int
 	kept        []byte
 	dropped     int64
 	done        chan error
@@ -167,7 +177,7 @@ type stream struct {
 
 // Write keeps the start of the output and counts the rest.
 func (s *stream) Write(p []byte) (int, error) {
-	n := min(outputLimit-len(s.kept), len(p))
+	n := min(s.limit-len(s.kept), len(p))
 	s.kept = append(s.kept, p[:n]...)
 	s.dropped += int64(len(p) - n)
 	return len(p), nil
@@ -183,7 +193,8 @@ func closePipe(file *os.File) error {
 	return nil
 }
 
-// wait runs the command in its own process group. Nothing of the group stays when it returns.
+// wait runs the command in its own process group. Nothing of the group stays when it returns, but for what a program
+// with "background" leaves behind when it ends by itself.
 func (c Command) wait(ctx, ending context.Context, directory string, call Call) (_ *Result, err error) {
 	result := &Result{ExitCode: -1, Warnings: c.Warnings}
 	warn := func(err error) {
@@ -191,11 +202,12 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 			result.Warnings = append(result.Warnings, err.Error())
 		}
 	}
-	notStarted := func(err error) (*Result, error) { return result, fmt.Errorf("the program did not start: %w", err) }
+	notStarted := func(err error) (*Result, error) { return result, fmt.Errorf("%w: %w", ErrNotStarted, err) }
 
 	var stdout, stderr stream
 	streams := []*stream{&stdout, &stderr}
 	for _, s := range streams {
+		s.limit = cmp.Or(call.keep, outputLimit)
 		if s.read, s.write, err = os.Pipe(); err != nil {
 			return notStarted(err)
 		}
@@ -250,10 +262,9 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 		waitErr, signalErr = stop(group, waited, ending)
 		warn(signalErr)
 	}
-	// What the program left of its group must not stay outside the sandbox.
-	warn(signalGroup(group, syscall.SIGKILL))
-
-	for _, err := range collect(streams) {
+	// A program that ended by itself has an exit code.
+	left := call.background && stopped == nil && process.ProcessState.ExitCode() >= 0
+	for _, err := range endGroup(group, left, streams) {
 		warn(err)
 	}
 	result.Stdout, result.Stderr, result.Dropped = stdout.text(), stderr.text(), stdout.dropped+stderr.dropped
@@ -264,6 +275,18 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 	result.ExitCode, err = exitCode(process.ProcessState, waitErr)
 	return result, err
 }
+
+// endGroup kills what is left of a group and reads the rest of its output, and returns what a person should know.
+// What the program left must not stay outside the sandbox, but a hook already runs outside it, so it can leave.
+func endGroup(group int, left bool, streams []*stream) []error {
+	if !left {
+		return append([]error{signalGroup(group, syscall.SIGKILL)}, collect(streams)...)
+	}
+	// A process that was left behind is expected to hold the output.
+	return slices.DeleteFunc(collect(streams), func(err error) bool { return errors.Is(err, errHeld) })
+}
+
+var errHeld = errors.New("a process left the process group of the program, still runs and holds its output")
 
 // collect waits for the outputs of an ended group, and returns what a person should know about them.
 func collect(streams []*stream) (warnings []error) {
@@ -284,7 +307,7 @@ func collect(streams []*stream) (warnings []error) {
 		}
 	}
 	if held {
-		warnings = append(warnings, errors.New("a process left the process group of the program, still runs and holds its output"))
+		warnings = append(warnings, errHeld)
 	}
 	return warnings
 }

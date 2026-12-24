@@ -324,10 +324,8 @@ func (s *session) register(view catalog.View) {
 // prompts are the items that a person can start by name.
 func prompts(view catalog.View) map[string]prompt {
 	result := map[string]prompt{}
-	for _, item := range view.Items {
-		if item.Offered() && item.Info.UserInvocable && item.Info.Kind != "agent" {
-			result[item.Name] = prompt{item.Info.Kind, item.Info.Description}
-		}
+	for _, item := range view.Prompts() {
+		result[item.Name] = prompt{item.Info.Kind, item.Info.Description}
 	}
 	return result
 }

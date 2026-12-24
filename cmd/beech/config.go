@@ -42,7 +42,7 @@ func runRule(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	var rule config.Rule
 	var dir string
-	var env []string
+	var env, required, programs, explicit []string
 	var asJSON bool
 	want := 1
 	switch args[0] {
@@ -56,6 +56,9 @@ func runRule(ctx context.Context, args []string) error {
 		repeated(flags, "item", &rule.Items)
 		repeated(flags, "off", &rule.Off)
 		repeated(flags, "env", &env)
+		repeated(flags, "required", &required)
+		repeated(flags, "required-program", &programs)
+		repeated(flags, "required-explicit", &explicit)
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -76,8 +79,16 @@ func runRule(ctx context.Context, args []string) error {
 			return fmt.Errorf("make %s absolute: %w", dir, err)
 		}
 	}
+	var notes []string
+	if args[0] == "set" {
+		view := installedView()
+		if rule.Required, err = requiredHooks(view, required, programs, explicit); err != nil {
+			return err
+		}
+		notes = ruleNotes(view, rule)
+	}
 	return apply(ctx, func(settings *config.Config) (change, error) {
-		result := change{title: "rule " + rule.Name}
+		result := change{title: "rule " + rule.Name, notes: notes}
 		index := slices.IndexFunc(settings.Rules, func(r config.Rule) bool { return r.Name == rule.Name })
 		if index >= 0 {
 			result.old = settings.Rules[index]
@@ -241,7 +252,9 @@ func listRules(out io.Writer, asJSON bool) error {
 	}
 	if len(settings.Rules) == 0 {
 		line(out, "There is no rule.")
+		return nil
 	}
+	view := installedView()
 	for _, rule := range settings.Rules {
 		where := rule.Directory
 		if rule.Global {
@@ -251,8 +264,15 @@ func listRules(out io.Writer, asJSON bool) error {
 		for _, name := range slices.Sorted(maps.Keys(rule.Env)) {
 			env = append(env, name+"="+rule.Env[name])
 		}
-		line(out, "%s  %s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
-			listText("items", rule.Items), listText("off", rule.Off), listText("env", env))
+		var required []string
+		for _, entry := range rule.Required {
+			required = append(required, requiredText(entry))
+		}
+		line(out, "%s  %s%s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
+			listText("items", rule.Items), listText("off", rule.Off), listText("env", env), listText("required", required))
+		for _, text := range hookLines(view, rule) {
+			line(out, "%s", text)
+		}
 	}
 	return nil
 }

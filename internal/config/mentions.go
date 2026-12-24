@@ -34,7 +34,7 @@ func (c Config) Mentions(fits func(Ref) bool) []Mention {
 		}
 	}
 	for _, rule := range c.Rules {
-		add(true, rule.Name, rule.Packages, rule.Items, rule.Off)
+		add(true, rule.Name, rule.Packages, rule.Items, rule.Off, rule.RequiredHooks())
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Roles)) {
 		add(false, name, c.Roles[name].Packages, c.Roles[name].Items)
@@ -53,6 +53,10 @@ func (c Config) Without(fits func(Ref) bool) Config {
 	c.Rules = slices.Clone(c.Rules)
 	for i, rule := range c.Rules {
 		c.Rules[i].Packages, c.Rules[i].Items, c.Rules[i].Off = drop(rule.Packages), drop(rule.Items), drop(rule.Off)
+		c.Rules[i].Required = slices.DeleteFunc(slices.Clone(rule.Required), func(required Required) bool {
+			ref, err := ParseRef(required.Hook)
+			return err == nil && fits(ref)
+		})
 	}
 	c.Servers = maps.Clone(c.Servers)
 	maps.DeleteFunc(c.Servers, func(text string, _ Server) bool {

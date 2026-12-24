@@ -51,6 +51,8 @@ func offers(entry installed, ref config.Ref) bool {
 	switch ref.Kind {
 	case "", config.KindProgram:
 		return true
+	case config.KindHook:
+		return Has(entry.pkg, ref)
 	case config.KindServer:
 		return slices.ContainsFunc(entry.pkg.Components, func(c pkgformat.Component) bool {
 			if c.Kind != pkgformat.KindServer || c.Name != ref.Name {

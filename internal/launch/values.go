@@ -32,16 +32,25 @@ func scriptValues(
 	if checked[0] != command[0] {
 		checked = append([]string{checked[0]}, command[1:]...)
 	}
+	given, err := packageValues(ctx, home, pkg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return checked, given, nil
+}
+
+// packageValues are the values of the rules and the stored ones for the scripts of the package.
+func packageValues(ctx context.Context, home string, pkg catalog.Package) (map[string]string, error) {
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(home)
 	opened, err := store.Open()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	values, err := secrets.Open(opened, settings.SecretStore).
 		Values(ctx, secrets.Binding{Source: pkg.Source, Package: pkg.Name})
 	if err != nil {
-		return nil, nil, fmt.Errorf("the program did not start, because the stored values of %s cannot be read: %w",
+		return nil, fmt.Errorf("the program did not start, because the stored values of %s cannot be read: %w",
 			pkg.Name, err)
 	}
 	given := maps.Clone(pkg.Env)
@@ -49,7 +58,7 @@ func scriptValues(
 		given = map[string]string{}
 	}
 	maps.Copy(given, values) // a stored value wins
-	return checked, given, nil
+	return given, nil
 }
 
 // fromWorkingDir makes the word that names a file absolute. ProgramOf reads a relative one from the package, and

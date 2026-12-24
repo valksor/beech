@@ -36,8 +36,8 @@ func Needing(home store.Store, settings config.Config, target string) ([]string,
 		r.programs = settings.Programs
 		r.apply([]config.Rule{rule})
 		on := maps.Clone(r.on)
-		for text := range r.items {
-			if ref, err := config.ParseRef(text); err == nil && r.off[text] == "" && r.has(ref) {
+		for _, text := range slices.Concat(slices.Collect(maps.Keys(r.items)), rule.RequiredHooks()) {
+			if ref, err := config.ParseRef(text); err == nil && (r.off[text] == "" || r.required[text] != "") && r.has(ref) {
 				on[ref.PackageRef()] = true
 			}
 		}
@@ -55,7 +55,7 @@ func Needing(home store.Store, settings config.Config, target string) ([]string,
 func newResolution(packages map[string]installed) resolution {
 	return resolution{
 		packages: packages, on: map[string]bool{}, off: map[string]string{},
-		items: map[string]bool{}, named: map[string]bool{}, reasons: map[string]string{},
+		items: map[string]bool{}, named: map[string]bool{}, reasons: map[string]string{}, required: map[string]string{},
 	}
 }
 

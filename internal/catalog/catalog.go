@@ -84,6 +84,9 @@ type View struct {
 	// rules are the matching ones, so that a later one wins for a value.
 	rules              []config.Rule
 	roleGiven, runTool bool
+	// resolved is what the rules give, and role is nil when the caller has no usable role.
+	resolved *resolution
+	role     *config.Role
 }
 
 type installed struct {
@@ -103,6 +106,8 @@ type resolution struct {
 	reasons map[string]string
 	// programs are the declared ones, by name.
 	programs map[string]config.Program
+	// required names the rule that requires each hook reference.
+	required map[string]string
 }
 
 // Resolve reads the files again on each call, so a change applies at once.
@@ -151,6 +156,10 @@ func Resolve(caller Caller) View {
 	}
 	view.Write = role.Write && caller.RoleErr == nil
 	view.packages = r.packages
+	if caller.RoleErr == nil && known {
+		view.role = &role
+	}
+	view.resolved = &r
 	if caller.RoleErr == nil && !known {
 		problem(fmt.Errorf("no role has the name %q, so it gets nothing", view.Role))
 	}
@@ -298,17 +307,41 @@ func (r *resolution) apply(rules []config.Rule) {
 			}
 		}
 	}
+	items = append(items, r.require(rules)...)
 	for _, ref := range whole {
 		r.turnOn(ref.PackageRef())
 	}
 	// One item turns on only the dependencies of its package, not the whole package.
 	for _, ref := range items {
-		key := ref.PackageRef()
-		text := key + "/" + ref.Kind + "/" + ref.Name
-		if r.has(ref) && r.off[key] == "" && r.off[text] == "" && r.broken(key) == "" {
-			for _, dependency := range r.packages[key].pkg.Dependencies {
-				r.turnOn(dependencyKey(dependency))
+		r.turnOnDependencies(ref)
+	}
+}
+
+// require notes the required hooks of the rules, and returns their references.
+func (r *resolution) require(rules []config.Rule) []config.Ref {
+	var result []config.Ref
+	for _, rule := range rules {
+		for _, text := range rule.RequiredHooks() {
+			ref, err := config.ParseRef(text)
+			if err != nil {
+				continue // reason: the configuration was validated
 			}
+			r.name(ref.PackageRef())
+			r.required[text] = rule.Name
+			result = append(result, ref)
+		}
+	}
+	return result
+}
+
+func (r *resolution) turnOnDependencies(ref config.Ref) {
+	key := ref.PackageRef()
+	text := key + "/" + ref.Kind + "/" + ref.Name
+	// Required wins over "off" of another rule.
+	wanted := r.required[text] != "" || r.off[key] == "" && r.off[text] == ""
+	if r.has(ref) && wanted && r.broken(key) == "" {
+		for _, dependency := range r.packages[key].pkg.Dependencies {
+			r.turnOn(dependencyKey(dependency))
 		}
 	}
 }
@@ -401,7 +434,9 @@ func (r *resolution) notes(rules []config.Rule, role config.Role, own map[string
 		}
 	}
 	for _, rule := range rules {
-		check(fmt.Sprintf("the rule %q", rule.Name), slices.Concat(rule.Packages, rule.Items, rule.Off))
+		check(fmt.Sprintf("the rule %q", rule.Name),
+			slices.Concat(rule.Packages, rule.Items, rule.Off, rule.RequiredHooks()))
+		notes = append(notes, r.requiredNotes(rule)...)
 	}
 	check("the role", slices.Concat(role.Packages, role.Items))
 	for _, key := range slices.Sorted(maps.Keys(r.named)) {

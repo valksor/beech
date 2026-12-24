@@ -67,9 +67,13 @@ const usage = `usage:
   beech runtime list [--json]                 the runtimes, and their versions now
   beech runtime set <name> <path> [--minimum <version>]
   beech runtime remove <name>
-  beech rule list [--json]                    the rules
+  beech hook <claude-code|codex> [--role <name>] [--profile <id>] [--ask]
+                                              run the hooks of packages for the event on standard input,
+                                              with --ask an "ask" of a hook goes to Claude Code
+  beech rule list [--json]                    the rules, and their hooks
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
-                 [--env <NAME>=<value>]...
+                 [--env <NAME>=<value>]... [--required <h>]... [--required-program <h>=<program>]...
+                 [--required-explicit <h>]...
   beech rule remove <name>
   beech role list [--json]                    the roles
   beech role set <name> (--all | [--package <p>]... [--item <i>]...) [--write]
@@ -77,8 +81,9 @@ const usage = `usage:
   beech show [<directory>] [--role <name>] [--json]
                                               what a caller gets there, and why not the rest
 
-<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program>/<name> or server/<name> for a
+<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program|hook>/<name> or server/<name> for a
 server that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
+<h> is <p>/hook/<event>:<file>, or <p>/hook/<file> for each event of that file.
 config.json is a plain file, so a secret does not belong in --env or --header: store it with "beech secret set",
 and write ${NAME} in the declaration of the server`
 
@@ -106,6 +111,8 @@ func run(ctx context.Context, args []string) error {
 			return runPackage(ctx, args[1:])
 		case "rule":
 			return runRule(ctx, args[1:])
+		case "hook":
+			return runHook(ctx, args[1:])
 		case "role":
 			return runRole(ctx, args[1:])
 		case "show":

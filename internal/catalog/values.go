@@ -31,10 +31,11 @@ func byDepth(rules []config.Rule) []config.Rule {
 func (v View) values(named func(config.Ref) bool) (env, from map[string]string) {
 	env, from = map[string]string{}, map[string]string{}
 	for _, rule := range v.rules {
-		names := slices.ContainsFunc(slices.Concat(rule.Packages, rule.Items), func(text string) bool {
-			ref, err := config.ParseRef(text)
-			return err == nil && named(ref)
-		})
+		names := slices.ContainsFunc(slices.Concat(rule.Packages, rule.Items, rule.RequiredHooks()),
+			func(text string) bool {
+				ref, err := config.ParseRef(text)
+				return err == nil && named(ref)
+			})
 		if !names {
 			continue
 		}

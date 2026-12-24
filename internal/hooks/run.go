@@ -1,0 +1,221 @@
+package hooks
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/valksor/beech/internal/launch"
+	"github.com/valksor/beech/internal/pkgformat"
+)
+
+const (
+	// atOnce is how many hooks run at the same time.
+	atOnce = 16
+	// personLimit is how much of the standard error of a failed hook a person gets.
+	personLimit = 500
+)
+
+// neutral stands for every text of a hook of a package that the role gives nothing of.
+const neutral = "A hook blocked this."
+
+// job is one run of one hook, for one call.
+type job struct {
+	// index is the place of the hook among all, which orders the texts.
+	index int
+	hook  *found
+	call  call
+	// weak says that an allow and a changed input of the hook have no effect.
+	weak bool
+	// unreadable is a hook that would see a file of a patch that Beech cannot read.
+	unreadable bool
+	answer     answer
+}
+
+// run runs the hooks of the jobs at the same time and stores their answers.
+func (r *runner) run(jobs []job) {
+	slots := make(chan struct{}, atOnce)
+	var wait sync.WaitGroup
+	for i := range jobs {
+		wait.Go(func() {
+			// A panic would end Beech with exit code 2, which the clients read as a block.
+			defer func() {
+				if recover() != nil {
+					jobs[i].answer = r.failed(jobs[i], errors.New("a fault of Beech itself stopped it"), "")
+				}
+			}()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-r.ending.Done():
+			}
+			jobs[i].answer = r.one(jobs[i])
+		})
+	}
+	wait.Wait()
+}
+
+// one is the answer of one run, also when the run failed.
+func (r *runner) one(j job) answer {
+	result, stderr, err := r.start(j)
+	if err == nil {
+		err = r.check(j, &result)
+	}
+	switch {
+	case err != nil:
+		return r.failed(j, err, stderr)
+	case !j.hook.Open:
+		return hide(r.event.name, result)
+	}
+	return result
+}
+
+// check applies what a rule and the client ask of an answer.
+func (r *runner) check(j job, result *answer) error {
+	if j.weak {
+		result.input, result.permissions = nil, nil
+		if result.decision == allow {
+			result.decision, result.reason = "", ""
+		}
+	}
+	for _, need := range j.hook.needs {
+		if need.Answer != "" && result.decision == "" && !result.stop {
+			return errors.New("it gave no decision, and the rule requires one")
+		}
+	}
+	if result.input == nil {
+		return nil
+	}
+	if j.call.part {
+		return errors.New("it changed the input of one file of a patch, and Beech cannot write that back")
+	}
+	tool := j.call.fields.text("tool_name")
+	if r.request.Client == Codex && (tool == "Bash" || tool == "apply_patch") {
+		var input fields
+		if json.Unmarshal(result.input, &input, lenient) != nil || input["command"].Kind() != '"' {
+			return fmt.Errorf("its changed input has no \"command\", which Codex needs for %s", tool)
+		}
+	}
+	return nil
+}
+
+// start runs the command of the hook and reads what it printed. stderr is the end of its standard error.
+func (r *runner) start(j job) (_ answer, stderr string, err error) {
+	h, name := j.hook, r.event.name
+	if j.unreadable {
+		return answer{}, "", errPatch
+	}
+	var input []byte
+	if h.Portable {
+		input, err = portableInput(name, r.event.directory, j.call)
+	} else {
+		input, err = json.Marshal(j.call.fields, lenient, json.Deterministic(true))
+	}
+	if err != nil {
+		return answer{}, "", err
+	}
+	pkg := h.view.ProgramPackage(h.Package)
+	command, err := launch.PrepareHook(r.ending, r.project, r.request.Env, launch.Hook{
+		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
+		EnvFile: name == "SessionStart" || name == "CwdChanged",
+	})
+	switch {
+	case errors.Is(err, launch.ErrNotOnPath):
+		return answer{}, "", errors.New("its program is not on PATH")
+	case err != nil:
+		return answer{}, "", err
+	}
+	path := value(command.Env, "PATH")
+	for _, need := range h.needs {
+		for _, program := range need.Programs {
+			if _, err := launch.Find(program, path); err != nil {
+				return answer{}, "", fmt.Errorf("the program %q is not on its PATH", program)
+			}
+		}
+	}
+	directory := r.directory
+	if h.Portable {
+		directory = pkg.Root
+	}
+	limit := timeout(name, h.Timeout)
+	ctx, cancel := context.WithTimeout(r.ending, limit)
+	defer cancel()
+	ran, err := launch.RunHook(ctx, r.ending, command, directory, string(input))
+	stderr = tail(ran.Stderr)
+	switch {
+	case ran.ExitCode >= 0:
+	case errors.Is(r.ending.Err(), context.DeadlineExceeded):
+		return answer{}, stderr, errors.New("the time limit of all hooks was reached")
+	case r.ending.Err() != nil:
+		return answer{}, stderr, errors.New("it was stopped together with Beech")
+	case ctx.Err() != nil:
+		return answer{}, stderr, fmt.Errorf("it did not end in %g seconds", limit.Seconds())
+	case errors.Is(err, launch.ErrNotStarted):
+		return answer{}, stderr, errors.New("it cannot start")
+	default:
+		return answer{}, stderr, errors.New("a signal ended it")
+	}
+	if ran.Dropped > 0 {
+		return answer{}, stderr, errors.New("its output is over the limit of 1 MB")
+	}
+	var result answer
+	if h.Portable {
+		result, err = readPortable(name, ran.ExitCode, ran.Stdout)
+	} else {
+		strict := len(h.needs) > 0 || h.Block && !stops(name)
+		result, err = readAnswer(name, ran.ExitCode, ran.Stdout, ran.Stderr, strict)
+	}
+	return result, stderr, err
+}
+
+// tail is the end of a text.
+func tail(text string) string {
+	text = strings.TrimSpace(text)
+	if extra := utf8.RuneCountInString(text) - personLimit; extra > 0 {
+		text = string([]rune(text)[extra:])
+	}
+	return text
+}
+
+// failed is what a failed hook gives: a note for the person, and a deny when its failure blocks.
+func (r *runner) failed(j job, cause error, stderr string) answer {
+	h := j.hook
+	text := fmt.Sprintf("Beech: the hook %s of %s failed: %s", h.Name, h.Package, cause)
+	result := answer{person: []string{text}}
+	if stderr != "" && h.Open {
+		result.person[0] += "\n" + r.request.Clean(stderr)
+	}
+	if !r.blocks(len(h.needs) > 0, h.Block) {
+		return result
+	}
+	result.decision, result.reason = deny, text
+	if !h.Open {
+		result.reason = neutral
+	}
+	return result
+}
+
+// blocks reports whether a failure denies.
+func (r *runner) blocks(required, onFailure bool) bool {
+	switch name := r.event.name; {
+	case !pkgformat.CanStop(name):
+		return false
+	case stops(name):
+		// A block while the hook already keeps the agent working would loop.
+		return required && !r.event.fields.flag("stop_hook_active")
+	}
+	return required || onFailure
+}
+
+// hide keeps of an answer only what guards: a deny or an ask without the text of the hook, and a changed input.
+func hide(event string, from answer) answer {
+	result := answer{input: from.input}
+	if from.decision == ask || from.decision == deny && !stops(event) {
+		result.decision, result.reason = from.decision, neutral
+	}
+	return result
+}
