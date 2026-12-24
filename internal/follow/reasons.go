@@ -32,6 +32,7 @@ func Reasons(old, next store.Snapshot, settings config.Config, unread error) []s
 	before, after := byName(old.Marketplace), byName(next.Marketplace)
 	for _, pkg := range next.Marketplace.Packages {
 		was := before[pkg.Name]
+		originReasons(was, pkg, add)
 		serverReasons(was, pkg, add)
 		markReasons(was, pkg, add)
 		for _, dependency := range pkg.Dependencies {
@@ -135,6 +136,18 @@ type server struct {
 
 type option struct {
 	Sensitive bool `json:"sensitive"`
+}
+
+// originReasons looks for a new place that gives code, and for new code that the marketplace does not name.
+func originReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
+	switch {
+	case pkg.Origin == nil:
+	case was.Origin == nil || was.Origin.Address != pkg.Origin.Address:
+		add("%s comes from a new address: %s", pkg.Name, pkg.Origin.Address)
+	case pkg.Origin.SHA == "" && pkg.Origin.Commit != "" && pkg.Origin.Commit != was.Origin.Commit:
+		add("%s has a new commit %s in %s, and its entry does not pin it with \"sha\"",
+			pkg.Name, pkg.Origin.Commit, pkg.Origin.Address)
+	}
 }
 
 // serverReasons looks for new ways for a secret to reach a server, and for a new place that gets it.

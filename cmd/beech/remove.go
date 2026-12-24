@@ -61,6 +61,8 @@ func removeSource(ctx context.Context, name string) error {
 	}
 	programs := declaredPrograms(settings, func(ref config.Ref) bool { return ref.Marketplace == name })
 	printPrograms(os.Stdout, programs)
+	options := optionPackages(settings, func(ref config.Ref) bool { return ref.Marketplace == name })
+	printOptions(os.Stdout, options)
 	for _, mention := range configured(os.Stdout, home).Mentions(func(ref config.Ref) bool { return ref.Marketplace == name }) {
 		line(os.Stdout, "  %s names %s", mention.Where(), strings.Join(mention.Refs, ", "))
 	}
@@ -95,11 +97,14 @@ func removeSource(ctx context.Context, name string) error {
 		return err
 	}
 	// Before the source, so that no declaration comes back if the same source is added again.
-	if len(programs) > 0 {
+	if len(programs)+len(options) > 0 {
 		next := settings
-		next.Programs = maps.Clone(next.Programs)
+		next.Programs, next.Options = maps.Clone(next.Programs), maps.Clone(next.Options)
 		for _, program := range programs {
 			delete(next.Programs, program)
+		}
+		for _, key := range options {
+			delete(next.Options, key)
 		}
 		if err := config.Write(ctx, home, before, next); err != nil {
 			return err
@@ -184,6 +189,23 @@ func printApproved(out io.Writer, servers []string) {
 	}
 }
 
+// optionPackages are the packages with stored option values that fit.
+func optionPackages(settings config.Config, fits func(config.Ref) bool) []string {
+	var found []string
+	for _, key := range slices.Sorted(maps.Keys(settings.Options)) {
+		if ref, err := config.ParseRef(key); err == nil && fits(ref) {
+			found = append(found, key)
+		}
+	}
+	return found
+}
+
+func printOptions(out io.Writer, packages []string) {
+	for _, key := range packages {
+		line(out, "  the option values of %s", key)
+	}
+}
+
 // removePackage takes a package out of each rule and role and removes its data. It stays in the snapshot.
 func removePackage(ctx context.Context, key string) error {
 	if err := requireTerminal(); err != nil {
@@ -222,8 +244,9 @@ func removePackage(ctx context.Context, key string) error {
 	}
 	approved := approvedServers(settings, fits)
 	programs := declaredPrograms(settings, fits)
+	options := optionPackages(settings, fits)
 	lists := savedFiles(os.Stdout, home, fits)
-	if len(mentions)+len(data)+len(values)+len(approved)+len(lists)+len(programs) == 0 {
+	if len(mentions)+len(data)+len(values)+len(approved)+len(lists)+len(programs)+len(options) == 0 {
 		if !installed {
 			return fmt.Errorf("no package %q is installed, and no rule, role, program, data folder or stored value has it",
 				key)
@@ -247,6 +270,7 @@ func removePackage(ctx context.Context, key string) error {
 	}
 	printApproved(os.Stdout, approved)
 	printPrograms(os.Stdout, programs)
+	printOptions(os.Stdout, options)
 	printData(os.Stdout, data)
 	printValues(os.Stdout, values)
 	printLists(os.Stdout, lists)
@@ -260,7 +284,7 @@ func removePackage(ctx context.Context, key string) error {
 	if err := confirm(ctx, question); err != nil {
 		return err
 	}
-	if len(mentions)+len(approved)+len(programs) > 0 {
+	if len(mentions)+len(approved)+len(programs)+len(options) > 0 {
 		if err := config.Write(ctx, home, before, next); err != nil {
 			return err
 		}

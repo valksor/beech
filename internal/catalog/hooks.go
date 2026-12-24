@@ -53,6 +53,11 @@ func (v View) Hooks() []Hook {
 		for place, handler := range pkgformat.Handlers(entry.pkg) {
 			found := Hook{Handler: handler, Package: key, Place: place, Open: open, Private: private, Matched: v.resolved.named[key]}
 			found.Named, found.Reason = v.resolved.hook(key, handler)
+			// Only a command without a shell has its options filled in.
+			if found.Reason == "" && found.Unsupported == "" && handler.Args != nil && !handler.Portable {
+				words := append([]string{handler.Command}, handler.Args...)
+				found.Reason = entry.unfilled(key, pkgformat.OptionReferences(words...))
+			}
 			result = append(result, found)
 		}
 	}

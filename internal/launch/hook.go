@@ -29,7 +29,7 @@ type Hook struct {
 // PrepareHook builds the start of a hook. The rules have decided that it runs, so no role is checked. view is that of
 // the project directory, and client the environment of the client.
 func PrepareHook(ctx context.Context, view catalog.View, client []string, hook Hook) (Command, error) {
-	values, err := packageValues(ctx, view.Home, hook.Package)
+	values, options, err := packageValues(ctx, view.Home, hook.Package)
 	if err != nil {
 		return Command{}, err
 	}
@@ -46,28 +46,34 @@ func PrepareHook(ctx context.Context, view catalog.View, client []string, hook H
 	}
 	if hook.Args == nil {
 		result.Path, result.Args = "/bin/sh", []string{"sh", "-c", hook.Command}
-	} else if err := result.direct(hook, paths); err != nil {
+	} else if err := result.direct(hook, paths, options); err != nil {
 		return Command{}, err
 	}
 	result.makeFolders(paths, identity)
 	return result, nil
 }
 
-// direct starts the command of a hook with "args" without a shell, so Beech fills in the folders itself.
-func (c *Command) direct(hook Hook, paths Paths) error {
+// direct starts the command of a hook with "args" without a shell, so Beech fills in the folders and options itself.
+func (c *Command) direct(hook Hook, paths Paths, options map[string]string) error {
 	pairs := []string{"${PLUGIN_ROOT}", paths.Root, "${PLUGIN_DATA}", paths.Data}
 	if !hook.Portable {
 		pairs = append(pairs, "${CLAUDE_PLUGIN_ROOT}", paths.Root, "${CLAUDE_PLUGIN_DATA}", paths.Data,
 			"${CLAUDE_PROJECT_DIR}", paths.Project)
 	}
-	folders := strings.NewReplacer(pairs...)
+	// One pass, so that a value is never read again.
+	named, filled := pairs, pairs
+	if !hook.Portable {
+		named = slices.Concat(pairs, optionPairs(hook.Package, options, false))
+		filled = slices.Concat(pairs, optionPairs(hook.Package, options, true))
+	}
 	name := hook.Command
 	if !hook.Portable {
-		name = folders.Replace(name)
+		name = strings.NewReplacer(named...).Replace(name)
 	}
 	c.Args = []string{name}
+	replacer := strings.NewReplacer(filled...)
 	for _, arg := range hook.Args {
-		c.Args = append(c.Args, folders.Replace(arg))
+		c.Args = append(c.Args, replacer.Replace(arg))
 	}
 	switch {
 	case name == "":

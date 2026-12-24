@@ -333,7 +333,9 @@ func TestCheckNeverAsks(t *testing.T) {
 
 	// The traps work: a fetch that a person watches uses them.
 	for _, address := range []string{"ssh://git@garden.invalid/repo", server.URL + "/repo.git"} {
-		if _, err := home.PrepareCheck(bg, store.Source{Address: address}); err == nil {
+		seen := sourceOf(t, home)
+		seen.Address = address
+		if _, err := home.PrepareCheck(bg, "garden", seen); err == nil {
 			t.Fatal("the fetch must fail")
 		}
 	}
@@ -358,7 +360,7 @@ func TestCheckLooksForGitOutsideTheTemporaryFolders(t *testing.T) {
 	if got := sourceOf(t, home); got.Active == first.Active || testrepo.Read(t, log) != "" {
 		t.Errorf("%+v %q", got, testrepo.Read(t, log))
 	}
-	if _, err := home.PrepareCheck(bg, first); err == nil || testrepo.Read(t, log) == "" {
+	if _, err := home.PrepareCheck(bg, "garden", first); err == nil || testrepo.Read(t, log) == "" {
 		t.Errorf("the planted program never runs, so the test proves nothing: %v", err)
 	}
 }

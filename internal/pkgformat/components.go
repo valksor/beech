@@ -177,11 +177,11 @@ func (r *reader) others() error {
 	for _, from := range r.declared("userConfig") {
 		var options object
 		if err := json.Unmarshal(from.value, &options); err != nil {
-			r.add(r.component("user-config", "userConfig", from.file, from.value))
+			r.add(r.component(KindOption, "userConfig", from.file, from.value))
 			continue
 		}
 		for _, name := range sortedKeys(options) {
-			r.add(r.component("user-config", name, from.file, options[name]))
+			r.add(r.component(KindOption, name, from.file, options[name]))
 		}
 	}
 	for _, key := range []string{"channels", "outputStyles", "workflows", "themes", "monitors", "experimental", "types"} {

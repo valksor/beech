@@ -100,8 +100,8 @@ func (c *PackageChange) compare(old, next Snapshot) (bool, error) {
 		return false, err
 	}
 	// Without a declared version, each commit gives another one.
-	for pkg, snapshot := range map[*pkgformat.Package]Snapshot{c.Old: old, c.New: next} {
-		if len(snapshot.Commits) > 0 && pkg.Version == shortCommit(snapshot.Commits[0].Commit) {
+	for _, pkg := range []*pkgformat.Package{c.Old, c.New} {
+		if pkg.VersionFromCommit {
 			pkg.Version = ""
 		}
 	}
@@ -132,14 +132,20 @@ func (c *PackageChange) compare(old, next Snapshot) (bool, error) {
 		return string(data)
 	}
 	c.Items = delta(c.Old.Items, c.New.Items, itemKey, func(a, b pkgformat.Item) bool {
-		files := slices.Concat([]string{a.File, b.File}, a.SupportingFiles, b.SupportingFiles)
+		files := slices.Concat(a.SupportingFiles, b.SupportingFiles)
+		// An inline text is in the item. The other content of its declaring file does not change it.
+		if a.Content == "" {
+			files = append(files, a.File, b.File)
+		}
 		return encoded(a) == encoded(b) && !slices.ContainsFunc(files, func(f string) bool { return !same(f) })
 	})
 	inline := func(items []pkgformat.Item) []pkgformat.Item {
 		return slices.DeleteFunc(slices.Clone(items), func(i pkgformat.Item) bool { return !i.InlineShell })
 	}
 	c.InlineShell = delta(inline(c.Old.Items), inline(c.New.Items), itemKey,
-		func(a, b pkgformat.Item) bool { return a.File == b.File && same(a.File) })
+		func(a, b pkgformat.Item) bool {
+			return a.File == b.File && a.Content == b.Content && (a.Content != "" || same(a.File))
+		})
 	programs := func(items []pkgformat.Item) (result []Program) {
 		for _, item := range items {
 			for _, file := range item.Executables {
@@ -161,7 +167,8 @@ func (c *PackageChange) compare(old, next Snapshot) (bool, error) {
 		func(f FileState) string { return f.Path },
 		func(a, b FileState) bool { return a == b })
 
-	return c.Old.Version != c.New.Version || c.Old.License != c.New.License || !c.Dependencies.Empty() ||
+	moved := (c.Old.Origin == nil) != (c.New.Origin == nil) || c.Old.Origin != nil && *c.Old.Origin != *c.New.Origin
+	return moved || c.Old.Version != c.New.Version || c.Old.License != c.New.License || !c.Dependencies.Empty() ||
 		!c.Components.Empty() || !c.Items.Empty() || !c.Files.Empty(), failed
 }
 
@@ -223,17 +230,53 @@ func delta[T any](old, next []T, key func(T) string, same func(a, b T) bool) (re
 	return result
 }
 
-// Diff is the text diff of the marketplace folder from old to the candidate. Its paths are relative to that folder.
+// Diff is the text diff of the marketplace folder from old to the candidate, and then of the packages of other
+// repositories. Its paths are relative to the marketplace folder, and begin with the package name for those.
 func (c *Candidate) Diff(ctx context.Context, old Snapshot) ([]byte, error) {
-	// Git names the files by the two folders "a" and "b", so the output shows no path of this computer.
-	dir := filepath.Join(c.temp, "diff")
-	name := c.Snapshot.Marketplace.Name
-	for side, snapshot := range map[string]Snapshot{"a": old, "b": c.Snapshot} {
-		from := filepath.Join(snapshot.Dir, "marketplaces", name)
-		if err := os.CopyFS(filepath.Join(dir, side), os.DirFS(from)); err != nil {
-			return nil, fmt.Errorf("copy %s for the diff: %w", from, err)
+	market, packages := filepath.Join(c.temp, "diff"), filepath.Join(c.temp, "diff-remote")
+	if err := copySides(old, c.Snapshot, market, packages); err != nil {
+		return nil, err
+	}
+	text, err := c.diffFolders(ctx, market)
+	if err != nil {
+		return nil, err
+	}
+	others, err := c.diffFolders(ctx, packages)
+	if err != nil || len(others) == 0 {
+		return text, err
+	}
+	return slices.Concat(text, []byte("Packages of other repositories:\n"), others), nil
+}
+
+// copySides puts the old and the new files below "a" and "b": the marketplace folder, and each remote package.
+func copySides(old, next Snapshot, market, packages string) error {
+	name := next.Marketplace.Name
+	remote := map[string]bool{}
+	for _, pkg := range slices.Concat(old.Marketplace.Packages, next.Marketplace.Packages) {
+		remote[pkg.Name] = remote[pkg.Name] || pkg.Origin != nil
+	}
+	for side, snapshot := range map[string]Snapshot{"a": old, "b": next} {
+		copies := map[string]string{filepath.Join(market, side): filepath.Join(snapshot.Dir, "marketplaces", name)}
+		if err := os.MkdirAll(filepath.Join(packages, side), 0o700); err != nil {
+			return fmt.Errorf("make a temporary folder: %w", err)
+		}
+		for _, pkg := range snapshot.Marketplace.Packages {
+			if remote[pkg.Name] && pkg.Unavailable == "" {
+				copies[filepath.Join(packages, side, pkg.Name)] = PackageDir(snapshot.Dir, name, pkg.Name, pkg.Version)
+			}
+		}
+		for to, from := range copies {
+			if err := os.CopyFS(to, os.DirFS(from)); err != nil {
+				return fmt.Errorf("copy %s for the diff: %w", from, err)
+			}
 		}
 	}
+	return nil
+}
+
+// diffFolders compares the folders "a" and "b" of dir. Git names the files by them, so the output shows no path of
+// this computer.
+func (c *Candidate) diffFolders(ctx context.Context, dir string) ([]byte, error) {
 	// The attributes file of the person is read also without their configuration.
 	// In a work tree Git reads the .gitattributes of the compared files, and the bare repository keeps it out of one.
 	command := gitCommand(ctx, "--git-dir="+c.repo(), "-c", "core.attributesFile="+os.DevNull, "-c", "core.quotePath=false",

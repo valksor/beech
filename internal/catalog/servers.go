@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -37,6 +38,8 @@ type Server struct {
 	Reason           string
 	// Env are the values that rules give the server, and EnvFrom names the rule of each.
 	Env, EnvFrom map[string]string
+	// Lacks says why the userConfig options of the declaration cannot be filled in, or is empty.
+	Lacks string
 }
 
 // Offered reports whether an agent gets the server.
@@ -108,7 +111,8 @@ func (r *resolution) servers(order []string, home store.Store, project string,
 				Project: project,
 			}
 			found.Matched = r.named[key]
-			result = append(result, found.judge(refusal(key, found.Ref(), found.Broken)))
+			found.Lacks = entry.unfilled(key, found.Definition.Options)
+			result = append(result, found.judge(cmp.Or(refusal(key, found.Ref(), found.Broken), found.Lacks)))
 		}
 	}
 	return result
@@ -141,6 +145,9 @@ func (r *resolution) own(
 		declaration, err := settings.Declaration(name)
 		if err == nil {
 			found.Definition, err = servers.ReadOwn(OwnComponent(name, declaration))
+			if err == nil && len(found.Definition.Options) > 0 {
+				err = fmt.Errorf("${user_config.%s}: only a server of a package has options", found.Definition.Options[0])
+			}
 			sum := sha256.Sum256(declaration)
 			found.Digest = hex.EncodeToString(sum[:])
 		}

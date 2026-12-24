@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -38,6 +39,8 @@ type Binding struct {
 	Variable string `json:"variable,omitempty"`
 	// Login marks the login to the server, which has no variable and is never given as a value.
 	Login bool `json:"login,omitzero"`
+	// Option marks a sensitive userConfig value of a package, whose variable is the key of the option.
+	Option bool `json:"option,omitzero"`
 }
 
 // Own reports whether the value is for a server that a person added.
@@ -117,6 +120,10 @@ func (s Store) Entries() ([]Entry, error) {
 	seen := map[Binding]bool{}
 	for i, entry := range read.Values {
 		named := CheckName(entry.Variable) == nil
+		if entry.Option {
+			named = pkgformat.ValidOptionKey(entry.Variable) && !entry.Own() && !entry.Login &&
+				entry.Server == "" && entry.Origin == ""
+		}
 		if entry.Login {
 			named = entry.Variable == "" && entry.Server != "" && entry.Origin != ""
 		}
@@ -163,8 +170,14 @@ func CheckName(name string) error {
 
 // Set stores a value, and replaces the one of the same binding. A new key is made only here and by SetLogin.
 func (s Store) Set(ctx context.Context, binding Binding, value, expires string) error {
-	if err := CheckName(binding.Variable); err != nil {
-		return err
+	switch {
+	case !binding.Option:
+		if err := CheckName(binding.Variable); err != nil {
+			return err
+		}
+	// An option is no variable of an environment, so no name of it is reserved.
+	case !pkgformat.ValidOptionKey(binding.Variable):
+		return fmt.Errorf("%q is not the key of an option", binding.Variable)
 	}
 	return s.put(ctx, Entry{Binding: binding, Set: time.Now().UTC().Truncate(time.Second), Expires: expires}, value)
 }

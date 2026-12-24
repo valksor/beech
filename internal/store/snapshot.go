@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +22,7 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 2
+	snapshotFormat = 3
 )
 
 // Snapshot is the content of snapshot.json.
@@ -40,12 +42,18 @@ type Snapshot struct {
 type Commit struct {
 	Source string `json:"source"`
 	Commit string `json:"commit"`
+	// Package is set for the commit of another repository, which holds this package.
+	Package string `json:"package,omitempty"`
 }
 
 func snapshotID(commits []Commit) string {
 	lines := make([]string, 0, len(commits))
 	for _, commit := range commits {
-		lines = append(lines, commit.Source+" "+commit.Commit+"\n")
+		line := commit.Source + " " + commit.Commit
+		if commit.Package != "" {
+			line += " " + commit.Package
+		}
+		lines = append(lines, line+"\n")
 	}
 	slices.Sort(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "")))
@@ -53,7 +61,9 @@ func snapshotID(commits []Commit) string {
 }
 
 // build makes a snapshot of one fetched commit in the empty folder dest.
-func build(ctx context.Context, dest, repo string, commit Commit, ref string) (result Snapshot, err error) {
+func build(
+	ctx context.Context, dest, repo string, commit Commit, ref string, others *remotes, name func() (string, error),
+) (result Snapshot, err error) {
 	content, err := openBlobs(ctx, repo)
 	if err != nil {
 		return result, err
@@ -74,11 +84,16 @@ func build(ctx context.Context, dest, repo string, commit Commit, ref string) (r
 	if err := writeTree(ctx, root, unnamed, ".", entries, content.read); err != nil {
 		return result, err
 	}
-	market, err := pkgformat.Parse(filepath.Join(dest, unnamed))
+	var copies limits
+	local := strings.HasPrefix(commit.Source, "/")
+	market, err := parse(filepath.Join(dest, unnamed), others.reader(ctx, root, dest, local, &copies), name)
 	if err != nil {
 		return result, err
 	}
-	if err := copyPackages(ctx, root, &market, commit.Commit, entries, files, content.read); err != nil {
+	if err := copyPackages(ctx, root, &market, commit.Commit, entries, files, content.read, &copies); err != nil {
+		return result, err
+	}
+	if err := others.name(root, &market); err != nil {
 		return result, err
 	}
 	if err := root.Mkdir("marketplaces", 0o700); err != nil {
@@ -89,6 +104,11 @@ func build(ctx context.Context, dest, repo string, commit Commit, ref string) (r
 	}
 
 	result = Snapshot{Format: snapshotFormat, Source: commit.Source, Ref: ref, Commits: []Commit{commit}, Marketplace: market}
+	for _, pkg := range market.Packages {
+		if pkg.Origin != nil && pkg.Origin.Commit != "" {
+			result.Commits = append(result.Commits, Commit{pkg.Origin.Address, pkg.Origin.Commit, pkg.Name})
+		}
+	}
 	result.ID = snapshotID(result.Commits)
 	if result.Digest, err = digest(dest); err != nil {
 		return result, err
@@ -112,12 +132,29 @@ type header struct {
 	Digest      string   `json:"digest"`
 	Marketplace struct {
 		Unsupported []pkgformat.Component `json:"unsupported"`
+		Packages    []jsontext.Value      `json:"packages"`
 	} `json:"marketplace"`
+}
+
+// storedPackage is what a new parse cannot know of a package of another repository.
+type storedPackage struct {
+	Name       string                `json:"name"`
+	Origin     *pkgformat.Origin     `json:"origin"`
+	Components []pkgformat.Component `json:"components"`
 }
 
 // reparse reads the stored tree with the parser of this Beech. It adds what only the commit knew.
 func reparse(dir, name string, old header) (Snapshot, error) {
-	market, err := pkgformat.Parse(filepath.Join(dir, "marketplaces", name))
+	kept := map[string]storedPackage{}
+	for _, raw := range old.Marketplace.Packages {
+		var pkg storedPackage
+		// reason: a package of another form has nothing that this Beech can use
+		if json.Unmarshal(raw, &pkg) == nil && pkg.Origin != nil && pkg.Origin.Commit != "" {
+			kept[pkg.Name] = pkg
+		}
+	}
+	market, err := parse(filepath.Join(dir, "marketplaces", name), storedEntries(dir, name, kept),
+		func() (string, error) { return name, nil })
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -125,25 +162,75 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 		return Snapshot{}, errors.New("the snapshot does not match state.json: add the source again")
 	}
 	for i := range market.Packages {
+		if pkg := &market.Packages[i]; pkg.Unavailable == "" {
+			restore(dir, name, pkg, old.Commits[0].Commit, kept[pkg.Name])
+		}
+	}
+	market.Unsupported = append(market.Unsupported, submodules(old.Marketplace.Unsupported)...)
+	return Snapshot{Format: snapshotFormat, ID: old.ID, Source: old.Source, Ref: old.Ref, Commits: old.Commits,
+		Digest: old.Digest, Marketplace: market}, nil
+}
+
+// restore gives a parsed package its version again, and turns it off when the snapshot has no copy of it.
+func restore(dir, market string, pkg *pkgformat.Package, commit string, kept storedPackage) {
+	if pkg.Origin != nil {
+		commit = pkg.Origin.Commit
+		pkg.Components = append(pkg.Components, submodules(kept.Components)...)
+	}
+	if pkg.Version == "" {
+		pkg.Version, pkg.VersionFromCommit = shortCommit(commit), true
+	}
+	if _, err := os.Stat(PackageDir(dir, market, pkg.Name, pkg.Version)); err != nil {
+		*pkg = pkgformat.Package{Name: pkg.Name, Version: pkg.Version, Description: pkg.Description,
+			Origin: pkg.Origin, Unavailable: "the snapshot has no copy of this package: add the source again"}
+	}
+}
+
+// submodules are known from the commit only, so a new parse takes them from the old snapshot.
+func submodules(components []pkgformat.Component) []pkgformat.Component {
+	return slices.DeleteFunc(slices.Clone(components), func(component pkgformat.Component) bool {
+		return component.Kind != "submodule"
+	})
+}
+
+// storedEntries gives the copies that the snapshot has, in place of the other repositories.
+func storedEntries(dir, market string, kept map[string]storedPackage) pkgformat.Fetch {
+	return func(name string, origin *pkgformat.Origin) (string, error) {
+		found, ok := kept[name]
+		versions, err := os.ReadDir(filepath.Join(dir, "cache", market, name))
+		if !ok || err != nil || len(versions) != 1 {
+			return "", errors.New("the snapshot has no copy of this package: run \"beech source update\"")
+		}
+		origin.Commit, origin.Fetched = found.Origin.Commit, found.Origin.Fetched
+		return PackageDir(dir, market, name, versions[0].Name()), nil
+	}
+}
+
+// name moves the packages of other repositories to their versions.
+func (r *remotes) name(root *os.Root, market *pkgformat.Marketplace) error {
+	for i := range market.Packages {
 		pkg := &market.Packages[i]
-		if pkg.Unavailable != "" {
+		if pkg.Origin == nil || pkg.Unavailable != "" {
 			continue
 		}
 		if pkg.Version == "" {
-			pkg.Version = shortCommit(old.Commits[0].Commit)
+			pkg.Version, pkg.VersionFromCommit = shortCommit(pkg.Origin.Commit), true
 		}
-		if _, err := os.Stat(PackageDir(dir, name, pkg.Name, pkg.Version)); err != nil {
-			*pkg = pkgformat.Package{Name: pkg.Name, Version: pkg.Version, Description: pkg.Description,
-				Unavailable: "the snapshot has no copy of this package: add the source again"}
+		target := path.Join("cache", market.Name, pkg.Name, pkg.Version)
+		if err := root.MkdirAll(path.Dir(target), 0o700); err != nil {
+			return fmt.Errorf("make the folder of package %q: %w", pkg.Name, err)
+		}
+		if err := root.Rename(path.Join(staged, pkg.Name), target); err != nil {
+			return fmt.Errorf("copy package %q: %w", pkg.Name, err)
+		}
+		for _, module := range r.submodules[pkg.Name] {
+			pkg.Components = append(pkg.Components, pkgformat.Component{Kind: "submodule", Name: module})
 		}
 	}
-	for _, component := range old.Marketplace.Unsupported {
-		if component.Kind == "submodule" {
-			market.Unsupported = append(market.Unsupported, component)
-		}
+	if err := root.RemoveAll(staged); err != nil {
+		return fmt.Errorf("remove the staged packages: %w", err)
 	}
-	return Snapshot{Format: snapshotFormat, ID: old.ID, Source: old.Source, Ref: old.Ref, Commits: old.Commits,
-		Digest: old.Digest, Marketplace: market}, nil
+	return nil
 }
 
 // readCommit lists a commit and refuses each path and link that is not safe, before anything is written.
@@ -175,12 +262,11 @@ func readCommit(ctx context.Context, repo, commit string, content *blobs) ([]ent
 // copyPackages makes the real copy of each package folder, and completes what the parser cannot know.
 func copyPackages(
 	ctx context.Context, root *os.Root, market *pkgformat.Marketplace, commit string,
-	entries []entry, files tree, read func(entry) ([]byte, error),
+	entries []entry, files tree, read func(entry) ([]byte, error), copies *limits,
 ) error {
-	var copies limits
 	for i := range market.Packages {
 		pkg := &market.Packages[i]
-		if pkg.Unavailable != "" {
+		if pkg.Unavailable != "" || pkg.Origin != nil {
 			continue
 		}
 		// A file system that ignores letter case can find a folder that the commit names differently.
@@ -193,7 +279,7 @@ func copyPackages(
 			return fmt.Errorf("package %q: %w", pkg.Name, err)
 		}
 		if pkg.Version == "" {
-			pkg.Version = shortCommit(commit)
+			pkg.Version, pkg.VersionFromCommit = shortCommit(commit), true
 		}
 		var own []entry
 		for _, file := range entries {

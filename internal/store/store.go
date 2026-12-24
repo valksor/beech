@@ -217,6 +217,7 @@ type Candidate struct {
 	// Before is the source as it was at the fetch, or nil for a new one.
 	Before *Source
 	temp   string
+	others *remotes
 	// followed means that a check fetched it.
 	followed bool
 }
@@ -228,11 +229,19 @@ func (c *Candidate) Close() error { return removeAll(c.temp) }
 
 // Prepare fetches a new marketplace and builds its snapshot in a temporary folder.
 func (s Store) Prepare(ctx context.Context, address, ref string) (*Candidate, error) {
+	return s.PrepareNamed(ctx, address, ref, func(string) (string, error) {
+		return "", errors.New("the source has no marketplace file and no package manifest, so it needs a name: " +
+			"add it with --name")
+	})
+}
+
+// PrepareNamed is Prepare for a source that can be without a marketplace file, and then needs a name.
+func (s Store) PrepareNamed(ctx context.Context, address, ref string, naming Naming) (*Candidate, error) {
 	current, err := s.state()
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := s.fetchCandidate(ctx, address, ref)
+	candidate, err := s.fetchCandidate(ctx, address, ref, nil, naming)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +257,7 @@ func (s Store) PrepareUpdate(ctx context.Context, name string) (*Candidate, erro
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := s.fetchCandidate(ctx, source.Address, source.Ref)
+	candidate, err := s.fetchCandidate(ctx, source.Address, source.Ref, nil, s.keptName(name, source))
 	if err != nil {
 		return nil, err
 	}
@@ -256,8 +265,30 @@ func (s Store) PrepareUpdate(ctx context.Context, name string) (*Candidate, erro
 		err := fmt.Errorf("the new commit names the marketplace %q and not %q: nothing changed", found, name)
 		return nil, errors.Join(err, candidate.Close())
 	}
+	if err := s.keeps(name, source, candidate); err != nil {
+		return nil, errors.Join(err, candidate.Close())
+	}
 	candidate.Before = &source
 	return candidate, nil
+}
+
+// keeps refuses a new snapshot that loses a package only because its repository gave nothing.
+func (s Store) keeps(name string, seen Source, candidate *Candidate) error {
+	failed := candidate.others.failed
+	if len(failed) == 0 {
+		return nil
+	}
+	old, err := s.Snapshot(name, seen)
+	if err != nil {
+		return fmt.Errorf("read the active snapshot: %w", err)
+	}
+	for _, pkg := range old.Marketplace.Packages {
+		if why := failed[pkg.Name]; why != nil && pkg.Unavailable == "" {
+			return fmt.Errorf("the repository of the package %q cannot be read, so nothing changed: "+
+				"run the command again later: %w", pkg.Name, why)
+		}
+	}
+	return nil
 }
 
 // fetchFolder makes the folder of one candidate in the home folder, because a sandboxed agent can write the temporary
@@ -281,7 +312,9 @@ func (s Store) fetchFolder() (string, error) {
 
 func (s Store) fetches() string { return filepath.Join(s.dir, "fetch") }
 
-func (s Store) fetchCandidate(ctx context.Context, address, ref string) (_ *Candidate, err error) {
+func (s Store) fetchCandidate(
+	ctx context.Context, address, ref string, known map[string]bool, naming Naming,
+) (_ *Candidate, err error) {
 	if err := errors.Join(checkAddress(address), checkRef(ref)); err != nil {
 		return nil, err
 	}
@@ -289,13 +322,13 @@ func (s Store) fetchCandidate(ctx context.Context, address, ref string) (_ *Cand
 	if err != nil {
 		return nil, err
 	}
-	candidate := &Candidate{temp: temp}
+	candidate := &Candidate{temp: temp, others: &remotes{dir: temp, known: known, clones: map[repository]clone{}}}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, candidate.Close())
 		}
 	}()
-	commit, err := fetch(ctx, candidate.repo(), address, ref)
+	commit, err := fetch(ctx, candidate.repo(), address, ref, true)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +336,8 @@ func (s Store) fetchCandidate(ctx context.Context, address, ref string) (_ *Cand
 	if err := os.Mkdir(dest, 0o700); err != nil {
 		return nil, fmt.Errorf("make a temporary folder: %w", err)
 	}
-	candidate.Snapshot, err = build(ctx, dest, candidate.repo(), Commit{address, commit}, ref)
+	candidate.Snapshot, err = build(ctx, dest, candidate.repo(), Commit{Source: address, Commit: commit}, ref,
+		candidate.others, func() (string, error) { return naming(proposedName(address)) })
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +427,8 @@ func rebuild(ctx context.Context, candidate *Candidate, dir string) (err error) 
 	}
 	defer func() { err = errors.Join(err, removeAll(temp)) }()
 
-	built, err := build(ctx, temp, candidate.repo(), approved.Commits[0], approved.Ref)
+	built, err := build(ctx, temp, candidate.repo(), approved.Commits[0], approved.Ref, candidate.others,
+		func() (string, error) { return approved.Marketplace.Name, nil })
 	if err != nil {
 		return err
 	}

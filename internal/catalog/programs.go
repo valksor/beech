@@ -26,6 +26,8 @@ type Package struct {
 	Snapshots []string
 	// Env are the values that rules give its programs, and EnvFrom names the rule of each.
 	Env, EnvFrom map[string]string
+	// Options are the userConfig options of the package.
+	Options []Option
 }
 
 // Package returns the one package that the name means, if the caller may run its programs.
@@ -73,7 +75,7 @@ func (v View) ServerPackage(s Server) Package {
 
 // complete adds the source, and the copies of the packages that this one needs.
 func (v View) complete(key string, result Package) Package {
-	result.Source = v.packages[key].source
+	result.Source, result.Options = v.packages[key].source, v.packages[key].options
 	keys, seen := []string{key}, map[string]bool{key: true}
 	// The list grows while it is read, so it also holds the indirect dependencies.
 	for i := 0; i < len(keys); i++ {

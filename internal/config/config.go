@@ -43,6 +43,8 @@ type Config struct {
 	OwnServers map[string]jsontext.Value `json:"own_servers,omitzero"`
 	// Programs are the programs of packages that a person declared as read-only, by name.
 	Programs map[string]Program `json:"programs,omitzero"`
+	// Options are the userConfig values that are no secret, by "<package>@<marketplace>".
+	Options map[string]Options `json:"options,omitzero"`
 }
 
 // Program is a program of a package that an agent can run without write access.
@@ -201,6 +203,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := checkPrograms(c.Programs); err != nil {
+		return err
+	}
+	if err := checkOptions(c.Options); err != nil {
 		return err
 	}
 	if err := checkProfiles(c.Profiles); err != nil {
