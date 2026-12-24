@@ -13,11 +13,14 @@ import (
 	"strings"
 )
 
-// reader collects one package. sources are plugin.json, when it exists, and then the marketplace entry.
+// reader collects one package. sources are the manifest, when it exists, and then the marketplace entry.
+// In the Agent Plugins layout they become the OpenAI settings after the metadata is read.
 type reader struct {
 	fsys    fs.FS
 	pkg     *Package
 	sources []source
+	// spec is the Agent Plugins version of the manifest.
+	spec string
 }
 
 type source struct {
@@ -36,7 +39,9 @@ var componentKinds = map[string]string{
 	"monitors": "monitor", "experimental": "experimental", "types": "module",
 }
 
-var entryOnly = []string{"source", "strict", "category", "tags", "relevance", "headers", "headersHelper"}
+var entryOnly = []string{
+	"source", "strict", "category", "tags", "relevance", "headers", "headersHelper", "policy", "interface",
+}
 
 var describing = []string{
 	"$schema", "displayName", "homepage", "repository", "keywords", "metadata", "icon", "documentationUrl",
@@ -45,30 +50,77 @@ var describing = []string{
 
 func readPackage(fsys fs.FS, market string, entry object, pkg *Package) error {
 	r := &reader{fsys: fsys, pkg: pkg}
-	_, err := fs.Stat(fsys, manifestFile)
-	switch {
-	case err == nil:
-		manifest, err := readObject(fsys, manifestFile)
-		if err != nil {
+	manifest, others, err := r.manifest()
+	if err != nil {
+		return err
+	}
+	if pkg.Layout == layoutAgentPlugins {
+		others, err = r.portable(manifest.data, entry, market, others)
+	} else {
+		if manifest.file != "" {
+			r.sources = append(r.sources, manifest)
+		}
+		r.sources = append(r.sources, source{"", entry})
+		err = r.readSources(market)
+	}
+	if err != nil {
+		return err
+	}
+	for _, file := range others {
+		r.unread(file)
+	}
+	for _, step := range []func() error{r.skills, r.commands, r.agents, r.hooks, r.servers, r.others} {
+		if err := step(); err != nil {
 			return err
 		}
-		r.sources = append(r.sources, source{manifestFile, manifest})
-	case !errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("find %s: %w", manifestFile, err)
 	}
-	r.sources = append(r.sources, source{"", entry})
+	return nil
+}
 
+// manifest chooses the file that describes the package, and sets the layout. It also returns the other ones.
+// Claude is first, because it declares the most kinds.
+func (r *reader) manifest() (chosen source, others []string, err error) {
+	for _, file := range []string{manifestFile, portableFile, codexManifest} {
+		found, err := exists(r.fsys, file)
+		if err != nil {
+			return chosen, nil, err
+		}
+		if !found {
+			continue
+		}
+		if chosen.file != "" {
+			others = append(others, file)
+			continue
+		}
+		data, err := readObject(r.fsys, file)
+		if file == portableFile {
+			// Other tools use this name too, so only the schema says that the file is of this format.
+			if schema, ok := text(data["$schema"]); err != nil || !ok || !strings.HasPrefix(schema, schemaPrefix) {
+				others = append(others, file)
+				continue
+			}
+		}
+		if err != nil {
+			return chosen, nil, err
+		}
+		chosen = source{file, data}
+	}
+	switch chosen.file {
+	case portableFile:
+		r.pkg.Layout = layoutAgentPlugins
+	case codexManifest:
+		r.pkg.Layout = layoutCodex
+	}
+	return chosen, others, nil
+}
+
+func (r *reader) readSources(market string) error {
 	for _, from := range r.sources {
 		if err := r.metadata(from, market); err != nil {
 			return fmt.Errorf("%s: %w", from.label(), err)
 		}
 	}
 	r.unknownKeys()
-	for _, step := range []func() error{r.skills, r.commands, r.agents, r.hooks, r.servers, r.others} {
-		if err := step(); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -151,8 +203,11 @@ func (r *reader) unknownKeys() {
 		isEntry := from.file == ""
 		for _, key := range sortedKeys(from.data) {
 			switch {
+			case isEntry && r.pkg.Layout == layoutAgentPlugins && isComponentKey(key):
+				r.add(Component{Kind: "ignored-key", Name: key, Declaration: compact(from.data[key])})
 			case slices.Contains([]string{"name", "version", "description", "author", "license", "dependencies",
 				"skills", "commands", "agents"}, key):
+			case r.pkg.Layout == layoutCodex && slices.Contains(openAIKeys, key):
 			case isEntry && slices.Contains(entryOnly, key), slices.Contains(describing, key):
 			case isEntry && r.ignoredInEntry(key):
 				r.add(Component{Kind: "ignored-key", Name: key, Declaration: compact(from.data[key])})
@@ -164,6 +219,11 @@ func (r *reader) unknownKeys() {
 	}
 }
 
+// isComponentKey is true for the keys with which a manifest or an entry of Claude Code declares components.
+func isComponentKey(key string) bool {
+	return componentKinds[key] != "" || slices.Contains([]string{"skills", "commands", "agents"}, key)
+}
+
 // ignoredInEntry is true for the keys that Claude Code reads from the entry only without a plugin.json.
 func (r *reader) ignoredInEntry(key string) bool {
 	return len(r.sources) > 1 && slices.Contains([]string{"mcpServers", "lspServers", "userConfig", "channels"}, key)
@@ -171,6 +231,16 @@ func (r *reader) ignoredInEntry(key string) bool {
 
 func (r *reader) add(component Component) {
 	r.pkg.Components = append(r.pkg.Components, component)
+}
+
+// unread lists a file that another client could read, so that a person knows that Beech did not.
+func (r *reader) unread(file string) { r.add(r.component("unread-file", file, file, nil)) }
+
+// broken lists a declaration that is refused, with the reason instead of its text.
+func (r *reader) broken(kind, name, file string, reason error) {
+	component := r.component(kind, name, file, nil)
+	component.Declaration, _ = json.Marshal(reason.Error()) // reason: a text always encodes
+	r.add(component)
 }
 
 // component describes a declaration. The digest is of its file, so that a host can check what it reads.

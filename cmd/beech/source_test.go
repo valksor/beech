@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -266,5 +269,32 @@ func TestControlCodesAreEscaped(t *testing.T) {
 	output, err := plain(t, "", "source", "show", "\x1b[2J\u009b")
 	if err == nil || controls(output) != "" {
 		t.Errorf("%v: %q", err, output)
+	}
+}
+
+func TestPreviewNamesTheLayout(t *testing.T) {
+	hook := pkgformat.Component{Kind: "portable-hook", Name: "Stop", File: "hooks.json",
+		Declaration: jsontext.Value(`{"command":"./x"}`)}
+	claude := pkgformat.Package{Name: "a", Version: "1"}
+	portable := pkgformat.Package{Name: "a", Version: "1", Layout: "agent-plugins",
+		Components: []pkgformat.Component{hook}}
+	shown := func(pkg pkgformat.Package) string {
+		var out strings.Builder
+		describePackage(&out, "m", pkg)
+		return out.String()
+	}
+	for _, want := range []string{"  layout: agent-plugins\n",
+		`  can run, not supported yet: portable-hook Stop (hooks.json): {"command":"./x"}`} {
+		if got := shown(portable); !strings.Contains(got, want) {
+			t.Errorf("%q is not in %q", want, got)
+		}
+	}
+	if got := shown(claude); strings.Contains(got, "layout") {
+		t.Errorf("the layout of Claude Code has no line: %q", got)
+	}
+	var changed strings.Builder
+	printChange(&changed, "m", store.PackageChange{Name: "a", Old: &claude, New: &portable})
+	if !strings.Contains(changed.String(), "  layout: claude to agent-plugins\n") {
+		t.Errorf("%q", changed.String())
 	}
 }

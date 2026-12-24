@@ -20,7 +20,7 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 1
+	snapshotFormat = 2
 )
 
 // Snapshot is the content of snapshot.json.

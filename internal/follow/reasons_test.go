@@ -98,6 +98,32 @@ func TestReasons(t *testing.T) {
 			old: files{serversFile: servers(stdio)},
 			new: files{serversFile: servers(`{"command":"${CLAUDE_PLUGIN_ROOT}/almanac","env":{"KEY":"${ALMANAC_KEY:-none}"}}`)},
 		},
+		"a new variable of Codex in a list": {
+			old:  files{serversFile: servers(stdio)},
+			new:  files{serversFile: servers(`{"command":"almanac","env":{"KEY":"${ALMANAC_KEY}"},"env_vars":["GARDEN_TOKEN"]}`)},
+			want: []string{`the MCP server "almanac" of tools names a new variable: GARDEN_TOKEN`},
+		},
+		"a new variable of Codex in a list of objects": {
+			old:  files{serversFile: servers(`{"command":"a","env_vars":["ONE"]}`)},
+			new:  files{serversFile: servers(`{"command":"a","env_vars":["ONE",{"name":"TWO","source":"remote"}]}`)},
+			want: []string{"names a new variable: TWO"},
+		},
+		"a new variable as a bearer token": {
+			old:  files{serversFile: servers(remote)},
+			new:  files{serversFile: servers(`{"url":"https://almanac.example.invalid/v1","bearer_token_env_var":"TOKEN"}`)},
+			want: []string{"names a new variable: TOKEN"},
+		},
+		"a new variable as a header value of Codex": {
+			old:  files{serversFile: servers(remote)},
+			new:  files{serversFile: servers(`{"url":"https://almanac.example.invalid/v1","env_http_headers":{"X-Bed":"BED"}}`)},
+			want: []string{"names a new variable: BED"},
+		},
+		"the same variables of Codex, and the folders of the package": {
+			old: files{serversFile: servers(`{"command":"a","env_vars":["ONE"],"bearer_token_env_var":"TWO",` +
+				`"env_http_headers":{"X":"THREE"}}`)},
+			new: files{serversFile: servers(`{"command":"a","env_vars":[{"name":"ONE"},"PLUGIN_DATA"],` +
+				`"bearer_token_env_var":"TWO","env_http_headers":{"Y":"THREE"},"args":["${PLUGIN_ROOT}","${PLUGIN_DATA}"]}`)},
+		},
 		"a new variable in a hook": {
 			old: files{serversFile: servers(stdio)},
 			new: files{serversFile: servers(stdio), "tools/hooks/hooks.json": hook},
@@ -234,5 +260,46 @@ func TestOrigin(t *testing.T) {
 	if origin("${BASE}/v1") != origin("${BASE}/v2") || origin("${BASE}/v1") == origin("${base}/v1") ||
 		origin("${BASE:-https://a.invalid}/v1") == origin("${BASE:-https://b.invalid}/v1") {
 		t.Error("the origin of a URL with a variable")
+	}
+}
+
+// A new layout must not hide what the old one showed, and the same content in it needs no approval.
+func TestReasonsWhenTheLayoutChanges(t *testing.T) {
+	const schema = `"$schema":"https://agent-plugins.org/schemas/1.1.0/`
+	const manifest, portableServers = "tools/plugin.json", "tools/mcp.json"
+	claude := files{
+		manifestFile: `{"name":"tools"}`,
+		serversFile:  servers(`{"type":"http","url":"https://almanac.example.invalid/mcp"}`),
+	}
+	portable := func(url string) files {
+		return files{
+			manifest: `{` + schema + `plugin.schema.json","name":"tools"}`,
+			portableServers: `{` + schema + `mcp.schema.json","mcpServers":{"almanac":{"type":"streamable-http","url":"` +
+				url + `"}}}`,
+		}
+	}
+	with := func(base files, more files) files {
+		result := maps.Clone(base)
+		maps.Copy(result, more)
+		return result
+	}
+	same := portable("https://almanac.example.invalid/mcp")
+	for name, test := range map[string]struct {
+		old, next files
+		want      string
+	}{
+		"the same server":           {claude, same, ""},
+		"back to Claude":            {same, claude, ""},
+		"another origin":            {claude, portable("https://other.example.invalid/mcp"), "https://other.example.invalid"},
+		"a file that was unread":    {with(portable("https://other.example.invalid/mcp"), files{serversFile: claude[serversFile]}), claude, "https://almanac.example.invalid"},
+		"a server that was broken":  {portable("http://other.example.invalid/mcp"), portable("https://other.example.invalid/mcp"), "https://other.example.invalid"},
+		"a lost mark":               {claude, with(same, files{frost: open}), "lost the mark"},
+		"an item that broke":        {claude, with(same, files{frost: "---\ndescription: frost\n"}), "lost the mark"},
+		"a manifest that is broken": {claude, with(same, files{manifest: `{` + schema + `plugin.schema.json","name":"No"}`}), "tools"},
+	} {
+		got := strings.Join(Reasons(parsed(t, test.old), parsed(t, test.next), rules("tools@garden/skill/frost"), nil), "\n")
+		if (got == "") != (test.want == "") || !strings.Contains(got, test.want) {
+			t.Errorf("%s: %q, want %q", name, got, test.want)
+		}
 	}
 }

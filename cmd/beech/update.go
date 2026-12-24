@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -249,6 +250,9 @@ func printChange(out io.Writer, market string, change store.PackageChange) {
 	line(out, "Changed: package %s@%s", change.Name, market)
 	if old.Version != next.Version {
 		line(out, "  version: %s to %s", declared(old.Version), declared(next.Version))
+	}
+	if old.Layout != next.Layout {
+		line(out, "  layout: %s to %s", cmp.Or(old.Layout, "claude"), cmp.Or(next.Layout, "claude"))
 	}
 	if old.License != next.License {
 		line(out, "  license: %s to %s", declared(old.License), declared(next.License))

@@ -70,7 +70,7 @@ func (r *reader) skill(dir, name string) error {
 	}
 	var supporting, executables []string
 	err := r.walk(dir, func(other string, _ bool) {
-		if strings.HasPrefix(other, ".claude-plugin/") {
+		if strings.HasPrefix(other, ".claude-plugin/") || strings.HasPrefix(other, ".codex-plugin/") {
 			return
 		}
 		if info, err := fs.Stat(r.fsys, other); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {

@@ -237,7 +237,9 @@ func printJSON(out io.Writer, value any) error {
 	return nil
 }
 
-var runnable = []string{"hook", "mcp-server", "mcp-bundle", "lsp-server", "monitor", "program", "workflow", "module"}
+var runnable = []string{
+	"hook", "portable-hook", "mcp-server", "mcp-bundle", "lsp-server", "monitor", "program", "workflow", "module",
+}
 
 // describe shows what a person approves: what can run, the licenses and what Beech does not support.
 func describe(out io.Writer, snapshot store.Snapshot) {
@@ -271,6 +273,9 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	line(out, "Package %s@%s, version %s", pkg.Name, market, pkg.Version)
 	if pkg.Description != "" {
 		line(out, "  %s", pkg.Description)
+	}
+	if pkg.Layout != "" {
+		line(out, "  layout: %s", pkg.Layout)
 	}
 	line(out, "  license: %s", declared(pkg.License))
 	for _, dependency := range pkg.Dependencies {

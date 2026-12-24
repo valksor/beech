@@ -7,53 +7,74 @@ import (
 	"strings"
 )
 
-const hooksFile = "hooks/hooks.json"
+const (
+	hooksFile         = "hooks/hooks.json"
+	claudeServersFile = ".mcp.json"
+)
 
 // readFile reads a JSON file that declares components. A broken one is listed, and the package stays usable.
 func (r *reader) readFile(file string) (object, bool) {
 	value, err := readObject(r.fsys, file)
 	if err != nil {
-		component := r.component("broken-file", file, file, nil)
-		component.Declaration, _ = json.Marshal(err.Error()) // reason: a text always encodes
-		r.add(component)
+		r.broken("broken-file", file, file, err)
 		return nil, false
 	}
 	return value, true
 }
 
-// hooks adds one component for each matcher group. The default file and the declared ones all count.
+// hooks adds one component for each matcher group. In the layout of Claude Code the default file and the
+// declared ones all count. In the others a declaration replaces the default file.
 func (r *reader) hooks() error {
-	read := map[string]bool{}
+	// The root file of the Agent Plugins format has its own rules, so it is never read as a file of Claude Code.
+	portable := r.pkg.Layout == layoutAgentPlugins && r.spec != version10
+	read := map[string]bool{rootHooksFile: portable}
 	fromFile := func(file string) {
 		if read[file] {
 			return
 		}
 		read[file] = true
-		top, ok := r.readFile(file)
-		if !ok {
-			return
-		}
-		for _, key := range sortedKeys(top) {
-			switch key {
-			case "description":
-			case "hooks":
-				r.events(file, top[key])
-			default:
-				r.add(r.component("unknown-key", key, file, top[key]))
-			}
+		if top, ok := r.readFile(file); ok {
+			r.hookObject(file, top)
 		}
 	}
-	if r.isFile(hooksFile) {
+	if r.isFile(hooksFile) && (r.pkg.Layout == layoutClaude || !r.has("hooks")) {
 		fromFile(hooksFile)
 	}
 	for _, from := range r.declared("hooks") {
 		if from.value.Kind() == '{' {
-			r.events(from.file, from.value)
+			r.inlineHooks(from)
 		} else if file, ok := r.path(from); ok {
 			fromFile(file)
 		}
 	}
+	switch {
+	case portable:
+		r.portableHooks()
+	case !read[rootHooksFile] && r.isFile(rootHooksFile):
+		r.unread(rootHooksFile)
+	}
 	return nil
+}
+
+// inlineHooks reads a declaration of events, which can be wrapped as a hooks file is.
+func (r *reader) inlineHooks(from declared) {
+	if top, err := asObject(from.value); err == nil && top["hooks"].Kind() == '{' {
+		r.hookObject(from.file, top)
+		return
+	}
+	r.events(from.file, from.value)
+}
+
+func (r *reader) hookObject(file string, top object) {
+	for _, key := range sortedKeys(top) {
+		switch key {
+		case "description":
+		case "hooks":
+			r.events(file, top[key])
+		default:
+			r.add(r.component("unknown-key", key, file, top[key]))
+		}
+	}
 }
 
 func (r *reader) events(file string, raw jsontext.Value) {
@@ -83,7 +104,11 @@ func (r *reader) events(file string, raw jsontext.Value) {
 
 // servers adds the MCP and LSP servers. A later declaration of a name replaces an earlier one.
 func (r *reader) servers() error {
-	r.serverKind("mcpServers", ".mcp.json", "mcpServers")
+	if r.pkg.Layout == layoutAgentPlugins {
+		r.portableServers()
+	} else {
+		r.serverKind("mcpServers", claudeServersFile, "mcpServers")
+	}
 	r.serverKind("lspServers", ".lsp.json", "")
 	return nil
 }
@@ -130,8 +155,25 @@ func (r *reader) serverKind(key, defaultFile, wrapper string) {
 	}
 }
 
+// openAI lists the settings that only Codex and ChatGPT read.
+func (r *reader) openAI() {
+	for _, from := range r.declared("apps") {
+		if _, ok := text(from.value); !ok {
+			r.add(r.component("app", "apps", from.file, from.value))
+		} else if file, ok := r.path(from); ok {
+			r.add(r.component("app", "apps", file, nil))
+		}
+	}
+	for _, from := range r.declared("onboardingSkill") {
+		r.add(r.component("onboarding-skill", "onboardingSkill", from.file, from.value))
+	}
+}
+
 // others adds the components that have no own reader, from the manifest and from their default places.
 func (r *reader) others() error {
+	if r.pkg.Layout != layoutClaude {
+		r.openAI()
+	}
 	for _, from := range r.declared("userConfig") {
 		var options object
 		if err := json.Unmarshal(from.value, &options); err != nil {

@@ -99,6 +99,7 @@ func TestRunGivesOnlyTheListedVariables(t *testing.T) {
 	planted := []string{
 		"CLIENT_TOKEN=secret", "BEECH_ROLE=default", "CLAUDE_CODE_SESSION_ID=1", "GIT_DIR=/elsewhere",
 		"XLC_ALL=C", "CLAUDE_PROJECT_DIR=/elsewhere", "PATH=/client/bin:relative::/usr/bin",
+		"PLUGIN_ROOT=/elsewhere", "PLUGIN_DATA=/elsewhere",
 	}
 	start := func(args ...string) string {
 		t.Helper()
@@ -116,7 +117,8 @@ func TestRunGivesOnlyTheListedVariables(t *testing.T) {
 	// awk prints only the names, and adds none as a shell does.
 	got := strings.Fields(start("awk", `BEGIN { for (name in ENVIRON) print name }`))
 	slices.Sort(got)
-	want := []string{"CLAUDE_CONFIG_DIR", "CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR", "PATH"}
+	want := []string{"CLAUDE_CONFIG_DIR", "CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR", "PATH",
+		"PLUGIN_DATA", "PLUGIN_ROOT"}
 	for _, entry := range listed {
 		name, _, _ := strings.Cut(entry, "=")
 		want = append(want, name)
@@ -127,12 +129,14 @@ func TestRunGivesOnlyTheListedVariables(t *testing.T) {
 	}
 
 	values := strings.Split(start("sh", "-c",
-		`printf '%s\n' "$PATH" "$CLAUDE_PLUGIN_ROOT" "$CLAUDE_PLUGIN_DATA" "$CLAUDE_PROJECT_DIR" "$USER"`), "\n")
+		`printf '%s\n' "$PATH" "$CLAUDE_PLUGIN_ROOT" "$CLAUDE_PLUGIN_DATA" "$CLAUDE_PROJECT_DIR" "$USER" `+
+			`"$PLUGIN_ROOT" "$PLUGIN_DATA"`), "\n")
 	path := strings.Join([]string{
 		filepath.Join(beech, "runtimes"), filepath.Join(pkg.Root, "bin"), filepath.Join(pkg.Requires[0], "bin"),
 		"/client/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin",
 	}, ":")
-	for i, want := range []string{path, pkg.Root, filepath.Join(beech, "data", "garden", "seeds"), dir, "gardener"} {
+	data := filepath.Join(beech, "data", "garden", "seeds")
+	for i, want := range []string{path, pkg.Root, data, dir, "gardener", pkg.Root, data} {
 		if values[i] != want {
 			t.Errorf("value %d is %q, want %q", i, values[i], want)
 		}

@@ -2,6 +2,7 @@ package launch
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -144,5 +147,26 @@ func TestHookCommands(t *testing.T) {
 	slices.Sort(found)
 	if !slices.Equal(found, []string{"node", "uv"}) {
 		t.Errorf("%v", found)
+	}
+}
+
+// A portable hook names one program, and a server of another layout names it as before.
+func TestNeedsOfPortablePackages(t *testing.T) {
+	testrepo.Isolate(t)
+	dir := testrepo.Dir(t)
+	testrepo.Write(t, store.PackageDir(dir, "m", "a", "1"), map[string]string{"plugin.json": "{}"})
+	component := func(kind, declaration string) pkgformat.Component {
+		return pkgformat.Component{Kind: kind, Declaration: jsontext.Value(declaration)}
+	}
+	needs, err := Needs(store.Snapshot{Dir: dir, Marketplace: pkgformat.Marketplace{
+		Name: "m",
+		Packages: []pkgformat.Package{{Name: "a", Version: "1", Components: []pkgformat.Component{
+			component("portable-hook", `{"command":"deno"}`),
+			component("mcp-server", `{"type":"stdio","command":"uvx"}`),
+			component("broken-server", `"node"`),
+		}}},
+	}})
+	if err != nil || !slices.Equal(needs, []string{"uvx", "deno"}) {
+		t.Errorf("%v %v", needs, err)
 	}
 }

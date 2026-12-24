@@ -77,6 +77,9 @@ func Environment(client []string, paths Paths) ([]string, error) {
 		"CLAUDE_PLUGIN_DATA="+paths.Data,
 		"CLAUDE_PROJECT_DIR="+paths.Project,
 		"CLAUDE_CONFIG_DIR="+paths.Config,
+		// Codex and the Agent Plugins format give the same two folders these names.
+		"PLUGIN_ROOT="+paths.Root,
+		"PLUGIN_DATA="+paths.Data,
 	), nil
 }
 

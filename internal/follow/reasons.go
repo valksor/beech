@@ -93,7 +93,8 @@ func serverReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
 	oldVariables, newVariables := variables(was), variables(pkg)
 	for _, name := range slices.Sorted(maps.Keys(newVariables)) {
 		for _, found := range slices.Sorted(maps.Keys(newVariables[name])) {
-			if !oldVariables[name][found] && !strings.HasPrefix(found, "CLAUDE_") {
+			if !oldVariables[name][found] && !strings.HasPrefix(found, "CLAUDE_") &&
+				found != "PLUGIN_ROOT" && found != "PLUGIN_DATA" {
 				add("the MCP server %q of %s names a new variable: %s", name, pkg.Name, found)
 			}
 		}
@@ -130,6 +131,9 @@ func variables(pkg pkgformat.Package) map[string]map[string]bool {
 		if result[component.Name] == nil {
 			result[component.Name] = map[string]bool{}
 		}
+		for _, name := range named(component.Declaration) {
+			result[component.Name][name] = true
+		}
 		// Each string counts, also a key.
 		decoder := jsontext.NewDecoder(bytes.NewReader(component.Declaration))
 		for {
@@ -143,6 +147,36 @@ func variables(pkg pkgformat.Package) map[string]map[string]bool {
 			for _, match := range variable.FindAllStringSubmatch(token.String(), -1) {
 				result[component.Name][match[1]] = true
 			}
+		}
+	}
+	return result
+}
+
+// named are the variables that a server of Codex names without "${...}".
+func named(declaration jsontext.Value) []string {
+	var server map[string]jsontext.Value
+	if json.Unmarshal(declaration, &server) != nil {
+		return nil // reason: such a server has no keys
+	}
+	var values []jsontext.Value
+	var headers map[string]jsontext.Value
+	// reason: a key that is missing or has another form names nothing that Codex could read
+	_ = json.Unmarshal(server["env_vars"], &values)
+	_ = json.Unmarshal(server["env_http_headers"], &headers)
+	values = append(values, server["bearer_token_env_var"])
+	values = slices.AppendSeq(values, maps.Values(headers))
+
+	var result []string
+	for _, value := range values {
+		var name string
+		var object struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(value, &name) != nil && json.Unmarshal(value, &object) == nil {
+			name = object.Name
+		}
+		if name != "" {
+			result = append(result, name)
 		}
 	}
 	return result

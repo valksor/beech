@@ -81,10 +81,10 @@ func Needs(snapshot store.Snapshot) ([]string, error) {
 	return slices.DeleteFunc(slices.Clone(runtimes), func(name string) bool { return !need[name] }), nil
 }
 
-// declared reports the command of an MCP server, and the first word of each hook command.
+// declared reports the command of an MCP server or a portable hook, and the first word of each hook command.
 func declared(component pkgformat.Component, need func(string)) {
 	switch component.Kind {
-	case "mcp-server":
+	case "mcp-server", "portable-hook":
 		var server struct {
 			Command string `json:"command"`
 		}

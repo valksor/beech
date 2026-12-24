@@ -16,8 +16,17 @@ import (
 )
 
 const (
-	marketplaceFile = ".claude-plugin/marketplace.json"
-	manifestFile    = ".claude-plugin/plugin.json"
+	marketplaceFile      = ".claude-plugin/marketplace.json"
+	codexMarketplaceFile = ".agents/plugins/marketplace.json"
+	manifestFile         = ".claude-plugin/plugin.json"
+	codexManifest        = ".codex-plugin/plugin.json"
+)
+
+// The layouts of a package. Claude is empty, so that a stored snapshot does not change.
+const (
+	layoutClaude       = ""
+	layoutCodex        = "codex"
+	layoutAgentPlugins = "agent-plugins"
 )
 
 // Marketplace is what one marketplace.json and its packages declare.
@@ -36,6 +45,8 @@ type Package struct {
 	Description string `json:"description,omitempty"`
 	Author      string `json:"author,omitempty"`
 	License     string `json:"license,omitempty"`
+	// Layout names the format of the package, when it is not the one of Claude Code.
+	Layout string `json:"layout,omitempty"`
 	// Dir is the package folder in the marketplace, "." for the root.
 	Dir string `json:"dir,omitempty"`
 	// Unavailable says why the package is not offered.
@@ -104,12 +115,13 @@ func Parse(dir string) (Marketplace, error) {
 	}
 	defer func() { _ = root.Close() }() // reason: the folder was only read
 
-	top, err := readObject(root.FS(), marketplaceFile)
+	file, top, unread, err := readMarketplace(root.FS())
 	if err != nil {
 		return market, err
 	}
+	market.Unsupported = unread
 	if market.Name, err = requiredName(top, "name"); err != nil {
-		return market, fmt.Errorf("%s: %w", marketplaceFile, err)
+		return market, fmt.Errorf("%s: %w", file, err)
 	}
 	metadata := object{}
 	var entries []object
@@ -130,14 +142,14 @@ func Parse(dir string) (Marketplace, error) {
 		}),
 	)
 	if err != nil {
-		return market, fmt.Errorf("%s: %w", marketplaceFile, err)
+		return market, fmt.Errorf("%s: %w", file, err)
 	}
 	for _, key := range sortedKeys(top) {
 		switch key {
-		case "name", "owner", "metadata", "plugins", "description", "version", "$schema":
+		case "name", "owner", "metadata", "plugins", "description", "version", "$schema", "interface":
 		default:
 			market.Unsupported = append(market.Unsupported,
-				Component{Kind: "unknown-key", Name: key, File: marketplaceFile, Declaration: compact(top[key])})
+				Component{Kind: "unknown-key", Name: key, File: file, Declaration: compact(top[key])})
 		}
 	}
 
@@ -145,11 +157,11 @@ func Parse(dir string) (Marketplace, error) {
 	for index, entry := range entries {
 		name, err := requiredName(entry, "name")
 		if err != nil {
-			return market, fmt.Errorf("%s: plugins[%d]: %w", marketplaceFile, index, err)
+			return market, fmt.Errorf("%s: plugins[%d]: %w", file, index, err)
 		}
 		// Package names become folder names, and some file systems ignore letter case.
 		if seen[strings.ToLower(name)] {
-			return market, fmt.Errorf("%s: two packages have the name %q", marketplaceFile, name)
+			return market, fmt.Errorf("%s: two packages have the name %q", file, name)
 		}
 		seen[strings.ToLower(name)] = true
 		pkg, err := parsePackage(root, dir, pluginRoot, market.Name, name, entry)
@@ -159,6 +171,27 @@ func Parse(dir string) (Marketplace, error) {
 		market.Packages = append(market.Packages, pkg)
 	}
 	return market, nil
+}
+
+// readMarketplace reads the marketplace file that counts, and lists the other one as unread.
+func readMarketplace(fsys fs.FS) (file string, top object, unread []Component, err error) {
+	claude, err := exists(fsys, marketplaceFile)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	codex, err := exists(fsys, codexMarketplaceFile)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	file = marketplaceFile
+	switch {
+	case codex && claude:
+		unread = []Component{{Kind: "unread-file", Name: codexMarketplaceFile, File: codexMarketplaceFile}}
+	case codex:
+		file = codexMarketplaceFile
+	}
+	top, err = readObject(fsys, file)
+	return file, top, unread, err
 }
 
 // unsafeError marks a name or version that must fail the whole marketplace, not only its package.
@@ -171,7 +204,11 @@ func (e unsafeError) Error() string {
 func parsePackage(root *os.Root, dir, pluginRoot, market, name string, entry object) (Package, error) {
 	pkg := Package{Name: name}
 	strict := true
+	var policy struct {
+		Installation string `json:"installation"`
+	}
 	err := errors.Join(
+		field(entry, "policy", into(&policy)),
 		field(entry, "version", into(&pkg.Version)),
 		field(entry, "description", into(&pkg.Description)),
 		field(entry, "strict", into(&strict)),
@@ -181,6 +218,10 @@ func parsePackage(root *os.Root, dir, pluginRoot, market, name string, entry obj
 	}
 	if err != nil {
 		pkg.Unavailable = "marketplace entry: " + err.Error()
+		return pkg, nil
+	}
+	if policy.Installation == "NOT_AVAILABLE" {
+		pkg.Unavailable = `the marketplace says "policy.installation": "NOT_AVAILABLE"`
 		return pkg, nil
 	}
 	if !strict {
@@ -210,15 +251,9 @@ func parsePackage(root *os.Root, dir, pluginRoot, market, name string, entry obj
 
 // packageDir returns the folder of a relative source, with links resolved inside the marketplace.
 func packageDir(dir, pluginRoot string, raw jsontext.Value) (string, error) {
-	var source string
-	if err := json.Unmarshal(raw, &source); err != nil {
-		var other struct {
-			Source string `json:"source"`
-		}
-		if err := json.Unmarshal(raw, &other); err != nil || other.Source == "" {
-			return "", errors.New("the source is missing or has an unknown form")
-		}
-		return "", fmt.Errorf("source kind %q is not supported yet", other.Source)
+	source, err := sourcePath(raw)
+	if err != nil {
+		return "", err
 	}
 	rel := source
 	switch {
@@ -247,6 +282,25 @@ func packageDir(dir, pluginRoot string, raw jsontext.Value) (string, error) {
 		return "", fmt.Errorf("source %q is not a folder in the marketplace", source)
 	}
 	return filepath.ToSlash(inside), nil
+}
+
+// sourcePath reads a source that names a folder of the marketplace, as a text or as an object of Codex.
+func sourcePath(raw jsontext.Value) (string, error) {
+	var source string
+	if json.Unmarshal(raw, &source) == nil {
+		return source, nil
+	}
+	var other struct {
+		Source string `json:"source"`
+		Path   string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &other); err != nil || other.Source == "" {
+		return "", errors.New("the source is missing or has an unknown form")
+	}
+	if other.Source != "local" {
+		return "", fmt.Errorf("source kind %q is not supported yet", other.Source)
+	}
+	return other.Path, nil
 }
 
 func readObject(fsys fs.FS, file string) (object, error) {
