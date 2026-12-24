@@ -3,7 +3,9 @@ package catalog
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -15,10 +17,11 @@ import (
 
 const sseReason = "it uses SSE, which is not supported yet"
 
-// Server is one installed MCP server, and what it is for one caller.
+// Server is one installed MCP server or one that a person added, and what it is for one caller.
 type Server struct {
 	// Name is the public name, which no other server of this Beech has.
-	Name                 string
+	Name string
+	// Package, Marketplace and Source are empty for a server that a person added.
 	Package, Marketplace string
 	// Declared is the name in the package, and Source the address of the marketplace.
 	Declared, Source string
@@ -32,16 +35,39 @@ type Server struct {
 	// Allowed, Matched and Reason are as those of an item.
 	Allowed, Matched bool
 	Reason           string
+	// Env are the values that rules give the server, and EnvFrom names the rule of each.
+	Env, EnvFrom map[string]string
 }
 
 // Offered reports whether an agent gets the server.
 func (s Server) Offered() bool { return s.Reason == "" }
 
-// PackageName is "<package>@<marketplace>".
-func (s Server) PackageName() string { return s.Package + "@" + s.Marketplace }
+// Own reports whether a person added the server.
+func (s Server) Own() bool { return s.Package == "" }
+
+// PackageName is "<package>@<marketplace>", or nothing for a server that a person added.
+func (s Server) PackageName() string {
+	if s.Own() {
+		return ""
+	}
+	return s.Package + "@" + s.Marketplace
+}
+
+// Of says where the server is from, for a text.
+func (s Server) Of() string {
+	if s.Own() {
+		return "that you added"
+	}
+	return "of " + s.PackageName()
+}
 
 // Ref is the reference that rules, roles and approvals use.
-func (s Server) Ref() string { return store.ServerRef(s.Package, s.Marketplace, s.Declared) }
+func (s Server) Ref() string {
+	if s.Own() {
+		return store.OwnRef(s.Name)
+	}
+	return store.ServerRef(s.Package, s.Marketplace, s.Declared)
+}
 
 // Has reports whether the package has what the reference names in it.
 func Has(pkg pkgformat.Package, ref config.Ref) bool {
@@ -79,17 +105,59 @@ func (r *resolution) servers(order []string, home store.Store, project string,
 				Project: project,
 			}
 			found.Matched = r.named[key]
-			found.Reason = refusal(key, found.Ref(), found.Broken)
-			if found.Reason == "" {
-				found.Allowed = true
-				if found.Definition.Transport == servers.SSE {
-					found.Reason = sseReason
-				}
-			}
-			result = append(result, found)
+			result = append(result, found.judge(refusal(key, found.Ref(), found.Broken)))
 		}
 	}
 	return result
+}
+
+// judge takes the reason of the rules and the role.
+func (s Server) judge(reason string) Server {
+	s.Reason = reason
+	if reason == "" {
+		s.Allowed = true
+		if s.Definition.Transport == servers.SSE {
+			s.Reason = sseReason
+		}
+	}
+	return s
+}
+
+// own lists the servers that a person added, and keeps their names away from the servers of packages. A name that
+// config.json got by hand can be the one of another server, and then the server is broken.
+func (r *resolution) own(
+	settings config.Config, kept map[string]store.ServerName, home store.Store, project string,
+	refusal func(key, ref, broken string) string,
+) []Server {
+	var result []Server
+	for _, name := range slices.Sorted(maps.Keys(settings.OwnServers)) {
+		found := Server{
+			Name: name, Declared: name,
+			Folders: servers.Folders{Data: home.ServerDir(name), Project: project},
+		}
+		declaration, err := settings.Declaration(name)
+		if err == nil {
+			found.Definition, err = servers.ReadOwn(OwnComponent(name, declaration))
+			sum := sha256.Sum256(declaration)
+			found.Digest = hex.EncodeToString(sum[:])
+		}
+		if taken := store.NameTaken(kept, name); taken != nil {
+			err = taken
+		} else {
+			kept[name] = store.ServerName{Server: found.Ref()}
+		}
+		if err != nil {
+			found.Broken, found.Definition = err.Error(), servers.Definition{}
+		}
+		found.Matched = r.items[found.Ref()] || r.off[found.Ref()] != ""
+		result = append(result, found.judge(refusal("", found.Ref(), found.Broken)))
+	}
+	return result
+}
+
+// OwnComponent gives a declaration of a person the form that the declarations of packages have.
+func OwnComponent(name string, declaration jsontext.Value) pkgformat.Component {
+	return pkgformat.Component{Kind: pkgformat.KindServer, Name: name, Declaration: declaration}
 }
 
 // nameServers gives each server its public name, and sorts by it.
@@ -129,8 +197,8 @@ func (v View) Server(name string, installed bool) (Server, error) {
 	pkg, declared, qualified := strings.Cut(name, ":")
 	var found []Server
 	for _, s := range v.Servers {
-		if (installed || s.Offered()) &&
-			(s.Name == name || qualified && s.Declared == declared && (pkg == s.Package || pkg == s.PackageName())) {
+		inPackage := qualified && !s.Own() && s.Declared == declared && (pkg == s.Package || pkg == s.PackageName())
+		if (installed || s.Offered()) && (s.Name == name || inPackage) {
 			found = append(found, s)
 		}
 	}

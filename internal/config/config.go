@@ -4,6 +4,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/secrets"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -37,12 +39,15 @@ type Config struct {
 	SecretStore string `json:"secret_store,omitzero"`
 	// Servers holds what a person approved about an MCP server, by its reference.
 	Servers map[string]Server `json:"servers,omitzero"`
+	// OwnServers are the MCP servers that a person added: name to declaration, as an entry of a .mcp.json.
+	OwnServers map[string]jsontext.Value `json:"own_servers,omitzero"`
 }
 
 // Server is what a person approved about one MCP server.
 type Server struct {
-	// Source is the address of the marketplace. Another source with the same name gets nothing of this.
-	Source string `json:"source"`
+	// Source is the address of the marketplace. Another source with the same name gets nothing of this. It is empty
+	// for a server that a person added.
+	Source string `json:"source,omitzero"`
 	// ReadOnly are the tools whose read-only mark counts, while the server still sets it.
 	ReadOnly []string `json:"read_only,omitzero"`
 }
@@ -55,6 +60,8 @@ type Rule struct {
 	Packages  []string `json:"packages,omitzero"`
 	Items     []string `json:"items,omitzero"`
 	Off       []string `json:"off,omitzero"`
+	// Env are values that are no secret, for the programs of what this rule names.
+	Env map[string]string `json:"env,omitzero"`
 }
 
 // Role limits what a caller gets from what the rules turn on.
@@ -68,8 +75,12 @@ type Role struct {
 // KindServer is the kind of a reference to an MCP server of a package.
 const KindServer = "server"
 
-// Ref names a package, "<package>@<marketplace>", or one item or server of it, ".../<kind>/<name>".
+// Ref names a package, "<package>@<marketplace>", one item or server of it, ".../<kind>/<name>", or a server that
+// a person added, "server/<name>".
 type Ref struct{ Package, Marketplace, Kind, Name string }
+
+// Own reports whether the reference names a server that a person added.
+func (r Ref) Own() bool { return r.Package == "" }
 
 // PackageRef is the reference without the item.
 func (r Ref) PackageRef() string { return r.Package + "@" + r.Marketplace }
@@ -77,6 +88,13 @@ func (r Ref) PackageRef() string { return r.Package + "@" + r.Marketplace }
 // ParseRef reads a reference. Kind and Name are empty for a package.
 func ParseRef(text string) (Ref, error) {
 	var ref Ref
+	if name, ok := strings.CutPrefix(text, store.OwnRef("")); ok {
+		ref.Kind, ref.Name = KindServer, name
+		if err := store.CheckOwnName(name); err != nil {
+			return ref, fmt.Errorf("%q: %w", text, err)
+		}
+		return ref, nil
+	}
 	head, rest, isItem := strings.Cut(text, "/")
 	var found bool
 	ref.Package, ref.Marketplace, found = strings.Cut(head, "@")
@@ -95,7 +113,8 @@ func ParseRef(text string) (Ref, error) {
 		}
 	}
 	if !valid {
-		return ref, fmt.Errorf("%q is not <package>@<marketplace> or <package>@<marketplace>/<kind>/<name>", text)
+		return ref, fmt.Errorf("%q is not <package>@<marketplace>, <package>@<marketplace>/<kind>/<name> or server/<name>",
+			text)
 	}
 	return ref, nil
 }
@@ -124,6 +143,7 @@ func (c Config) Validate() error {
 			checkRefs(key+".packages", rule.Packages, false, true),
 			checkRefs(key+".items", rule.Items, true, false),
 			checkRefs(key+".off", rule.Off, true, true),
+			checkEnv(key+".env", rule.Env),
 		); err != nil {
 			return err
 		}
@@ -143,6 +163,9 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
+	if err := checkOwnServers(c.OwnServers); err != nil {
+		return err
+	}
 	if err := checkServers(c.Servers); err != nil {
 		return err
 	}
@@ -160,14 +183,54 @@ func (c Config) Approved(ref, source string) []string {
 	return nil
 }
 
+// A declaration with bad content is listed as broken, so only what cannot be a declaration is refused here.
+func checkOwnServers(declared map[string]jsontext.Value) error {
+	seen := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(declared)) {
+		key := "own_servers." + name
+		if err := store.CheckOwnName(name); err != nil {
+			return fmt.Errorf("%q: %w", key, err)
+		}
+		if other, ok := seen[strings.ToLower(name)]; ok {
+			return fmt.Errorf("%q: %q has the same name in other letter case", key, other)
+		}
+		if declared[name].Kind() != '{' {
+			return fmt.Errorf("%q: the declaration is not an object", key)
+		}
+		seen[strings.ToLower(name)] = name
+	}
+	return nil
+}
+
+func checkEnv(key string, env map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		if err := secrets.CheckName(name); err != nil {
+			return fmt.Errorf("%q: %w", key, err)
+		}
+	}
+	return nil
+}
+
+// Declaration is the declaration of a server that a person added, in the form that does not depend on its layout.
+func (c Config) Declaration(name string) (jsontext.Value, error) {
+	declaration := c.OwnServers[name].Clone()
+	if err := declaration.Canonicalize(); err != nil {
+		return nil, fmt.Errorf("read the declaration of %q: %w", name, err)
+	}
+	return declaration, nil
+}
+
 func checkServers(servers map[string]Server) error {
 	for _, text := range slices.Sorted(maps.Keys(servers)) {
 		key := "servers." + text
-		if ref, err := ParseRef(text); err != nil || ref.Kind != KindServer {
-			return fmt.Errorf("%q: %q is not <package>@<marketplace>/server/<name>", key, text)
-		}
-		if servers[text].Source == "" {
+		ref, err := ParseRef(text)
+		switch {
+		case err != nil || ref.Kind != KindServer:
+			return fmt.Errorf("%q: %q is not <package>@<marketplace>/server/<name> or server/<name>", key, text)
+		case !ref.Own() && servers[text].Source == "":
 			return fmt.Errorf("%q is missing", key+".source")
+		case ref.Own() && servers[text].Source != "":
+			return fmt.Errorf("%q: a server that a person added has no source", key+".source")
 		}
 		seen := map[string]bool{}
 		for _, tool := range servers[text].ReadOnly {

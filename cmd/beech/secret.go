@@ -19,6 +19,7 @@ import (
 	"github.com/valksor/beech/internal/secrets"
 	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/upstream"
 )
 
 // variableForm is the form of a name that no definition gives.
@@ -57,9 +58,8 @@ func runSecret(ctx context.Context, args []string) error {
 	}
 	name, server := values[0], ""
 	if !scripts {
-		var found bool
-		if name, server, found = strings.Cut(name, ":"); !found || server == "" {
-			return fmt.Errorf("%q is not <package>:<server>: for the programs of a package, give --scripts", values[0])
+		if name, server, err = serverTarget(values[0]); err != nil {
+			return err
 		}
 	}
 	if args[0] == "remove" {
@@ -73,6 +73,50 @@ func runSecret(ctx context.Context, args []string) error {
 		date = *expires
 	}
 	return setSecret(ctx, name, server, values[1], date)
+}
+
+// serverTarget reads "<package>:<server>", or the name of a server that a person added, whose package is empty.
+func serverTarget(given string) (pkg, server string, err error) {
+	pkg, server, found := strings.Cut(given, ":")
+	if found && pkg != "" && server != "" {
+		return pkg, server, nil
+	}
+	refused := fmt.Errorf("%q is not <package>:<server> or the name of a server that you added: for the programs of a "+
+		"package, give --scripts", given)
+	if found {
+		return "", "", refused
+	}
+	home, err := store.Open()
+	if err != nil {
+		return "", "", err
+	}
+	settings, _, err := config.Read(home.Dir())
+	if err != nil {
+		return "", "", err
+	}
+	if _, ok := settings.OwnServers[given]; ok {
+		return "", given, nil
+	}
+	entries, err := secrets.Open(home, "").Entries()
+	if err != nil {
+		return "", "", err
+	}
+	if slices.ContainsFunc(entries, func(e secrets.Entry) bool { return e.Own() && e.Server == given }) {
+		return "", given, nil
+	}
+	return "", "", refused
+}
+
+func ownDefinition(settings config.Config, name string) (servers.Definition, error) {
+	if _, ok := settings.OwnServers[name]; !ok {
+		return servers.Definition{}, fmt.Errorf("no server that you added has the name %q: \"beech server list\" shows "+
+			"the servers", name)
+	}
+	declaration, err := settings.Declaration(name)
+	if err != nil {
+		return servers.Definition{}, err
+	}
+	return servers.ReadOwn(catalog.OwnComponent(name, declaration))
 }
 
 type installedPackage struct {
@@ -147,7 +191,8 @@ func definitionOf(found installedPackage, server string) (servers.Definition, er
 	return servers.Definition{}, fmt.Errorf("%s has no MCP server %q. Its servers: %s", found.key(), server, has)
 }
 
-// setSecret shows where the value goes, and then reads it. server is empty for the programs of the package.
+// setSecret shows where the value goes, and then reads it. server is empty for the programs of the package, and
+// name for a server that a person added.
 func setSecret(ctx context.Context, name, server, variable, expires string) error {
 	if err := requireTerminal(); err != nil {
 		return err
@@ -163,15 +208,23 @@ func setSecret(ctx context.Context, name, server, variable, expires string) erro
 	if err != nil {
 		return err
 	}
-	found, err := findPackage(home, name)
-	if err != nil {
-		return err
+	var found installedPackage
+	binding := secrets.Binding{Server: server, Variable: variable}
+	if name != "" {
+		if found, err = findPackage(home, name); err != nil {
+			return err
+		}
+		binding.Source, binding.Package = found.source, found.pkg.Name
 	}
-	binding := secrets.Binding{Source: found.source, Package: found.pkg.Name, Server: server, Variable: variable}
 	var definition servers.Definition
 	declared := false
 	if server != "" {
-		if definition, err = definitionOf(found, server); err != nil {
+		if name == "" {
+			definition, err = ownDefinition(settings, server)
+		} else {
+			definition, err = definitionOf(found, server)
+		}
+		if err != nil {
 			return err
 		}
 		binding.Origin = definition.Origin()
@@ -189,8 +242,13 @@ func setSecret(ctx context.Context, name, server, variable, expires string) erro
 	}
 
 	line(os.Stdout, "The value of %s goes to:", variable)
-	line(os.Stdout, "  source: %s", found.source)
-	line(os.Stdout, "  package: %s", found.key())
+	shownName := server
+	if name == "" {
+		shownName += " that you added"
+	} else {
+		line(os.Stdout, "  source: %s", found.source)
+		line(os.Stdout, "  package: %s", found.key())
+	}
 	switch {
 	case server == "":
 		line(os.Stdout, "  each program of this package that \"beech run\" starts")
@@ -199,9 +257,9 @@ func setSecret(ctx context.Context, name, server, variable, expires string) erro
 		for _, argument := range definition.Args {
 			words = append(words, catalog.ShellWord(argument))
 		}
-		line(os.Stdout, "  server: %s, started as: %s", server, strings.Join(words, " "))
+		line(os.Stdout, "  server: %s, started as: %s", shownName, strings.Join(words, " "))
 	default:
-		line(os.Stdout, "  server: %s, at %s", server, binding.Origin)
+		line(os.Stdout, "  server: %s, at %s", shownName, binding.Origin)
 		if definition.HeadersHelper != "" {
 			line(os.Stdout, "  and its headersHelper: %s", definition.HeadersHelper)
 		}
@@ -278,13 +336,24 @@ func removeSecret(ctx context.Context, name, server, variable string) error {
 
 func printValues(out io.Writer, entries []secrets.Entry) {
 	for _, entry := range entries {
-		line(out, "  stored value %s for %s, source %s", entry.Variable, holder(entry.Package, entry.Binding), entry.Source)
+		line(out, "  stored value %s for %s%s", entry.Variable, holder(entry.Package, entry.Binding), sourceText(entry.Binding))
 	}
+}
+
+func sourceText(binding secrets.Binding) string {
+	if binding.Own() {
+		return ""
+	}
+	return ", source " + binding.Source
 }
 
 // holder names the part of a package that gets a value.
 func holder(pkg string, binding secrets.Binding) string {
 	switch {
+	case binding.Own() && binding.Origin == "":
+		return "the server " + binding.Server + " that you added"
+	case binding.Own():
+		return "the server " + binding.Server + " that you added, at " + binding.Origin
 	case binding.Server == "":
 		return pkg + ", scripts"
 	case binding.Origin == "":
@@ -384,12 +453,13 @@ func listSecrets(out io.Writer, asJSON bool) error {
 	for _, err := range problems {
 		problem(err)
 	}
+	view := catalog.Resolve(callerFrom(nil))
 	sources, err := home.Sources()
 	problem(err)
 	for _, entry := range entries {
 		listed := listedValue{
 			Binding: entry.Binding, Marketplaces: []string{}, Set: entry.Set, Expires: entry.Expires,
-			Expired: entry.Expired(), Used: used(packages, entry.Binding),
+			Expired: entry.Expired(), Used: used(packages, settings, entry.Binding),
 		}
 		for _, market := range slices.Sorted(maps.Keys(sources)) {
 			if sources[market].Address == entry.Source {
@@ -398,9 +468,10 @@ func listSecrets(out io.Writer, asJSON bool) error {
 		}
 		list.Values = append(list.Values, listed)
 	}
-	missing, problems := missingValues(packages, entries)
-	list.Missing = append(list.Missing, missing...)
-	for _, err := range problems {
+	missing, problems := missingValues(packages, entries, view)
+	added, broken := addedMissing(view, entries)
+	list.Missing = append(append(list.Missing, missing...), added...)
+	for _, err := range append(problems, broken...) {
 		problem(err)
 	}
 	if asJSON {
@@ -425,7 +496,7 @@ func printSecrets(out io.Writer, list secretList) {
 		line(out, "stored:")
 	}
 	for _, value := range list.Values {
-		text := fmt.Sprintf("  %s for %s, source %s", value.Variable, holder(value.Package, value.Binding), value.Source)
+		text := fmt.Sprintf("  %s for %s%s", value.Variable, holder(value.Package, value.Binding), sourceText(value.Binding))
 		text += ": set " + value.Set.Format(time.DateOnly)
 		if value.Expires != "" {
 			text += ", expires " + value.Expires
@@ -451,12 +522,24 @@ func printMissingValues(out io.Writer, missing []missingValue) {
 		if how == "" {
 			how = "Beech does not fill this name, and no value can be stored for it"
 		}
+		if value.Package == "" {
+			line(out, "  %s for the server %s that you added: %s", value.Variable, value.Server, how)
+			continue
+		}
 		line(out, "  %s for %s, server %s: %s", value.Variable, value.Package, value.Server, how)
 	}
 }
 
-// used reports whether an active package still gets the value of the binding.
-func used(packages []installedPackage, binding secrets.Binding) bool {
+// used reports whether an active package or a server that a person added still gets the value of the binding.
+func used(packages []installedPackage, settings config.Config, binding secrets.Binding) bool {
+	reads := func(definition servers.Definition, err error) bool {
+		// reason: a server that cannot be read gets nothing, and the list of problems says why
+		return err == nil && definition.Origin() == binding.Origin &&
+			(definition.ReadsUndeclared() || slices.Contains(definition.Variables, binding.Variable))
+	}
+	if binding.Own() {
+		return reads(ownDefinition(settings, binding.Server))
+	}
 	return slices.ContainsFunc(packages, func(p installedPackage) bool {
 		if p.source != binding.Source || p.pkg.Name != binding.Package {
 			return false
@@ -464,15 +547,28 @@ func used(packages []installedPackage, binding secrets.Binding) bool {
 		if binding.Server == "" {
 			return true
 		}
-		definition, err := definitionOf(p, binding.Server)
-		// reason: a server that cannot be read gets nothing, and the list of problems says why
-		return err == nil && definition.Origin() == binding.Origin &&
-			(definition.ReadsUndeclared() || slices.Contains(definition.Variables, binding.Variable))
+		return reads(definitionOf(p, binding.Server))
 	})
 }
 
-// missingValues are the values that the servers of the packages need and that are not stored.
-func missingValues(packages []installedPackage, entries []secrets.Entry) (missing []missingValue, problems []error) {
+// missingOf is a missing value with the command that sets it. target is what the command names.
+func missingOf(pkg, server, target, variable string) missingValue {
+	value := missingValue{Package: pkg, Server: server, Variable: variable}
+	if secrets.CheckName(variable) == nil {
+		value.Command = "beech secret set " + catalog.ShellWord(target) + " " + catalog.ShellWord(variable)
+	}
+	return value
+}
+
+// missingValues are the values that the servers of the packages need, and that are neither stored nor given here by
+// a rule.
+func missingValues(packages []installedPackage, entries []secrets.Entry, view catalog.View) (
+	missing []missingValue, problems []error,
+) {
+	given := map[string]map[string]string{}
+	for _, server := range view.Servers {
+		given[server.Ref()] = server.Env
+	}
 	stored := map[secrets.Binding]bool{}
 	for _, entry := range entries {
 		stored[entry.Binding] = true
@@ -490,17 +586,30 @@ func missingValues(packages []installedPackage, entries []secrets.Entry) (missin
 			binding := secrets.Binding{
 				Source: p.source, Package: p.pkg.Name, Server: component.Name, Origin: definition.Origin(),
 			}
+			ruled := given[store.ServerRef(p.pkg.Name, p.market, component.Name)]
 			for _, name := range definition.Missing(func(name string) bool {
 				binding.Variable = name
-				return stored[binding]
+				_, ok := ruled[name]
+				return ok || stored[binding]
 			}) {
-				value := missingValue{Package: p.key(), Server: component.Name, Variable: name}
-				if secrets.CheckName(name) == nil {
-					value.Command = "beech secret set " + catalog.ShellWord(p.key()+":"+component.Name) + " " +
-						catalog.ShellWord(name)
-				}
-				missing = append(missing, value)
+				missing = append(missing, missingOf(p.key(), component.Name, p.key()+":"+component.Name, name))
 			}
+		}
+	}
+	return missing, problems
+}
+
+// addedMissing are the values that the servers that a person added need.
+func addedMissing(view catalog.View, entries []secrets.Entry) (missing []missingValue, problems []error) {
+	for _, server := range view.Servers {
+		if !server.Own() {
+			continue
+		}
+		if server.Broken != "" {
+			problems = append(problems, fmt.Errorf("%s: %s", server.Ref(), server.Broken))
+		}
+		for _, name := range upstream.Missing(server, entries) {
+			missing = append(missing, missingOf("", server.Name, server.Name, name))
 		}
 	}
 	return missing, problems
@@ -522,7 +631,7 @@ func printMissing(out io.Writer, home store.Store, market string) {
 		line(out, "problem: the missing values cannot be listed: %v", err)
 		return
 	}
-	missing, problems := missingValues(packagesOf(market, source, snapshot), entries)
+	missing, problems := missingValues(packagesOf(market, source, snapshot), entries, catalog.Resolve(callerFrom(nil)))
 	for _, err := range problems {
 		line(out, "problem: %v", err)
 	}

@@ -48,11 +48,14 @@ type target struct {
 	tool   string
 }
 
-// targets reads the name that Claude gives a tool of a package, or else "<server>__<tool>".
+// targets reads the name that Claude gives a tool of a server, or else "<server>__<tool>".
 func targets(servers []catalog.Server, name string) []target {
 	var found []target
 	for _, s := range servers {
 		prefix := "mcp__plugin_" + replaced(s.Package) + "_" + replaced(s.Declared) + "__"
+		if s.Own() {
+			prefix = "mcp__" + replaced(s.Name) + "__"
+		}
 		if tool, ok := strings.CutPrefix(name, prefix); ok && tool != "" {
 			found = append(found, target{s, tool})
 		}
@@ -308,6 +311,16 @@ func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp
 	return answered(view, result, err), nil
 }
 
+// writeDescription is the description of the tool that writes with a server.
+func writeDescription(server catalog.Server) string {
+	from := "of the package " + server.PackageName()
+	if server.Own() {
+		from = server.Of()
+	}
+	return fmt.Sprintf("Run a tool of the MCP server %s %s that can change something. Find its tools with search.",
+		server.Name, from)
+}
+
 // registerCalls lists call_read and one write_<server> tool for each server that the caller can call.
 func (s *session) registerCalls(view catalog.View) {
 	var refs []string
@@ -315,8 +328,7 @@ func (s *session) registerCalls(view catalog.View) {
 	for _, server := range offered(view) {
 		refs = append(refs, server.Ref())
 		if view.Write {
-			writers[writePrefix+server.Name] = fmt.Sprintf("Run a tool of the MCP server %s of the package %s that "+
-				"can change something. Find its tools with search.", server.Name, server.PackageName())
+			writers[writePrefix+server.Name] = writeDescription(server)
 		}
 	}
 	s.pool.Keep(refs)

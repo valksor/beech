@@ -116,9 +116,13 @@ func (f *found) toolMatch(server catalog.Server, tool *mcp.Tool, readOnly []stri
 
 // serverMatch says in its note what to do before its tools can be called. saved means that tools has a count.
 func serverMatch(server catalog.Server, entries []secrets.Entry, tools int, saved bool) match {
+	from := "of the package"
+	if server.Own() {
+		from = server.Of()
+	}
 	result := match{
 		Name: server.Name, Kind: kindServer, Package: server.PackageName(),
-		Description: fmt.Sprintf("MCP server %q of the package", server.Declared),
+		Description: fmt.Sprintf("MCP server %q %s", server.Declared, from),
 	}
 	if saved {
 		result.Tools = &tools
@@ -172,7 +176,7 @@ func (s *session) loadTool(ctx context.Context, view catalog.View, modes upstrea
 	}
 	name := toolName(server, tool.Name)
 	var text strings.Builder
-	fmt.Fprintf(&text, "Tool %s of the MCP server %q of %s.\n", name, server.Name, server.PackageName())
+	fmt.Fprintf(&text, "Tool %s of the MCP server %q %s.\n", name, server.Name, server.Of())
 	fmt.Fprintf(&text, "Call it with %s: {\"tool\": %q, \"arguments\": {...}}\n",
 		callWith(server, tool.Name, readOnly), name)
 	for _, part := range []struct {
@@ -222,8 +226,8 @@ func (s *session) loadServer(
 		return "", err
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "MCP server %q of %s: %s. load a tool for its schema.\n",
-		server.Name, server.PackageName(), plural(len(tools), kindTool))
+	fmt.Fprintf(&text, "MCP server %q %s: %s. load a tool for its schema.\n",
+		server.Name, server.Of(), plural(len(tools), kindTool))
 	for _, tool := range tools {
 		fmt.Fprintf(&text, "- %s (%s): %s\n", toolName(server, tool.Name),
 			callWith(server, tool.Name, readOnly), short(tool.Description, loadedLine))

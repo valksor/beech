@@ -510,17 +510,33 @@ func (s Store) RemoveSource(ctx context.Context, name string, seen Source) (err 
 func (s Store) DataDir(market, pkg string) string { return filepath.Join(s.dir, "data", market, pkg) }
 
 // RemoveData removes the data folder of one package.
-func (s Store) RemoveData(ctx context.Context, market, pkg string) (err error) {
+func (s Store) RemoveData(ctx context.Context, market, pkg string) error {
 	// An empty part would name more than one package.
 	if !pkgformat.ValidName(market) || !pkgformat.ValidName(pkg) {
 		return fmt.Errorf("%q is not a package", pkg+"@"+market)
 	}
+	return s.removeLocked(ctx, s.DataDir(market, pkg))
+}
+
+func (s Store) removeLocked(ctx context.Context, dir string) (err error) {
 	unlock, err := s.Lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
-	return removeAll(s.DataDir(market, pkg))
+	return removeAll(dir)
+}
+
+// ServerDir is the data folder of a server that a person added.
+func (s Store) ServerDir(name string) string { return filepath.Join(s.dir, "servers", name) }
+
+// RemoveServerData removes the data folder of a server that a person added.
+func (s Store) RemoveServerData(ctx context.Context, name string) error {
+	// Another text would name another folder.
+	if err := CheckOwnName(name); err != nil {
+		return err
+	}
+	return s.removeLocked(ctx, s.ServerDir(name))
 }
 
 func (s Store) marketDir(name string) string { return filepath.Join(s.dir, "store", name) }

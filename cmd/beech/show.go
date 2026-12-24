@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ type shown struct {
 	NotOffered    []shownItem `json:"not_offered"`
 	// Servers are the offered MCP servers, and those that a matching rule names.
 	Servers []shownServer `json:"servers"`
+	// Values are what the rules give the programs of packages and servers.
+	Values []shownValue `json:"values"`
 	// Profiles are the connected client profiles. They do not depend on the directory.
 	Profiles []connect.State `json:"profiles"`
 }
@@ -45,6 +48,15 @@ type shownServer struct {
 	Transport string   `json:"transport,omitempty"`
 	Missing   []string `json:"missing"`
 	Reason    string   `json:"reason,omitempty"`
+}
+
+type shownValue struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Rule  string `json:"rule"`
+	// Package is set for the programs of a package, and Server for a server.
+	Package string `json:"package,omitempty"`
+	Server  string `json:"server,omitempty"`
 }
 
 // runShow needs no terminal, because it changes no configuration.
@@ -81,6 +93,7 @@ func runShow(args []string) error {
 	view := catalog.Resolve(caller)
 	out := shownFrom(view)
 	addServers(&out, view)
+	addValues(&out, view)
 	addProfiles(&out, view.Home)
 	if *asJSON {
 		return printJSON(os.Stdout, out)
@@ -94,7 +107,8 @@ func shownFrom(view catalog.View) shown {
 		Directory: view.Directory, MainDirectory: view.MainDirectory, Role: view.Role,
 		Rules:    append([]string{}, view.Rules...),
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
-		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Profiles: []connect.State{},
+		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Values: []shownValue{},
+		Profiles: []connect.State{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -123,6 +137,36 @@ func addServers(out *shown, view catalog.View) {
 	}
 }
 
+// addValues lists the values for the packages and the servers that a matching rule names or that are offered.
+func addValues(out *shown, view catalog.View) {
+	add := func(env, from map[string]string, of shownValue) {
+		for _, name := range slices.Sorted(maps.Keys(env)) {
+			of.Name, of.Value, of.Rule = name, env[name], from[name]
+			out.Values = append(out.Values, of)
+		}
+	}
+	packages := map[string]bool{}
+	for _, item := range view.Items {
+		if item.Offered() || item.Matched {
+			packages[item.PackageName()] = true
+		}
+	}
+	for _, server := range view.Servers {
+		if (server.Offered() || server.Matched) && !server.Own() {
+			packages[server.PackageName()] = true
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(packages)) {
+		env, from := view.PackageValues(key)
+		add(env, from, shownValue{Package: key})
+	}
+	for _, server := range view.Servers {
+		if server.Offered() || server.Matched {
+			add(server.Env, server.EnvFrom, shownValue{Server: server.Name})
+		}
+	}
+}
+
 func addProfiles(out *shown, home string) {
 	if home == "" {
 		return
@@ -141,7 +185,7 @@ func addProfiles(out *shown, home string) {
 func printShownServers(out io.Writer, servers []shownServer) {
 	line(out, "servers:")
 	for _, server := range servers {
-		text := fmt.Sprintf("  %s (%s:%s", server.Name, server.Package, server.Server)
+		text := fmt.Sprintf("  %s (%s", server.Name, serverFrom(server.Package, server.Server))
 		if server.Transport != "" {
 			text += ", " + server.Transport
 		}
@@ -179,6 +223,16 @@ func printShown(out io.Writer, view shown) {
 		line(out, "  %s %s (%s): %s", item.Kind, item.Name, item.Package, item.Reason)
 	}
 	printShownServers(out, view.Servers)
+	if len(view.Values) > 0 {
+		line(out, "values from rules:")
+	}
+	for _, value := range view.Values {
+		target := "the programs of " + value.Package
+		if value.Server != "" {
+			target = "the server " + value.Server
+		}
+		line(out, "  %s=%s for %s, from the rule %s", value.Name, value.Value, target, value.Rule)
+	}
 	line(out, "profiles:")
 	for _, profile := range view.Profiles {
 		status := profile.Status

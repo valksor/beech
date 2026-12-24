@@ -25,6 +25,18 @@ const RunHeader = "Run a program of this package in your shell: "
 // runToolHint comes before RunHeader, so that the command stays the end of the line.
 const runToolHint = "If your shell is in a sandbox and the program must write, use the Beech tool run. "
 
+// serverNames says which names of tools the server tools take, or is empty without a server.
+func (v View) serverNames() string {
+	if !slices.ContainsFunc(v.Servers, Server.Offered) {
+		return ""
+	}
+	names := "mcp__plugin_..."
+	if slices.ContainsFunc(v.Servers, func(s Server) bool { return s.Own() && s.Offered() }) {
+		names += " and mcp__<server>__..."
+	}
+	return "The Beech tools call_read and write_<server> take the names " + names + " of this text.\n"
+}
+
 // Text is what an agent reads for an item: header lines, and the body with arguments and variables filled in.
 func (v View) Text(item Item, arguments string) (_ string, err error) {
 	root, err := os.OpenRoot(item.Root)
@@ -45,9 +57,7 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Folder of this %s: %s\n", item.Info.Kind, folder)
 	text.WriteString("Use the Beech tools search and load to reach other skills, commands and agents.\n")
-	if slices.ContainsFunc(v.Servers, Server.Offered) {
-		text.WriteString("The Beech tools call_read and write_<server> take the names mcp__plugin_... of this text.\n")
-	}
+	text.WriteString(v.serverNames())
 	run, err := v.runLine(item)
 	if err != nil {
 		return "", err

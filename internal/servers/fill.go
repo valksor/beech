@@ -254,6 +254,10 @@ func (d Definition) workingDir(declared string, folders Folders) (string, error)
 		return "", nil
 	case declared == "${CLAUDE_PROJECT_DIR}" && !portable:
 		return folders.Project, nil
+	case d.layout == layoutOwn && !filepath.IsAbs(declared):
+		return "", fmt.Errorf("the working directory %q is not an absolute folder or ${CLAUDE_PROJECT_DIR}", declared)
+	case d.layout == layoutOwn:
+		return declared, nil // a person wrote it
 	}
 	path := declared
 	if !filepath.IsAbs(path) {

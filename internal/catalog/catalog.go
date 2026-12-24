@@ -2,6 +2,7 @@
 package catalog
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -64,7 +65,7 @@ type View struct {
 	// Notes are for the person who configures. They can name what the role hides.
 	Notes []string
 	Items []Item
-	// Servers are the MCP servers of each installed package, by public name.
+	// Servers are the MCP servers of each installed package and those that a person added, by public name.
 	Servers []Server
 	// Write means that the role lets the caller run programs.
 	Write bool
@@ -73,7 +74,9 @@ type View struct {
 	// RuntimeProblems are wrong runtime links, and versions below their minimum.
 	RuntimeProblems []string
 
-	packages           map[string]installed
+	packages map[string]installed
+	// rules are the matching ones, so that a later one wins for a value.
+	rules              []config.Rule
 	roleGiven, runTool bool
 }
 
@@ -151,7 +154,8 @@ func Resolve(caller Caller) View {
 		}
 	}
 	r.apply(matching)
-	view.Notes = r.notes(matching, role)
+	view.rules = byDepth(matching)
+	view.Notes = r.notes(matching, role, settings.OwnServers)
 	for _, market := range slices.Sorted(maps.Keys(sources)) {
 		view.Notes = append(view.Notes, SourceNotes(market, sources[market])...)
 	}
@@ -194,7 +198,13 @@ func Resolve(caller Caller) View {
 		}
 	}
 	view.Servers = r.servers(order, home, view.Directory, refusal)
+	own := r.own(settings, kept, home, view.Directory, refusal)
 	nameServers(view.Servers, kept)
+	view.Servers = append(view.Servers, own...)
+	slices.SortFunc(view.Servers, func(a, b Server) int { return strings.Compare(a.Name, b.Name) })
+	for i := range view.Servers {
+		view.Servers[i].Env, view.Servers[i].EnvFrom = view.ServerValues(view.Servers[i])
+	}
 	qualify(view.Items)
 	slices.SortFunc(view.Items, func(a, b Item) int {
 		if byName := strings.Compare(a.Name, b.Name); byName != 0 {
@@ -364,7 +374,7 @@ func (r *resolution) dependsOn(key, target string) bool {
 }
 
 // notes reports what the items cannot show: references to nothing, and packages that are off.
-func (r *resolution) notes(rules []config.Rule, role config.Role) []string {
+func (r *resolution) notes(rules []config.Rule, role config.Role, own map[string]jsontext.Value) []string {
 	var notes []string
 	check := func(where string, refs []string) {
 		for _, text := range refs {
@@ -372,11 +382,9 @@ func (r *resolution) notes(rules []config.Rule, role config.Role) []string {
 			if err != nil {
 				continue // reason: the configuration was validated
 			}
-			pkg, ok := r.packages[ref.PackageRef()]
-			if ok && Has(pkg.pkg, ref) {
-				continue
+			if state := r.absent(ref, own); state != "" {
+				notes = append(notes, fmt.Sprintf("%s names %s, which %s", where, text, state))
 			}
-			notes = append(notes, fmt.Sprintf("%s names %s, which is not installed", where, text))
 		}
 	}
 	for _, rule := range rules {
@@ -401,6 +409,20 @@ func (r *resolution) notes(rules []config.Rule, role config.Role) []string {
 		}
 	}
 	return notes
+}
+
+// absent says why a reference names nothing, or is empty.
+func (r *resolution) absent(ref config.Ref, own map[string]jsontext.Value) string {
+	if ref.Own() {
+		if _, ok := own[ref.Name]; !ok {
+			return "you have not added"
+		}
+		return ""
+	}
+	if pkg, ok := r.packages[ref.PackageRef()]; ok && Has(pkg.pkg, ref) {
+		return ""
+	}
+	return "is not installed"
 }
 
 // Find returns the one item that the name means for this caller. kind can be empty.

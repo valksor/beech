@@ -211,8 +211,10 @@ func fingerprint(view catalog.View, server catalog.Server, modes Modes) (string,
 		Package             catalog.Package
 		Folders             servers.Folders
 		Values              []secrets.Entry
+		Env                 map[string]string
 		Modes               Modes
-	}{server.Source, server.Digest, view.ServerPackage(server), server.Folders, entries, modes}, json.Deterministic(true))
+	}{server.Source, server.Digest, view.ServerPackage(server), server.Folders, entries, server.Env, modes},
+		json.Deterministic(true))
 	if err != nil {
 		return "", fmt.Errorf("compare the connection of an MCP server: %w", err)
 	}

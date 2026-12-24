@@ -124,17 +124,18 @@ func dial(ctx context.Context, view catalog.View, server catalog.Server, with li
 	if err := s.readValues(ctx, view, home); err != nil {
 		return nil, s.fail(CredentialMissing, "has stored values that cannot be read: %v", err)
 	}
-	has := func(name string) bool {
-		_, ok := s.stored[name]
-		return ok
+	given := s.given()
+	lookup := func(name string) (string, bool) {
+		value, ok := given[name]
+		return value, ok
 	}
-	if missing := definition.Missing(has); len(missing) > 0 {
+	if missing := definition.Missing(func(name string) bool {
+		_, ok := given[name]
+		return ok
+	}); len(missing) > 0 {
 		return nil, MissingError(server, missing)
 	}
-	filled, err := definition.Fill(server.Folders, func(name string) (string, bool) {
-		value, ok := s.stored[name]
-		return value, ok
-	})
+	filled, err := definition.Fill(server.Folders, lookup)
 	if err != nil {
 		return nil, s.fail(Failed, "cannot be used: %v", err)
 	}
@@ -168,6 +169,16 @@ func (s *Session) startupLimit() time.Duration {
 		return limit
 	}
 	return defaultStartup
+}
+
+// given are the values that fill the declaration and that its programs get: a stored one wins over one of a rule.
+func (s *Session) given() map[string]string {
+	values := maps.Clone(s.server.Env)
+	if values == nil {
+		values = map[string]string{}
+	}
+	maps.Copy(values, s.stored)
+	return values
 }
 
 // readValues reads the stored values of the server, and their dates.
@@ -365,7 +376,7 @@ func (s *Session) List(ctx context.Context) ([]*mcp.Tool, error) {
 func (s *Session) start(view catalog.View, filled servers.Definition) error {
 	command, err := launch.PrepareServer(view, os.Environ(), launch.ServerProgram{
 		Package: view.ServerPackage(s.server), Command: append([]string{filled.Command}, filled.Args...),
-		Values: s.stored, Env: filled.Env, Dir: filled.Dir,
+		Values: s.given(), Env: filled.Env, Dir: filled.Dir,
 	})
 	if err == nil {
 		s.Warnings = append(s.Warnings, command.Warnings...)
@@ -388,10 +399,7 @@ func (s *Session) start(view catalog.View, filled servers.Definition) error {
 
 // helperHeaders runs the headersHelper of the definition. Nothing of its output is in an error.
 func (s *Session) helperHeaders(ctx context.Context, view catalog.View, filled servers.Definition) (http.Header, error) {
-	values := maps.Clone(s.stored)
-	if values == nil {
-		values = map[string]string{}
-	}
+	values := s.given()
 	values["CLAUDE_CODE_MCP_SERVER_NAME"], values["CLAUDE_CODE_MCP_SERVER_URL"] = s.server.Declared, filled.URL
 	command, err := launch.PrepareServer(view, os.Environ(), launch.ServerProgram{
 		Package: view.ServerPackage(s.server), Command: []string{shell, "-c", filled.HeadersHelper}, Values: values,

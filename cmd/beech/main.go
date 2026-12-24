@@ -37,12 +37,20 @@ const usage = `usage:
   beech run [--role <name>] [--project <directory>] <package> -- <command> [<argument>...]
                                               a program with the environment of a package
   beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
+  beech secret set <name> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <package> --scripts <VARIABLE> [--expires <YYYY-MM-DD>]
-                                              store a value for a server, or for the programs of a package
+                                              store a value for a server of a package, for one that you
+                                              added, or for the programs of a package
   beech secret list [--json]                  the stored and the missing values, without the values
   beech secret remove <package>:<server> <VARIABLE>
+  beech secret remove <name> <VARIABLE>
   beech secret remove <package> --scripts <VARIABLE>
-  beech server list [--json]                  the MCP servers of the packages, without contacting them
+  beech server add <name> --url <url> [--header "<Name>: <value>"]...
+  beech server add <name> [--env <NAME>=<value>]... -- <command> [<argument>...]
+  beech server add <name> --json <declaration>
+                                              add an MCP server that is in no package, or change it
+  beech server remove <name>                  remove a server that you added, with its values and data
+  beech server list [--json]                  the MCP servers, without contacting them
   beech server check <server> [--role <name>]
                                               connect to a server, and show and save its tools
   beech server approve <server>               check it, and approve the read-only marks of its tools
@@ -51,6 +59,7 @@ const usage = `usage:
   beech runtime remove <name>
   beech rule list [--json]                    the rules
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
+                 [--env <NAME>=<value>]...
   beech rule remove <name>
   beech role list [--json]                    the roles
   beech role set <name> (--all | [--package <p>]... [--item <i>]...) [--write]
@@ -58,8 +67,10 @@ const usage = `usage:
   beech show [<directory>] [--role <name>] [--json]
                                               what a caller gets there, and why not the rest
 
-<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server>/<name>, and <x> is <p> or <i>.
-<server> is the public name of a server, or <package>:<server>`
+<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server>/<name> or server/<name> for a server
+that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
+config.json is a plain file, so a secret does not belong in --env or --header: store it with "beech secret set",
+and write ${NAME} in the declaration of the server`
 
 func main() {
 	ctx, stop := context.Background(), context.CancelFunc(func() {})

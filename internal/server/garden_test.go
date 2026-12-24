@@ -192,7 +192,8 @@ type lab struct {
 	caller             catalog.Caller
 	// rule, roles and approvals are parts of config.json.
 	rule, roles string
-	approvals   map[string]string // the approved tools as JSON, by declared server name
+	own         string            // the members of "own_servers"
+	approvals   map[string]string // the approved tools as JSON, by declared server name, or "server/<name>"
 }
 
 // program is the declaration of a test server.
@@ -254,10 +255,12 @@ func oneServer(t *testing.T) *lab {
 func (l *lab) source() string {
 	l.t.Helper()
 	view := catalog.Resolve(l.caller)
-	if len(view.Servers) == 0 {
-		return "none"
+	for _, server := range view.Servers {
+		if !server.Own() {
+			return server.Source
+		}
 	}
-	return view.Servers[0].Source
+	return "none"
 }
 
 func (l *lab) configure() {
@@ -268,11 +271,16 @@ func (l *lab) configure() {
 	}
 	config := func(servers string) {
 		testrepo.Write(l.t, l.beech, map[string]string{"config.json": `{"version":1,"secret_store":"file",` +
-			`"rules":[{"name":"r","global":true,` + rule + `}],"roles":{` + l.roles + `},"servers":{` + servers + `}}`})
+			`"rules":[{"name":"r","global":true,` + rule + `}],"roles":{` + l.roles + `},"servers":{` + servers + `},` +
+			`"own_servers":{` + l.own + `}}`})
 	}
 	config("")
 	var approved []string
 	for name, tools := range l.approvals {
+		if strings.HasPrefix(name, "server/") {
+			approved = append(approved, fmt.Sprintf(`%q:{"read_only":%s}`, name, tools))
+			continue
+		}
 		approved = append(approved, fmt.Sprintf(`"beds@shed/server/%s":{"source":%q,"read_only":%s}`, name, l.source(), tools))
 	}
 	config(strings.Join(approved, ","))

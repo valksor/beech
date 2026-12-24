@@ -22,6 +22,13 @@ import (
 const runAsMain = "BEECH_TEST_MAIN"
 
 func TestMain(m *testing.M) {
+	// Before the other one, because a server can have BEECH_TEST_MAIN in its environment.
+	if len(os.Args) > 3 && os.Args[1] == ownMarker {
+		if err := serveOwn(os.Args[2], os.Args[3], os.Args[4:]); err != nil {
+			panic(err)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv(runAsMain) != "" {
 		main()
 		os.Exit(0)

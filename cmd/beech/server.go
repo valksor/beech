@@ -30,6 +30,10 @@ func runServer(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("unknown command\n" + usage)
 	}
+	// Its words after "--" belong to the server, so it reads them itself.
+	if args[0] == "add" {
+		return addServer(ctx, args[1:])
+	}
 	flags := flag.NewFlagSet("server "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var asJSON bool
@@ -44,7 +48,7 @@ func runServer(ctx context.Context, args []string) error {
 			role = &value
 			return nil
 		})
-	case "approve":
+	case "approve", "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
 	}
@@ -60,6 +64,8 @@ func runServer(ctx context.Context, args []string) error {
 		return listServers(os.Stdout, asJSON)
 	case "check":
 		return checkServer(ctx, values[0], role)
+	case "remove":
+		return removeServer(ctx, values[0])
 	}
 	return approveServer(ctx, values[0])
 }
@@ -139,14 +145,14 @@ func printServers(out io.Writer, list serverList) {
 		line(out, "problem: %s", problem)
 	}
 	if len(list.Servers) == 0 {
-		line(out, "No installed package has an MCP server.")
+		line(out, "No installed package has an MCP server, and you added none.")
 	}
 	for _, server := range list.Servers {
 		transport := ""
 		if server.Transport != "" {
 			transport = ", " + server.Transport
 		}
-		line(out, "%s (%s:%s%s)", server.Name, server.Package, server.Server, transport)
+		line(out, "%s (%s%s)", server.Name, serverFrom(server.Package, server.Server), transport)
 		if server.Problem != "" {
 			line(out, "  problem: %s", server.Problem)
 		}
@@ -197,7 +203,7 @@ func report(
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(view.Home)
 	approved := settings.Approved(server.Ref(), server.Source)
-	line(out, "server %s (%s:%s)", server.Name, server.PackageName(), server.Declared)
+	line(out, "server %s (%s)", server.Name, serverFrom(server.PackageName(), server.Declared))
 	line(out, "  says that it is %s, version %s", session.Name, session.Version)
 	for _, warning := range session.Warnings {
 		line(out, "problem: %s", warning)
@@ -221,6 +227,14 @@ func report(
 		printStderr(out, session.Stderr())
 	}
 	return tools, err
+}
+
+// serverFrom says in a line where a server is from. pkg is empty for one that a person added.
+func serverFrom(pkg, declared string) string {
+	if pkg == "" {
+		return "that you added"
+	}
+	return pkg + ":" + declared
 }
 
 func printStderr(out io.Writer, text string) {
@@ -279,7 +293,7 @@ func approveServer(ctx context.Context, name string) error {
 		if exists {
 			result.old = old
 		}
-		result.note = fmt.Sprintf("New read-only marks: %s. Lost ones: %s.", named(waiting), named(lost))
+		result.notes = []string{fmt.Sprintf("New read-only marks: %s. Lost ones: %s.", named(waiting), named(lost))}
 		next := config.Server{
 			Source: server.Source, ReadOnly: slices.Compact(slices.Sorted(slices.Values(append(counted, waiting...)))),
 		}

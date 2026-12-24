@@ -76,6 +76,14 @@ func TestBrokenFile(t *testing.T) {
 			"profiles[0].role"},
 		"an unknown profile key": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","hook":true}]}`,
 			"hook"},
+		"a bad name of an own server": {`{"version":1,"own_servers":{"a.b":{"command":"x"}}}`, "own_servers.a.b"},
+		"own servers in another case": {`{"version":1,"own_servers":{"A":{"command":"x"},"a":{"command":"x"}}}`,
+			"own_servers."},
+		"a declaration as a text": {`{"version":1,"own_servers":{"a":"x"}}`, "own_servers.a"},
+		"a refused value name": {`{"version":1,"rules":[{"name":"a","global":true,"env":{"PATH":"/x"}}]}`,
+			"rules[0].env"},
+		"a value that is no text":   {`{"version":1,"rules":[{"name":"a","global":true,"env":{"A":1}}]}`, "env"},
+		"a source of an own server": {`{"version":1,"servers":{"server/a":{"source":"x"}}}`, "server/a"},
 	}
 	check := func(how, wantCopy string, want Config) {
 		t.Helper()

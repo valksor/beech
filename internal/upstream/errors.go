@@ -53,7 +53,7 @@ func Gone(err error) bool {
 }
 
 func newError(server catalog.Server, kind Kind, format string, args ...any) *Error {
-	return &Error{Kind: kind, message: fmt.Sprintf("the MCP server %q of %s ", server.Name, server.PackageName()) +
+	return &Error{Kind: kind, message: fmt.Sprintf("the MCP server %q %s ", server.Name, server.Of()) +
 		fmt.Sprintf(format, args...)}
 }
 
@@ -63,11 +63,14 @@ func (s *Session) fail(kind Kind, format string, args ...any) *Error {
 
 // setCommand is the command that stores one value of a server.
 func setCommand(server catalog.Server, variable string) string {
-	return "beech secret set " + catalog.ShellWord(server.PackageName()+":"+server.Declared) + " " +
-		catalog.ShellWord(variable)
+	target := server.PackageName() + ":" + server.Declared
+	if server.Own() {
+		target = server.Name
+	}
+	return "beech secret set " + catalog.ShellWord(target) + " " + catalog.ShellWord(variable)
 }
 
-// Missing are the variables of a server that have no stored value and no default.
+// Missing are the variables of a server that have no stored value, no value of a rule and no default.
 func Missing(server catalog.Server, entries []secrets.Entry) []string {
 	if server.Broken != "" {
 		return nil
@@ -75,6 +78,9 @@ func Missing(server catalog.Server, entries []secrets.Entry) []string {
 	binding := bindingOf(server)
 	return server.Definition.Missing(func(name string) bool {
 		binding.Variable = name
+		if _, ok := server.Env[name]; ok {
+			return true
+		}
 		return slices.ContainsFunc(entries, func(e secrets.Entry) bool { return e.Binding == binding })
 	})
 }

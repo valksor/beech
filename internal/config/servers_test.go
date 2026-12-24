@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json/jsontext"
 	"slices"
 	"testing"
 )
@@ -49,5 +50,37 @@ func TestServerReferences(t *testing.T) {
 	}
 	if len(valid.Servers) != 2 || !slices.Equal(valid.Rules[0].Items, []string{ref}) {
 		t.Errorf("%+v", valid)
+	}
+}
+
+func TestOwnServers(t *testing.T) {
+	ref, err := ParseRef("server/garden")
+	if err != nil || !ref.Own() || ref.Kind != KindServer || ref.Name != "garden" {
+		t.Errorf("%v %+v", err, ref)
+	}
+	for _, text := range []string{"server/", "server/a.b", "server/a/b", "server/a__b", "servers/a"} {
+		if _, err := ParseRef(text); err == nil {
+			t.Errorf("%q must be refused", text)
+		}
+	}
+	valid := Config{
+		Version:    1,
+		OwnServers: map[string]jsontext.Value{"garden": []byte(`{ "command":"x", "args":["a"] }`), "bent": []byte(`{}`)},
+		Rules: []Rule{{
+			Name: "r", Global: true, Items: []string{"server/garden"}, Off: []string{"server/bent"},
+			Env: map[string]string{"ZONE": "7", "EMPTY": ""},
+		}},
+		Roles:   map[string]Role{"x": {Items: []string{"server/garden"}}},
+		Servers: map[string]Server{"server/garden": {ReadOnly: []string{"report"}}},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// The same declaration in another writing is the same text.
+	if got, err := valid.Declaration("garden"); err != nil || string(got) != `{"args":["a"],"command":"x"}` {
+		t.Errorf("%v %s", err, got)
+	}
+	if got := valid.Approved("server/garden", ""); !slices.Equal(got, []string{"report"}) {
+		t.Errorf("%v", got)
 	}
 }

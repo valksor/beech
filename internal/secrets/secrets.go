@@ -29,13 +29,24 @@ const (
 
 // Binding is who gets a value. Nothing else gets it.
 type Binding struct {
-	// Source is the address of the source of the package.
+	// Source is the address of the source of the package. It and Package are empty for a server that a person added.
 	Source  string `json:"source"`
 	Package string `json:"package"`
 	// Server is empty for the scripts of the package, and Origin too, as for a stdio server.
 	Server   string `json:"server,omitempty"`
 	Origin   string `json:"origin,omitempty"`
 	Variable string `json:"variable"`
+}
+
+// Own reports whether the value is for a server that a person added.
+func (b Binding) Own() bool { return b.Package == "" }
+
+// whole reports that the binding names a package with its source, or a server that a person added.
+func (b Binding) whole() bool {
+	if b.Own() {
+		return b.Source == "" && b.Server != ""
+	}
+	return b.Source != ""
 }
 
 // Entry is one stored value. It has Value in the plain file store, and Sealed with the keychain.
@@ -101,7 +112,7 @@ func (s Store) Entries() ([]Entry, error) {
 	}
 	seen := map[Binding]bool{}
 	for i, entry := range read.Values {
-		if entry.Source == "" || entry.Package == "" || CheckName(entry.Variable) != nil ||
+		if !entry.whole() || CheckName(entry.Variable) != nil ||
 			(entry.Value == nil) == (entry.Sealed == nil) || seen[entry.Binding] {
 			return nil, fmt.Errorf("%s: entry %d is incomplete, has a refused name, or is there twice", file, i)
 		}

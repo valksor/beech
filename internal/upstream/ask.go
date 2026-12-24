@@ -52,8 +52,8 @@ func (s *Session) checked(asked *mcp.ElicitParams) (*mcp.ElicitParams, error) {
 	}
 	shown := *asked
 	shown.Mode = mode
-	shown.Message = fmt.Sprintf("Question of the MCP server %q of %s, not of Beech:\n%s",
-		s.server.Name, s.server.PackageName(), asked.Message)
+	shown.Message = fmt.Sprintf("Question of the MCP server %q %s, not of Beech:\n%s",
+		s.server.Name, s.server.Of(), asked.Message)
 	return &shown, nil
 }
 

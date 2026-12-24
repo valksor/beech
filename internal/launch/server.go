@@ -15,11 +15,14 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
 )
 
 // stderrKept is more than a person sees, so that a value to redact is not cut in two.
 const stderrKept = 16 << 10
+
+var errRelativeProgram = errors.New("the program is a relative path, and a server that you added has no folder for it")
 
 // ownVariables are the folders that a declared environment cannot replace.
 var ownVariables = []string{
@@ -31,16 +34,23 @@ type ServerProgram struct {
 	Package catalog.Package
 	// Command is the program and its arguments. A relative path starts at the package folder.
 	Command []string
-	// Values are what a person stored, and Env is what the definition declares. Env wins, as it is often made of them.
+	// Values are those of the rules and the stored ones, and Env is what the definition declares. Env wins, as it is
+	// often made of them.
 	Values, Env map[string]string
 	// Dir is the declared working folder.
 	Dir string
 }
 
-// PrepareServer checks nothing of the caller, because "server check" also starts what no rule gives.
+// PrepareServer checks nothing of the caller, because "server check" also starts what no rule gives. A server that a
+// person added has a package with only a data folder.
 func PrepareServer(view catalog.View, client []string, program ServerProgram) (Command, error) {
 	if len(program.Command) == 0 || program.Command[0] == "" {
 		return Command{}, errors.New("the command is empty")
+	}
+	own := program.Package.Root == ""
+	if own && servers.RelativeProgram(program.Command[0]) {
+		// The command is filled in, so it is not named.
+		return Command{}, errRelativeProgram
 	}
 	client = trustedPath(client, view.Directory, view.MainDirectory)
 	env, paths, identity, err := environment(view, program.Package, client)
@@ -54,7 +64,7 @@ func PrepareServer(view catalog.View, client []string, program ServerProgram) (C
 		// Programs such as npx, uvx and bun run what a file of their working folder names. An agent can write that
 		// file in the project, so only a program of the package starts there.
 		result.Dir = paths.Data
-		if _, notOfPackage := programOf(program.Package, program.Command); notOfPackage == nil {
+		if _, notOfPackage := programOf(program.Package, program.Command); !own && notOfPackage == nil {
 			result.Dir = view.Directory
 		}
 	}

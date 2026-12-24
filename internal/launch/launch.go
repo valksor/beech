@@ -55,7 +55,11 @@ func Environment(client []string, paths Paths) ([]string, error) {
 		result = append(result, name+"="+values[name])
 	}
 
-	path := []string{paths.Runtimes, filepath.Join(paths.Root, "bin")}
+	path := []string{paths.Runtimes}
+	// A server that a person added has no package, and "bin" alone would be looked up in the project.
+	if paths.Root != "" {
+		path = append(path, filepath.Join(paths.Root, "bin"))
+	}
 	for _, root := range paths.Requires {
 		path = append(path, filepath.Join(root, "bin"))
 	}
@@ -75,12 +79,17 @@ func Environment(client []string, paths Paths) ([]string, error) {
 			path = append(path, system)
 		}
 	}
-	return append(result,
+	result = append(result,
 		"PATH="+strings.Join(path, string(filepath.ListSeparator)),
-		"CLAUDE_PLUGIN_ROOT="+paths.Root,
-		"CLAUDE_PLUGIN_DATA="+paths.Data,
 		"CLAUDE_PROJECT_DIR="+paths.Project,
 		"CLAUDE_CONFIG_DIR="+paths.Config,
+	)
+	if paths.Root == "" {
+		return result, nil
+	}
+	return append(result,
+		"CLAUDE_PLUGIN_ROOT="+paths.Root,
+		"CLAUDE_PLUGIN_DATA="+paths.Data,
 		// Codex and the Agent Plugins format give the same two folders these names.
 		"PLUGIN_ROOT="+paths.Root,
 		"PLUGIN_DATA="+paths.Data,
@@ -113,7 +122,7 @@ type Command struct {
 }
 
 // Prepare builds the start of a command, if the caller may run programs of the package. client is its environment.
-// A program of the package also gets the values that are stored for its scripts.
+// A program of the package also gets the values that are stored for its scripts, and those of the rules.
 func Prepare(ctx context.Context, view catalog.View, name string, command, client []string) (Command, error) {
 	if len(command) == 0 || command[0] == "" {
 		return Command{}, errors.New("the command is empty")

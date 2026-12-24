@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 )
 
@@ -23,21 +24,40 @@ func (s Store) DataFolders(market string) ([]DataFolder, error) {
 	var result []DataFolder
 	var failed []error
 	for _, name := range names {
-		folder := DataFolder{Package: name, Path: filepath.Join(dir, name)}
-		err := filepath.WalkDir(folder.Path, func(_ string, found fs.DirEntry, err error) error {
-			if err != nil || !found.Type().IsRegular() {
-				return err
-			}
-			info, err := found.Info()
-			if err == nil {
-				folder.Size += info.Size()
-			}
-			return err
-		})
-		if err != nil {
-			failed = append(failed, fmt.Errorf("measure %s: %w", folder.Path, err))
-		}
+		folder, err := measure(name, filepath.Join(dir, name))
+		failed = append(failed, err)
 		result = append(result, folder)
 	}
 	return result, errors.Join(failed...)
+}
+
+// ServerData lists the data folder of a server that a person added, if there is one.
+func (s Store) ServerData(name string) ([]DataFolder, error) {
+	if err := CheckOwnName(name); err != nil {
+		return nil, err
+	}
+	dir := s.ServerDir(name)
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	folder, err := measure("", dir)
+	return []DataFolder{folder}, err
+}
+
+func measure(pkg, dir string) (DataFolder, error) {
+	folder := DataFolder{Package: pkg, Path: dir}
+	err := filepath.WalkDir(folder.Path, func(_ string, found fs.DirEntry, err error) error {
+		if err != nil || !found.Type().IsRegular() {
+			return err
+		}
+		info, err := found.Info()
+		if err == nil {
+			folder.Size += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		err = fmt.Errorf("measure %s: %w", folder.Path, err)
+	}
+	return folder, err
 }

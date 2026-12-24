@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -23,6 +24,8 @@ type Package struct {
 	Requires []string
 	// Snapshots are the snapshot folders that hold these copies.
 	Snapshots []string
+	// Env are the values that rules give its programs, and EnvFrom names the rule of each.
+	Env, EnvFrom map[string]string
 }
 
 // Package returns the one package that the name means, if the caller may run its programs.
@@ -37,7 +40,7 @@ func (v View) Package(name string) (Package, error) {
 		}
 	}
 	for _, s := range v.Servers {
-		if s.Allowed && (name == s.Package || name == s.PackageName()) {
+		if s.Allowed && !s.Own() && (name == s.Package || name == s.PackageName()) {
 			found[s.PackageName()] = Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data}
 		}
 	}
@@ -49,11 +52,22 @@ func (v View) Package(name string) (Package, error) {
 	default:
 		return Package{}, fmt.Errorf("%q fits more than one package: %s. Give the full name", name, strings.Join(keys, ", "))
 	}
-	return v.complete(keys[0], found[keys[0]]), nil
+	result := v.complete(keys[0], found[keys[0]])
+	result.Env, result.EnvFrom = v.PackageValues(keys[0])
+	return result, nil
 }
 
-// ServerPackage is the package of a server, with what its programs need. It checks nothing of the caller.
+// PackageValues are what the rules give the programs of a package: those that name it or one of its items.
+func (v View) PackageValues(key string) (env, from map[string]string) {
+	return v.values(func(ref config.Ref) bool { return ref.PackageRef() == key })
+}
+
+// ServerPackage is the package of a server, with what its programs need. It checks nothing of the caller. A server
+// that a person added has only its data folder.
 func (v View) ServerPackage(s Server) Package {
+	if s.Own() {
+		return Package{Data: s.Folders.Data}
+	}
 	return v.complete(s.PackageName(), Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data})
 }
 

@@ -265,6 +265,7 @@ func TestShow(t *testing.T) {
       "missing": []
     }
   ],
+  "values": [],
   "profiles": []
 }
 `, "DIR", dir)

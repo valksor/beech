@@ -22,7 +22,8 @@ import (
 type change struct {
 	title    string
 	old, new any
-	note     string
+	// notes are lines that a person reads before the question.
+	notes []string
 }
 
 // repeated collects each value of a flag that can be given more than once.
@@ -41,6 +42,7 @@ func runRule(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	var rule config.Rule
 	var dir string
+	var env []string
 	var asJSON bool
 	want := 1
 	switch args[0] {
@@ -53,6 +55,7 @@ func runRule(ctx context.Context, args []string) error {
 		repeated(flags, "package", &rule.Packages)
 		repeated(flags, "item", &rule.Items)
 		repeated(flags, "off", &rule.Off)
+		repeated(flags, "env", &env)
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -65,6 +68,9 @@ func runRule(ctx context.Context, args []string) error {
 		return listRules(os.Stdout, asJSON)
 	}
 	rule.Name = values[0]
+	if rule.Env, err = pairs("--env", "=", env, nil); err != nil {
+		return err
+	}
 	if dir != "" {
 		if rule.Directory, err = filepath.Abs(dir); err != nil {
 			return fmt.Errorf("make %s absolute: %w", dir, err)
@@ -138,7 +144,7 @@ func runRole(ctx context.Context, args []string) error {
 		case exists:
 			delete(settings.Roles, name)
 			if name == scope.DefaultRole {
-				result.note = "Without a default role, a caller with no role gets all that the rules allow."
+				result.notes = []string{"Without a default role, a caller with no role gets all that the rules allow."}
 			}
 		default:
 			return result, fmt.Errorf("no role has the name %q: \"beech role list\" shows the names", name)
@@ -197,8 +203,8 @@ func apply(
 		}
 		line(os.Stdout, "  %s: %s", side.label, text)
 	}
-	if edited.note != "" {
-		line(os.Stdout, "%s", edited.note)
+	for _, note := range edited.notes {
+		line(os.Stdout, "%s", note)
 	}
 	if err := confirm(ctx, "Type yes to make this change: "); err != nil {
 		return err
@@ -241,8 +247,12 @@ func listRules(out io.Writer, asJSON bool) error {
 		if rule.Global {
 			where = "everywhere"
 		}
-		line(out, "%s  %s%s%s%s", rule.Name, where,
-			listText("packages", rule.Packages), listText("items", rule.Items), listText("off", rule.Off))
+		var env []string
+		for _, name := range slices.Sorted(maps.Keys(rule.Env)) {
+			env = append(env, name+"="+rule.Env[name])
+		}
+		line(out, "%s  %s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
+			listText("items", rule.Items), listText("off", rule.Off), listText("env", env))
 	}
 	return nil
 }

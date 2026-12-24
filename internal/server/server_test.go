@@ -654,6 +654,29 @@ func TestNarrowedRoleWhileRunning(t *testing.T) {
 	}
 }
 
+// A call sees a change before the watcher does. The watcher must also see that the change is taken back.
+func TestAChangeThatIsTakenBackBeforeTheWatcherLooks(t *testing.T) {
+	beech, dir := garden(t)
+	old := watchInterval
+	watchInterval = time.Second
+	t.Cleanup(func() { watchInterval = old })
+	send := serve(t, catalog.Caller{Dir: dir, Role: "helper"})
+	listen(t, send)
+	before := send.description()
+
+	gardenConfig(t, beech, dir, `"roles":{"helper":{"items":["seeds@garden/command/harvest"]}}`)
+	if got := send.search(""); !slices.Equal(got, []string{"seeds:harvest"}) {
+		t.Fatalf("the next search: %v", got)
+	}
+	send.await(toolsChanged, promptsChanged)
+	send.seen = nil
+	gardenConfig(t, beech, dir, roles)
+	send.await(toolsChanged, promptsChanged)
+	if got := send.description(); got != before {
+		t.Errorf("description: %s", got)
+	}
+}
+
 // repository makes a repository with one commit and a linked worktree of it.
 func repository(t *testing.T, main, worktree string) {
 	t.Helper()

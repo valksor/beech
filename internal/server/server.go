@@ -73,8 +73,10 @@ type session struct {
 	description string
 	prompts     map[string]prompt
 	runListed   bool
-	// lock is for register, which the watcher and the calls run.
+	// lock is for resolve, which the watcher and the calls run.
 	lock sync.Mutex
+	// seen is what the listed tools and prompts were made from.
+	seen files
 	pool *upstream.Pool
 	// reading means that call_read is listed, and writers has the description of each write_<server> tool.
 	reading bool
@@ -106,12 +108,12 @@ func (i input) Read(p []byte) (int, error) {
 // It contacts nothing and waits for nothing at startup, and a broken file is a problem in the answers of the tools.
 func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.WriteCloser) error {
 	started := time.Now()
-	// Read before the view, so that a change between the two is seen at the next look.
-	seen := watched(caller)
-	view := catalog.Resolve(caller)
 	ending, end := context.WithCancel(ctx)
 	defer end()
 	s := &session{caller: caller, prompts: map[string]prompt{}, held: map[string]*held{}, ending: ending}
+	// Read before the view, so that a change between the two is seen at the next look.
+	s.seen = watched(caller)
+	view := catalog.Resolve(caller)
 	// A server that changed its tools changes the count in the catalog.
 	s.pool = upstream.NewPool(upstream.Events{ListChanged: func() { s.look() }, Completed: s.completed})
 	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, &mcp.ServerOptions{
@@ -149,10 +151,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if now := watched(caller); now != seen {
-					seen = now
-					s.look()
-				}
+				s.watch()
 			}
 		}
 	}()
@@ -183,6 +182,22 @@ func (s *session) endCalls(next mcp.MethodHandler) mcp.MethodHandler {
 func (s *session) look() catalog.View {
 	s.lock.Lock()
 	defer s.lock.Unlock()
+	return s.resolve()
+}
+
+// watch looks if something changed since the last look. A call also looks, so what it saw counts too: else a change
+// that is taken back before the next tick would leave the lists of the call.
+func (s *session) watch() {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if watched(s.caller) != s.seen {
+		s.resolve()
+	}
+}
+
+// resolve needs the lock.
+func (s *session) resolve() catalog.View {
+	s.seen = watched(s.caller) // before the view, as in Run
 	view := catalog.Resolve(s.caller)
 	s.register(view)
 	return view

@@ -76,7 +76,9 @@ func describeWith(view catalog.View, servers []entry, width int) (string, int) {
 		counts[label][item.Info.Kind]++
 	}
 	for _, server := range offered(view) {
-		labels = append(labels, server.Package)
+		if !server.Own() {
+			labels = append(labels, server.Package)
+		}
 	}
 	total += len(servers)
 	if total == 0 {

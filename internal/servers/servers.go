@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +22,9 @@ const (
 	HTTP  = "http"
 	SSE   = "sse"
 )
+
+// layoutOwn marks the declaration of a server that a person added. It is read as in the Claude layout.
+const layoutOwn = "own"
 
 // maxSeconds keeps a declared time limit inside what a duration holds.
 const maxSeconds = 1e9
@@ -50,6 +55,37 @@ type Definition struct {
 	Unread []string
 
 	layout string
+}
+
+// packageName finds a name that only a package has a value for.
+var packageName = regexp.MustCompile(`\b(CLAUDE_)?PLUGIN_(ROOT|DATA)\b`)
+
+// ReadOwn reads the declaration of a server that a person added. It has no package folder, so it names none, and it
+// has no folder that a relative path could start at.
+func ReadOwn(component pkgformat.Component) (Definition, error) {
+	fail := func(format string, args ...any) (Definition, error) {
+		return Definition{}, fmt.Errorf("the MCP server %q: "+format, append([]any{component.Name}, args...)...)
+	}
+	if found := packageName.Find(component.Declaration); found != nil {
+		return fail("%s is for packages, and a server that you added has no package folder", found)
+	}
+	d, err := Read(component, layoutOwn)
+	switch {
+	case err != nil:
+		return Definition{}, err
+	case !strings.Contains(d.Command, "${") && RelativeProgram(d.Command):
+		return fail("the program %q is a relative path: give an absolute path, or a name that is looked up", d.Command)
+	}
+	// An unfilled folder stays as text, so only the project can stand for an absolute one.
+	if _, err := d.workingDir(d.Dir, Folders{}); err != nil {
+		return fail("%w", err)
+	}
+	return d, nil
+}
+
+// RelativeProgram reports a command that is a path, and not an absolute one.
+func RelativeProgram(command string) bool {
+	return strings.Contains(command, "/") && !filepath.IsAbs(command)
 }
 
 // Read turns the declaration of a component of the kind "mcp-server" into a definition.

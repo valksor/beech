@@ -15,8 +15,8 @@ import (
 	"github.com/valksor/beech/internal/store"
 )
 
-// scriptValues are the stored values for a program of the package, and the program as it was checked. Any other
-// command gets none, and the store is not read for it.
+// scriptValues are the values of the rules and the stored ones for a program of the package, and the program as it
+// was checked. Any other command gets none, and the store is not read for it.
 func scriptValues(
 	ctx context.Context, home string, pkg catalog.Package, command []string,
 ) ([]string, map[string]string, error) {
@@ -44,7 +44,12 @@ func scriptValues(
 		return nil, nil, fmt.Errorf("the program did not start, because the stored values of %s cannot be read: %w",
 			pkg.Name, err)
 	}
-	return checked, values, nil
+	given := maps.Clone(pkg.Env)
+	if given == nil {
+		given = map[string]string{}
+	}
+	maps.Copy(given, values) // a stored value wins
+	return checked, given, nil
 }
 
 // fromWorkingDir makes the word that names a file absolute. programOf reads a relative one from the package, and
