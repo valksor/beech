@@ -90,6 +90,9 @@ type View struct {
 	// rules are the matching ones, so that a later one wins for a value.
 	rules              []config.Rule
 	roleGiven, runTool bool
+	// grants are those of config.json, and blind says why the sandbox rules are not known.
+	grants map[string]config.Grant
+	blind  string
 	// resolved is what the rules give, and role is nil when the caller has no usable role.
 	resolved *resolution
 	role     *config.Role
@@ -191,7 +194,11 @@ func Resolve(caller Caller) View {
 		r.off[ref] = bySession
 	}
 	r.apply(matching)
-	view.rules = byDepth(matching)
+	view.rules, view.grants = byDepth(matching), settings.Grants
+	// Version 0 is a config.json that cannot be read and has no valid copy.
+	if settings.Version == 0 || location.Dir == "" {
+		view.blind = "Beech cannot tell which sandbox rules apply here: run \"beech show\""
+	}
 	view.Notes = r.notes(matching, role, settings.OwnServers)
 	for _, market := range slices.Sorted(maps.Keys(sources)) {
 		view.Notes = append(view.Notes, SourceNotes(market, sources[market])...)
@@ -450,8 +457,10 @@ func (r *resolution) notes(rules []config.Rule, role config.Role, own map[string
 		}
 	}
 	for _, rule := range rules {
-		check(fmt.Sprintf("the rule %q", rule.Name),
-			slices.Concat(rule.Packages, rule.Items, rule.Off, rule.RequiredHooks()))
+		check(fmt.Sprintf("the rule %q", rule.Name), slices.Concat(rule.Packages, rule.Items, rule.Off,
+			rule.RequiredHooks(), slices.DeleteFunc(slices.Clone(rule.Sandbox), func(text string) bool {
+				return text == config.EachPackage
+			})))
 		notes = append(notes, r.requiredNotes(rule)...)
 	}
 	check("the role", slices.Concat(role.Packages, role.Items))

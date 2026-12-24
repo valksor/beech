@@ -1,0 +1,75 @@
+package launch
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/sandbox"
+	"github.com/valksor/beech/internal/store"
+)
+
+// ErrSandbox says that a program cannot be confined, so it does not start.
+var ErrSandbox = errors.New("the program cannot start in its sandbox")
+
+// limits are what a confined package gets. env is that of its programs, whose PATH finds the programs of the grant.
+func limits(
+	view catalog.View, pkg catalog.Package, paths Paths, env []string, identity []byte,
+) (*sandbox.Limits, []string, error) {
+	if !pkg.Confined {
+		return nil, nil, nil
+	}
+	if pkg.Unconfinable != "" {
+		return nil, nil, fmt.Errorf("%w: %s", ErrSandbox, pkg.Unconfinable)
+	}
+	name, market, _ := strings.Cut(pkg.Key, "@")
+	result := &sandbox.Limits{
+		Home: view.Home, State: store.SandboxDir(view.Home, market, name), Root: pkg.Root, Requires: pkg.Requires,
+		Data: pkg.Data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
+	}
+	// reason: the view has reported a broken file, and the last valid copy applies here too
+	settings, _ := config.Load(view.Home)
+	for _, key := range slices.Sorted(maps.Keys(settings.Runtimes)) {
+		result.Runtimes = append(result.Runtimes, settings.Runtimes[key].Path)
+	}
+	warnings := result.Missing()
+	for _, program := range pkg.Grant.Programs {
+		found := ""
+		for _, entry := range env {
+			if path, ok := strings.CutPrefix(entry, "PATH="); ok {
+				found, _ = Find(program, path) // reason: a program that is not there is reported below
+			}
+		}
+		if found == "" {
+			warnings = append(warnings, fmt.Sprintf("the granted program %q is not on PATH, so it opens nothing", program))
+			continue
+		}
+		result.Programs = append(result.Programs, found)
+	}
+	return result, warnings, nil
+}
+
+// inside is the one way to the start of a program: Exec, wait and Start go through it. The caller closes the result.
+func (c Command) inside() (Command, *sandbox.Started, error) {
+	if c.limits == nil {
+		return c, nil, nil
+	}
+	started, err := sandbox.Wrap(sandbox.Command{Path: c.Path, Args: c.Args, Env: c.Env, Found: c.found}, *c.limits)
+	if err != nil {
+		return c, nil, fmt.Errorf("%w: %w", ErrSandbox, err)
+	}
+	c.Path, c.Args, c.Env = started.Path, started.Args, started.Env
+	return c, started, nil
+}
+
+// Decides reports whether the program can allow a call and change it. A confined one needs the grant "decide".
+func (c Command) Decides() bool { return c.limits == nil || c.limits.Grant.Decide }
+
+// sandboxFailed reports that the sandbox ended with its own error, before the program or in place of it.
+func sandboxFailed(code int, stderr string) bool {
+	return (code == 64 || code == 65 || code == 71) && strings.HasPrefix(stderr, "sandbox-exec: ")
+}

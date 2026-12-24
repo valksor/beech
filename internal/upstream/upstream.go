@@ -407,6 +407,8 @@ func (s *Session) start(view catalog.View, filled servers.Definition) error {
 	switch {
 	case errors.Is(err, launch.ErrNotOnPath):
 		reason = launch.ErrNotOnPath.Error()
+	case errors.Is(err, launch.ErrSandbox):
+		// Kept whole, also when it wraps an error of the system.
 	case errors.As(err, &number):
 		reason = number.Error()
 	}

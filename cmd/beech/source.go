@@ -273,6 +273,9 @@ func describe(out io.Writer, snapshot store.Snapshot) {
 	for _, pkg := range market.Packages {
 		line(out, "")
 		describePackage(out, market.Name, pkg)
+		if pkg.Unavailable == "" {
+			printNeeds(out, store.PackageDir(snapshot.Dir, market.Name, pkg.Name, pkg.Version), pkg)
+		}
 	}
 }
 

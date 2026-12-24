@@ -131,6 +131,10 @@ func (r *runner) input(j job) ([]byte, error) {
 // prepare builds the start of the hook, and says where it starts.
 func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string, error) {
 	pkg := h.view.ProgramPackage(h.Package)
+	// The sandbox of each directory of the event counts, so that neither can be used to get around it.
+	for _, view := range r.views {
+		pkg = view.Confine(pkg)
+	}
 	command, err := launch.PrepareHook(ctx, r.project, r.request.Env, launch.Hook{
 		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
 		EnvFile: h.Event == "SessionStart" || h.Event == "CwdChanged",
@@ -179,6 +183,8 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 		return answer{}, stderr, errors.New("it was stopped together with Beech")
 	case ctx.Err() != nil:
 		return answer{}, stderr, fmt.Errorf("it did not end in %g seconds", limit.Seconds())
+	case errors.Is(err, launch.ErrSandbox):
+		return answer{}, "", err
 	case errors.Is(err, launch.ErrNotStarted):
 		return answer{}, stderr, errors.New("it cannot start")
 	default:
@@ -193,6 +199,9 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	} else {
 		strict := len(h.needs) > 0 || (h.Block || r.project.Session.DenyFailures) && !stops(name)
 		result, err = readAnswer(name, ran.ExitCode, ran.Stdout, ran.Stderr, strict)
+	}
+	if err == nil && !command.Decides() {
+		err = undecided(&result)
 	}
 	return result, stderr, err
 }

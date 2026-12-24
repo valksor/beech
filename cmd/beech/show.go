@@ -36,6 +36,8 @@ type shown struct {
 	Hooks []shownHook `json:"hooks"`
 	// CanSendData are packages that keep items from agents, and whose hooks and tools can send data.
 	CanSendData []string `json:"can_send_data"`
+	// Sandbox are the packages whose programs run in the sandbox here.
+	Sandbox []shownSandbox `json:"sandbox"`
 	// Values are what the rules give the programs of packages and servers.
 	Values []shownValue `json:"values"`
 	// Profiles are the connected client profiles. They do not depend on the directory.
@@ -119,6 +121,7 @@ func runShow(args []string) error {
 	addHooks(&out, view)
 	addCatalog(&out, view)
 	addSessions(&out, view.Home)
+	addSandbox(&out, view)
 	if *asJSON {
 		return printJSON(os.Stdout, out)
 	}
@@ -133,6 +136,7 @@ func shownFrom(view catalog.View) shown {
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
 		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Values: []shownValue{},
 		Programs: []shownProgram{}, Profiles: []connect.State{}, Hooks: []shownHook{}, CanSendData: []string{},
+		Sandbox: []shownSandbox{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -305,6 +309,7 @@ func printShown(out io.Writer, view shown) {
 	if view.OpenSessions > 0 {
 		line(out, "open sessions of hosts: %d", view.OpenSessions)
 	}
+	printShownSandbox(out, view.Sandbox)
 	if len(view.Values) > 0 {
 		line(out, "values from rules:")
 	}

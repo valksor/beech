@@ -29,6 +29,13 @@ type Package struct {
 	Env, EnvFrom map[string]string
 	// SessionID is that of a host, which the programs of the package get.
 	SessionID string
+	// Key is "<package>@<marketplace>", and empty for a server that a person added.
+	Key string
+	// Confined means that a matching rule puts its programs into the sandbox, and Grant is what counts for its source.
+	Confined bool
+	Grant    config.Grant
+	// Unconfinable says why Beech cannot tell whether it needs the sandbox. Then nothing of it starts.
+	Unconfinable string
 }
 
 // Package returns the one package that the name means, if the caller may run its programs.
@@ -81,7 +88,7 @@ func (v View) ServerPackage(s Server) Package {
 
 // complete adds the source, and the copies of the packages that this one needs.
 func (v View) complete(key string, result Package) Package {
-	result.Source, result.SessionID = v.packages[key].source, v.Session.ID
+	result.Key, result.Source, result.SessionID = key, v.packages[key].source, v.Session.ID
 	keys, seen := []string{key}, map[string]bool{key: true}
 	// The list grows while it is read, so it also holds the indirect dependencies.
 	for i := 0; i < len(keys); i++ {
@@ -103,7 +110,7 @@ func (v View) complete(key string, result Package) Package {
 			}
 		}
 	}
-	return result
+	return v.Confine(result)
 }
 
 // runLine is the shell command that runs a program of the package, or nothing when the caller cannot use one.

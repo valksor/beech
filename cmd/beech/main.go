@@ -81,7 +81,14 @@ const usage = `usage:
   beech rule list [--json]                    the rules, and their hooks
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
                  [--env <NAME>=<value>]... [--required <h>]... [--required-program <h>=<program>]...
-                 [--required-explicit <h>]...
+                 [--required-explicit <h>]... [--sandbox <p|*>]...
+                                              with --sandbox the programs of <p>, or of each package that
+                                              the rule turns on, run in a sandbox, and do not start without
+  beech grant set <p> [--git] [--read <path>]... [--write <path>]... [--program <name>]... [--network all]
+                  [--decide]                  what the programs of <p> get in the sandbox, in place of the
+                                              grant before. A path is absolute or starts with ~/ or ./
+  beech grant list [--json]                   the grants
+  beech grant remove <p>
   beech rule remove <name>
   beech role list [--json]                    the roles
   beech role set <name> (--all | [--package <p>]... [--item <i>]...) [--write]
@@ -119,6 +126,8 @@ func run(ctx context.Context, args []string) error {
 			return runPackage(ctx, args[1:])
 		case "rule":
 			return runRule(ctx, args[1:])
+		case "grant":
+			return runGrant(ctx, args[1:])
 		case "hook":
 			return runHook(ctx, args[1:])
 		case "host":

@@ -69,8 +69,8 @@ func (v View) ToolOff(server Server, tool string) bool {
 	return slices.Contains(v.Session.Off, server.Ref()+"/"+tool)
 }
 
-// Installed reports whether the reference names something that is installed, or a server that a person added.
-func (v View) Installed(ref config.Ref) bool {
+// InstalledRef reports whether the reference names something that is installed, or a server that a person added.
+func (v View) InstalledRef(ref config.Ref) bool {
 	if ref.Own() {
 		return slices.ContainsFunc(v.Servers, func(s Server) bool { return s.Ref() == store.OwnRef(ref.Name) })
 	}

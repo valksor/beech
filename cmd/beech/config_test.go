@@ -278,6 +278,7 @@ func TestShow(t *testing.T) {
     }
   ],
   "can_send_data": [],
+  "sandbox": [],
   "values": [],
   "profiles": [],
   "open_sessions": 0

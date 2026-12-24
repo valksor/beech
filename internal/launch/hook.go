@@ -34,11 +34,11 @@ func PrepareHook(ctx context.Context, view catalog.View, client []string, hook H
 		return Command{}, err
 	}
 	trusted := trustedPath(client, view.Directory, view.MainDirectory)
-	env, paths, identity, err := environment(view, hook.Package, trusted)
+	result, paths, identity, err := environment(view, hook.Package, trusted)
 	if err != nil {
 		return Command{}, err
 	}
-	result := Command{Env: withSession(withValues(env, values), hook.Package), Snapshots: hook.Package.Snapshots}
+	result.Env, result.Snapshots = withSession(withValues(result.Env, values), hook.Package), hook.Package.Snapshots
 	if hook.EnvFile {
 		if i := slices.IndexFunc(client, func(e string) bool { return strings.HasPrefix(e, envFile+"=") }); i >= 0 {
 			result.Env = append(result.Env, client[i])
@@ -81,6 +81,7 @@ func (c *Command) direct(hook Hook, paths Paths) error {
 			if path, ok := strings.CutPrefix(entry, "PATH="); ok {
 				var err error
 				c.Path, err = Find(name, path)
+				c.found = c.Path
 				return err
 			}
 		}

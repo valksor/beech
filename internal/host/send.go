@@ -37,7 +37,7 @@ func check(home store.Store, content session.Session) (covered, error) {
 	}
 	for _, text := range content.Off {
 		// reason: each reference was read when it was given
-		if ref, _, err := reference(text); err == nil && !view.Installed(ref) {
+		if ref, _, err := reference(text); err == nil && !view.InstalledRef(ref) {
 			result.problems = append(result.problems, fmt.Sprintf("%q in \"off\" names nothing that is installed", text))
 		}
 	}

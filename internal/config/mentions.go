@@ -34,7 +34,11 @@ func (c Config) Mentions(fits func(Ref) bool) []Mention {
 		}
 	}
 	for _, rule := range c.Rules {
-		add(true, rule.Name, rule.Packages, rule.Items, rule.Off, rule.RequiredHooks())
+		// A package that only "sandbox" names is listed once, as the others are.
+		sandboxed := slices.DeleteFunc(slices.Clone(rule.Sandbox), func(text string) bool {
+			return slices.Contains(rule.Packages, text)
+		})
+		add(true, rule.Name, rule.Packages, rule.Items, rule.Off, rule.RequiredHooks(), sandboxed)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Roles)) {
 		add(false, name, c.Roles[name].Packages, c.Roles[name].Items)
@@ -42,7 +46,7 @@ func (c Config) Mentions(fits func(Ref) bool) []Mention {
 	return result
 }
 
-// Without is a copy of the configuration in which no rule, role, approval or declared program fits.
+// Without is a copy of the configuration in which no rule, role, approval, declared program or grant fits.
 func (c Config) Without(fits func(Ref) bool) Config {
 	drop := func(refs []string) []string {
 		return slices.DeleteFunc(slices.Clone(refs), func(text string) bool {
@@ -53,6 +57,7 @@ func (c Config) Without(fits func(Ref) bool) Config {
 	c.Rules = slices.Clone(c.Rules)
 	for i, rule := range c.Rules {
 		c.Rules[i].Packages, c.Rules[i].Items, c.Rules[i].Off = drop(rule.Packages), drop(rule.Items), drop(rule.Off)
+		c.Rules[i].Sandbox = drop(rule.Sandbox)
 		c.Rules[i].Required = slices.DeleteFunc(slices.Clone(rule.Required), func(required Required) bool {
 			ref, err := ParseRef(required.Hook)
 			return err == nil && fits(ref)
@@ -66,6 +71,11 @@ func (c Config) Without(fits func(Ref) bool) Config {
 	c.Programs = maps.Clone(c.Programs)
 	maps.DeleteFunc(c.Programs, func(name string, program Program) bool {
 		ref, err := ParseRef(program.Ref(name))
+		return err == nil && fits(ref)
+	})
+	c.Grants = maps.Clone(c.Grants)
+	maps.DeleteFunc(c.Grants, func(text string, _ Grant) bool {
+		ref, err := ParseRef(text)
 		return err == nil && fits(ref)
 	})
 	c.Roles = maps.Clone(c.Roles)
