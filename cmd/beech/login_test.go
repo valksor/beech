@@ -459,6 +459,26 @@ func TestADeclaredClientSecretIsNotShown(t *testing.T) {
 	contains(t, shown, "[redacted]")
 }
 
+// The login service gets the address of the server without its query, so a person has to know which stored values are
+// in the rest.
+func TestALoginWithAStoredValueInTheAddress(t *testing.T) {
+	s := orchardWithLogin(t)
+	origin := strings.TrimSuffix(s.g.URL, "/mcp")
+	yes(t, "server", "add", "zoned", "--url", s.g.URL+"?zone=${ZONE}")
+	yes(t, "server", "add", "placed", "--url", origin+"/${PLACE}")
+	keep(t, secrets.Binding{Server: "zoned", Origin: origin, Variable: "ZONE"}, "north-bed-value")
+	keep(t, secrets.Binding{Server: "placed", Origin: origin, Variable: "PLACE"}, "mcp")
+
+	const note = "the login service gets the address of the server, with the stored values of: "
+	output := loggedIn(t, "zoned")
+	for _, text := range []string{output, testrepo.Read(t, s.opened)} {
+		if strings.Contains(text, note) || strings.Contains(text, "north-bed-value") {
+			t.Errorf("the value left: %s", text)
+		}
+	}
+	contains(t, loggedIn(t, "placed"), note+"PLACE")
+}
+
 func TestLoginRefusals(t *testing.T) {
 	s := orchardWithLogin(t)
 	yes(t, "server", "add", "tool", "--", "absent-tool")

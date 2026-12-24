@@ -241,7 +241,10 @@ func (a *Attempt) run(ctx context.Context) (Login, error) {
 	if err != nil {
 		return Login{}, a.explain(ctx, err)
 	}
-	if err := handler.Authorize(ctx, request, response); err != nil {
+	// The login service gets this address as the resource. That has no query, which can hold a value for the server.
+	resource := request.Clone(ctx)
+	resource.URL.RawQuery, resource.URL.ForceQuery = "", false
+	if err := handler.Authorize(ctx, resource, response); err != nil {
 		return Login{}, a.explain(ctx, err)
 	}
 	if a.token == nil {

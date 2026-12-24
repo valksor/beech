@@ -223,7 +223,8 @@ type Target struct {
 	Overridden bool
 	// Hidden are the values that no shown text may have.
 	Hidden []string
-	// InAddress are the variables whose stored values are in URL, which the login service gets too.
+	// InAddress are the variables whose stored values are in the part of URL that the login service gets
+	// too, which is all but the query.
 	InAddress []string
 }
 
@@ -246,8 +247,9 @@ func LoginTarget(ctx context.Context, view catalog.View, server catalog.Server) 
 		return Target{}, err
 	}
 	target := Target{URL: filled.URL, Headers: http.Header{}, InAddress: s.storedNames()}
+	address, _, _ := strings.Cut(definition.URL, "?")
 	target.InAddress = slices.DeleteFunc(target.InAddress, func(name string) bool {
-		return !strings.Contains(definition.URL, "${"+name+"}") && !strings.Contains(definition.URL, "${"+name+":-")
+		return !strings.Contains(address, "${"+name+"}") && !strings.Contains(address, "${"+name+":-")
 	})
 	for name, value := range filled.Headers {
 		target.Headers.Set(name, value)
