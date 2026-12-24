@@ -434,15 +434,16 @@ func (v View) Find(name, kind string) (Item, error) {
 	case len(full) > 0:
 		return Item{}, fmt.Errorf("you cannot load %q: %s", full[0].Name, full[0].Reason)
 	}
-	return Item{}, v.unavailable(name)
+	return Item{}, v.Unavailable(name)
 }
 
-// unavailable is the one answer for a name that is hidden and for one that does not exist.
-func (v View) unavailable(name string) error {
-	return fmt.Errorf("%q is not available %s. To see why, run: %s", name, v.where(), v.ShowCommand())
+// Unavailable is the one answer for a name that is hidden and for one that does not exist.
+func (v View) Unavailable(name string) error {
+	return fmt.Errorf("%q is not available %s. To see why, run: %s", name, v.Where(), v.ShowCommand())
 }
 
-func (v View) where() string {
+// Where is the directory and the role of the caller, for an error.
+func (v View) Where() string {
 	if v.Role == "" {
 		return fmt.Sprintf("in %q", v.Directory)
 	}

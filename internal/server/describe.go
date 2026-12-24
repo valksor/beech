@@ -14,7 +14,7 @@ const (
 	maxDescription = 2048
 	// maxFirstLine is what Codex shows: only the first line, and at most this many characters.
 	maxFirstLine = 250
-	basicIntro   = "Find skills, commands and agents. " +
+	basicIntro   = "Find skills, commands, agents and tools. " +
 		"Call search at the start of each task, then call load for each one that fits."
 )
 
@@ -28,17 +28,32 @@ type entry struct {
 // It shortens the descriptions before it leaves out items, because a name alone can still match a task.
 func describe(view catalog.View) string {
 	var text string
+	servers := serverEntries(view)
 	for _, width := range []int{100, 70, 50, 30} {
 		var hidden int
-		if text, hidden = describeWith(view, width); hidden == 0 {
+		if text, hidden = describeWith(view, servers, width); hidden == 0 {
 			break
 		}
 	}
 	return text
 }
 
+// serverEntries names each offered server with the number of tools of its saved list.
+func serverEntries(view catalog.View) []entry {
+	var result []entry
+	for _, server := range offered(view) {
+		count := "tools not listed yet"
+		// reason: search reports a list that cannot be read
+		if tools, _, saved, _ := savedTools(view, server); saved {
+			count = plural(len(tools), kindTool)
+		}
+		result = append(result, entry{"- " + server.Name + ": " + count, 1})
+	}
+	return result
+}
+
 // describeWith gives each description at most width bytes, and returns the number of items that do not fit.
-func describeWith(view catalog.View, width int) (string, int) {
+func describeWith(view catalog.View, servers []entry, width int) (string, int) {
 	var skills, packages []entry
 	counts := map[string]map[string]int{}
 	var labels []string
@@ -60,6 +75,10 @@ func describeWith(view catalog.View, width int) (string, int) {
 		}
 		counts[label][item.Info.Kind]++
 	}
+	for _, server := range offered(view) {
+		labels = append(labels, server.Package)
+	}
+	total += len(servers)
 	if total == 0 {
 		return basicIntro + "\nNothing is available here.", 0
 	}
@@ -83,6 +102,9 @@ func describeWith(view catalog.View, width int) (string, int) {
 	}
 	if len(packages) > 0 {
 		entries = append(append(entries, entry{line: "Commands and agents per package:"}), packages...)
+	}
+	if len(servers) > 0 {
+		entries = append(append(entries, entry{line: "MCP servers:"}), servers...)
 	}
 	full := intro
 	for _, e := range entries {

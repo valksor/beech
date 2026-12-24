@@ -146,5 +146,5 @@ func (v View) Server(name string, installed bool) (Server, error) {
 	case installed:
 		return Server{}, fmt.Errorf("no installed server is %q: \"beech server list\" shows them", name)
 	}
-	return Server{}, v.unavailable(name)
+	return Server{}, v.Unavailable(name)
 }

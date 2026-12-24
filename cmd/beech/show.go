@@ -13,6 +13,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/connect"
+	"github.com/valksor/beech/internal/upstream"
 )
 
 type shown struct {
@@ -116,7 +117,7 @@ func addServers(out *shown, view catalog.View) {
 		if server.Offered() || server.Matched {
 			out.Servers = append(out.Servers, shownServer{
 				Name: server.Name, Package: server.PackageName(), Server: server.Declared,
-				Transport: server.Definition.Transport, Missing: missingOf(server, entries), Reason: server.Reason,
+				Transport: server.Definition.Transport, Missing: append([]string{}, upstream.Missing(server, entries)...), Reason: server.Reason,
 			})
 		}
 	}

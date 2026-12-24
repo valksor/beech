@@ -23,6 +23,7 @@ import (
 	profiles "github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/upstream"
 )
 
 const (
@@ -35,7 +36,7 @@ var watchInterval = 2 * time.Second
 
 type searchInput struct {
 	Query string `json:"query,omitempty" jsonschema:"words that must all be in the name, package or description"`
-	Kind  string `json:"kind,omitempty" jsonschema:"skill, command or agent"`
+	Kind  string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool or server"`
 	Limit int    `json:"limit,omitempty" jsonschema:"most matches to return: 20 by default, at most 100"`
 }
 
@@ -47,6 +48,10 @@ type match struct {
 	ArgumentHint    string   `json:"argument_hint,omitempty"`
 	AllowedTools    []string `json:"allowed_tools,omitempty"`
 	DisallowedTools []string `json:"disallowed_tools,omitempty"`
+	CallWith        string   `json:"call_with,omitempty" jsonschema:"the Beech tool that calls this tool"`
+	InputSchema     any      `json:"input_schema,omitempty"`
+	Tools           *int     `json:"tools,omitempty" jsonschema:"number of tools of a server with a saved list"`
+	Note            string   `json:"note,omitempty"`
 }
 
 type searchOutput struct {
@@ -56,10 +61,10 @@ type searchOutput struct {
 }
 
 type loadInput struct {
-	Name      string `json:"name" jsonschema:"full name <package>:<name>, as search returns it"`
+	Name      string `json:"name" jsonschema:"name as search returns it: <package>:<name>, <server>__<tool> or a server"`
 	Arguments string `json:"arguments,omitempty" jsonschema:"arguments of the command or skill, as a person types them"`
 	File      string `json:"file,omitempty" jsonschema:"one supporting file of the item, instead of its text"`
-	Kind      string `json:"kind,omitempty" jsonschema:"skill, command or agent, if two items have the name"`
+	Kind      string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool or server, if two have the name"`
 }
 
 type session struct {
@@ -68,6 +73,12 @@ type session struct {
 	description string
 	prompts     map[string]prompt
 	runListed   bool
+	// lock is for register, which the watcher and the calls run.
+	lock sync.Mutex
+	pool *upstream.Pool
+	// reading means that call_read is listed, and writers has the description of each write_<server> tool.
+	reading bool
+	writers map[string]string
 	// ending is done when the server ends, so that its programs get only a short time.
 	ending context.Context
 }
@@ -97,7 +108,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	view := catalog.Resolve(caller)
 	ending, end := context.WithCancel(ctx)
 	defer end()
-	s := &session{caller: caller, prompts: map[string]prompt{}, ending: ending}
+	s := &session{caller: caller, prompts: map[string]prompt{}, ending: ending, pool: upstream.NewPool()}
 	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, &mcp.ServerOptions{
 		Instructions: describe(view),
 		// A server that starts with no prompts can get some later.
@@ -108,8 +119,8 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	})
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name: "load",
-		Description: "Read a skill or command, or the brief of an agent, by a name from search. " +
-			"With file, read one supporting file of it.",
+		Description: "Read a skill or command, the brief of an agent, a tool, or a server with its tools, " +
+			"by a name from search. With file, read one supporting file of an item.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		Meta:        alwaysLoad(),
 	}, s.load)
@@ -134,7 +145,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 			case <-ticker.C:
 				if now := watched(caller); now != seen {
 					seen = now
-					s.register(catalog.Resolve(caller))
+					s.look()
 				}
 			}
 		}
@@ -143,9 +154,19 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	cancel()
 	end()
 	<-done
+	closing := s.pool.Close()
 	checking.Wait()
 	recording.Wait()
-	return err
+	return errors.Join(err, closing)
+}
+
+// look resolves the caller and lists what it gets, so that a call also follows a change at once.
+func (s *session) look() catalog.View {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	view := catalog.Resolve(s.caller)
+	s.register(view)
+	return view
 }
 
 // recordStart keeps the start of a profile once, when a client has connected, and delays no answer.
@@ -206,6 +227,7 @@ func watched(caller catalog.Caller) files {
 
 // register changes the tools and the prompts only when they differ, because each change tells the client.
 func (s *session) register(view catalog.View) {
+	s.registerCalls(view)
 	if listed := s.caller.RunTool && view.Write; listed != s.runListed {
 		s.runListed = listed
 		if listed {
@@ -313,9 +335,9 @@ func (s *session) addPrompt(name string, added prompt) {
 func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInput) (
 	*mcp.CallToolResult, searchOutput, error,
 ) {
-	view := catalog.Resolve(s.caller)
+	view := s.look()
 	out := searchOutput{Matches: []match{}, Problems: view.Problems}
-	if err := checkKind(in.Kind); err != nil {
+	if err := checkKind(in.Kind, kindTool, kindServer); err != nil {
 		return nil, out, withProblems(err, view)
 	}
 	words := strings.Fields(strings.ToLower(in.Query))
@@ -340,19 +362,23 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 			others = append(others, found)
 		}
 	}
-	all := append(byName, others...)
+	// The tools come after the items, and the servers after the tools.
+	more := searchServers(view, in.Kind, contains)
+	out.Problems = append(out.Problems, more.problems...)
+	all := slices.Concat(byName, others, more.tools, more.servers)
 	limit := in.Limit
 	if limit <= 0 {
 		limit = defaultLimit
 	}
 	out.Total = len(all)
 	out.Matches = append(out.Matches, all[:min(limit, maxLimit, len(all))]...)
+	more.showSchemas(out.Matches)
 	return nil, out, nil
 }
 
-func (s *session) load(_ context.Context, _ *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
-	view := catalog.Resolve(s.caller)
-	text, err := load(view, in)
+func (s *session) load(ctx context.Context, _ *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
+	view := s.look()
+	text, err := s.read(ctx, view, in)
 	if err != nil {
 		return nil, nil, withProblems(err, view)
 	}
@@ -364,12 +390,29 @@ func (s *session) load(_ context.Context, _ *mcp.CallToolRequest, in loadInput) 
 	return result, nil, nil
 }
 
-func load(view catalog.View, in loadInput) (string, error) {
-	if err := checkKind(in.Kind); err != nil {
+// read is the text of an item, a tool or a server. An item wins over a server with the same name.
+func (s *session) read(ctx context.Context, view catalog.View, in loadInput) (string, error) {
+	if err := checkKind(in.Kind, kindTool, kindServer); err != nil {
 		return "", err
+	}
+	switch in.Kind {
+	case kindTool:
+		return s.loadTool(ctx, view, in)
+	case kindServer:
+		server, ok := offeredByName(view, in.Name)
+		if !ok {
+			return "", view.Unavailable(in.Name)
+		}
+		return s.loadServer(ctx, view, server, in)
 	}
 	item, err := view.Find(in.Name, in.Kind)
 	if err != nil {
+		if server, ok := offeredByName(view, in.Name); ok && in.Kind == "" {
+			return s.loadServer(ctx, view, server, in)
+		}
+		if in.Kind == "" && len(targets(offered(view), in.Name)) > 0 {
+			return s.loadTool(ctx, view, in)
+		}
 		return "", err
 	}
 	if in.File != "" {
@@ -378,12 +421,14 @@ func load(view catalog.View, in loadInput) (string, error) {
 	return view.Text(item, in.Arguments)
 }
 
-func checkKind(kind string) error {
-	switch kind {
-	case "", "skill", "command", "agent":
+// checkKind accepts the kinds of items, and the further ones that are given.
+func checkKind(kind string, more ...string) error {
+	kinds := append([]string{"skill", "command", "agent"}, more...)
+	if kind == "" || slices.Contains(kinds, kind) {
 		return nil
 	}
-	return fmt.Errorf("%q is not a kind: use skill, command or agent", kind)
+	last := len(kinds) - 1
+	return fmt.Errorf("%q is not a kind: use %s or %s", kind, strings.Join(kinds[:last], ", "), kinds[last])
 }
 
 func problemText(view catalog.View) string {

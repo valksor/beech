@@ -45,6 +45,9 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Folder of this %s: %s\n", item.Info.Kind, folder)
 	text.WriteString("Use the Beech tools search and load to reach other skills, commands and agents.\n")
+	if slices.ContainsFunc(v.Servers, Server.Offered) {
+		text.WriteString("The Beech tools call_read and write_<server> take the names mcp__plugin_... of this text.\n")
+	}
 	run, err := v.runLine(item)
 	if err != nil {
 		return "", err

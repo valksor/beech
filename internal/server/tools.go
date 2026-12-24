@@ -1,0 +1,349 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/upstream"
+)
+
+const (
+	callRead    = "call_read"
+	writePrefix = "write_"
+)
+
+var outsideClaude = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+// replaced is a name as Claude writes it.
+func replaced(name string) string { return outsideClaude.ReplaceAllString(name, "_") }
+
+// toolName is the name that search gives a tool.
+func toolName(server catalog.Server, tool string) string { return server.Name + "__" + tool }
+
+func offered(view catalog.View) []catalog.Server {
+	return slices.DeleteFunc(slices.Clone(view.Servers), func(s catalog.Server) bool { return !s.Offered() })
+}
+
+func offeredByName(view catalog.View, name string) (catalog.Server, bool) {
+	found := offered(view)
+	if i := slices.IndexFunc(found, func(s catalog.Server) bool { return s.Name == name }); i >= 0 {
+		return found[i], true
+	}
+	return catalog.Server{}, false
+}
+
+// target is one server that a name can mean, and the name of the tool there.
+type target struct {
+	server catalog.Server
+	tool   string
+}
+
+// targets reads the name that Claude gives a tool of a package, or else "<server>__<tool>".
+func targets(servers []catalog.Server, name string) []target {
+	var found []target
+	for _, s := range servers {
+		prefix := "mcp__plugin_" + replaced(s.Package) + "_" + replaced(s.Declared) + "__"
+		if tool, ok := strings.CutPrefix(name, prefix); ok && tool != "" {
+			found = append(found, target{s, tool})
+		}
+	}
+	if len(found) > 0 {
+		return found
+	}
+	// A public name has no "__" and does not end with "_", so the first "__" ends it.
+	server, tool, ok := strings.Cut(name, "__")
+	if i := slices.IndexFunc(servers, func(s catalog.Server) bool { return s.Name == server }); ok && tool != "" && i >= 0 {
+		return []target{{servers[i], tool}}
+	}
+	return nil
+}
+
+func oneTarget(view catalog.View, name string) (target, error) {
+	found := targets(offered(view), name)
+	switch len(found) {
+	case 0:
+		return target{}, view.Unavailable(name)
+	case 1:
+		return found[0], nil
+	}
+	var names []string
+	for _, t := range found {
+		names = append(names, toolName(t.server, t.tool))
+	}
+	return target{}, fmt.Errorf("%q fits more than one server. Give one of these names: %s", name, strings.Join(names, ", "))
+}
+
+// pick tries each name as it is before Claude's replacement, so that an exact name always wins.
+func pick(tools []*mcp.Tool, names ...string) []*mcp.Tool {
+	for _, name := range names {
+		if i := slices.IndexFunc(tools, func(t *mcp.Tool) bool { return t.Name == name }); i >= 0 {
+			return tools[i : i+1]
+		}
+	}
+	for _, name := range names {
+		var found []*mcp.Tool
+		for _, tool := range tools {
+			if replaced(tool.Name) == replaced(name) {
+				found = append(found, tool)
+			}
+		}
+		if len(found) > 0 {
+			return found
+		}
+	}
+	return nil
+}
+
+// one is the tool that pick found. given is what the caller asked for.
+func one(view catalog.View, server catalog.Server, found []*mcp.Tool, given string) (*mcp.Tool, error) {
+	switch len(found) {
+	case 0:
+		return nil, view.Unavailable(given)
+	case 1:
+		return found[0], nil
+	}
+	var names []string
+	for _, tool := range found {
+		names = append(names, toolName(server, tool.Name))
+	}
+	return nil, fmt.Errorf("%q fits more than one tool. Give one of these names: %s", given, strings.Join(names, ", "))
+}
+
+// marked are the tools whose read-only mark counts: approved by a person, and still set by the server.
+func marked(view catalog.View, server catalog.Server, tools []*mcp.Tool) []string {
+	// reason: the view has reported a broken file, and the last valid copy applies here too
+	settings, _ := config.Load(view.Home)
+	counted, _, _ := upstream.Marks(tools, settings.Approved(server.Ref(), server.Source))
+	return counted
+}
+
+// visible are the tools that the caller can know about: a role that may not write sees only the read-only ones.
+func visible(view catalog.View, tools []*mcp.Tool, readOnly []string) []*mcp.Tool {
+	if view.Write {
+		return tools
+	}
+	return slices.DeleteFunc(slices.Clone(tools), func(t *mcp.Tool) bool { return !slices.Contains(readOnly, t.Name) })
+}
+
+// callWith is the Beech tool that calls the tool.
+func callWith(server catalog.Server, tool string, readOnly []string) string {
+	if slices.Contains(readOnly, tool) {
+		return callRead
+	}
+	return writePrefix + server.Name
+}
+
+// serving ends ctx also when the client is gone, so that no call keeps the server from its end.
+func (s *session) serving(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.ending, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// on runs do with the connection to a server. A request that the server did not get is sent once more.
+func (s *session) on(ctx context.Context, view catalog.View, server catalog.Server,
+	do func(context.Context, *upstream.Session) error,
+) error {
+	ctx, stop := s.serving(ctx)
+	defer stop()
+	for attempt := 0; ; attempt++ {
+		connection, release, err := s.pool.Use(ctx, view, server)
+		if err != nil {
+			return err
+		}
+		err = do(ctx, connection)
+		release()
+		if attempt > 0 || !upstream.Gone(err) {
+			return err
+		}
+	}
+}
+
+// located adds the directory and the role to an error of a server.
+func located(err error, view catalog.View) error {
+	var failed *upstream.Error
+	if errors.As(err, &failed) {
+		return fmt.Errorf("%w (asked %s)", err, view.Where())
+	}
+	return err
+}
+
+var callSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"tool":      map[string]any{"type": "string", "description": "name of the tool, as search returns it"},
+		"arguments": map[string]any{"type": "object", "description": "arguments of the tool"},
+	},
+	"required":             []string{"tool"},
+	"additionalProperties": false,
+}
+
+// readCall keeps the arguments of the tool as they came.
+func readCall(raw json.RawMessage) (tool string, arguments json.RawMessage, err error) {
+	var fields map[string]json.RawMessage
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return "", nil, fmt.Errorf("the input is not an object: %w", err)
+		}
+	}
+	if err := json.Unmarshal(fields["tool"], &tool); err != nil || tool == "" {
+		return "", nil, errors.New(`"tool" must be the name of a tool`)
+	}
+	arguments, given := fields["arguments"]
+	switch {
+	case !given:
+		arguments = json.RawMessage("{}")
+	case len(arguments) == 0 || arguments[0] != '{':
+		return "", nil, errors.New(`"arguments" must be an object`)
+	}
+	delete(fields, "tool")
+	delete(fields, "arguments")
+	if len(fields) > 0 {
+		return "", nil, fmt.Errorf(`the input has only "tool" and "arguments", not %q`, slices.Sorted(maps.Keys(fields)))
+	}
+	return tool, arguments, nil
+}
+
+// answered gives the result of the server as it is, or the error of Beech.
+func answered(view catalog.View, result *mcp.CallToolResult, err error) *mcp.CallToolResult {
+	if err != nil {
+		failed := &mcp.CallToolResult{}
+		failed.SetError(withProblems(located(err, view), view))
+		return failed
+	}
+	// The name of the server in the result would name the wrong one: the client talks to Beech.
+	meta := maps.Clone(result.Meta)
+	delete(meta, mcp.MetaKeyServerInfo)
+	return &mcp.CallToolResult{
+		Meta: meta, Content: result.Content, StructuredContent: result.StructuredContent, IsError: result.IsError,
+	}
+}
+
+func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	view := s.look()
+	name, arguments, err := readCall(request.Params.Arguments)
+	if err != nil {
+		return answered(view, nil, err), nil
+	}
+	found, err := oneTarget(view, name)
+	if err != nil {
+		return answered(view, nil, err), nil
+	}
+	var result *mcp.CallToolResult
+	err = s.on(ctx, view, found.server, func(ctx context.Context, connection *upstream.Session) error {
+		// From the server each time, so that a mark that it took back stops the call.
+		tools, err := connection.List(ctx)
+		if err != nil {
+			return err
+		}
+		readOnly := marked(view, found.server, tools)
+		tool, err := one(view, found.server, pick(visible(view, tools, readOnly), found.tool), name)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(readOnly, tool.Name) {
+			return notReadOnly(view, found.server, tool, name)
+		}
+		result, err = connection.Call(ctx, tool.Name, arguments)
+		return err
+	})
+	return answered(view, result, err), nil
+}
+
+func notReadOnly(view catalog.View, server catalog.Server, tool *mcp.Tool, name string) error {
+	var approve string
+	if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+		approve = ". It marks itself as read-only, and a person can approve that in a terminal with: " +
+			"beech server approve " + server.Name
+	}
+	return fmt.Errorf("%q is not a read-only tool: call it with %s%s%s (asked %s)",
+		name, writePrefix, server.Name, approve, view.Where())
+}
+
+func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	view := s.look()
+	name, arguments, err := readCall(request.Params.Arguments)
+	if err != nil {
+		return answered(view, nil, err), nil
+	}
+	server, ok := offeredByName(view, strings.TrimPrefix(request.Params.Name, writePrefix))
+	if !ok || !view.Write {
+		return answered(view, nil, view.Unavailable(name)), nil
+	}
+	var names []string
+	for _, t := range targets([]catalog.Server{server}, name) {
+		names = append(names, t.tool)
+	}
+	names = append(names, name) // the bare name
+	var result *mcp.CallToolResult
+	err = s.on(ctx, view, server, func(ctx context.Context, connection *upstream.Session) error {
+		tools := connection.Tools()
+		if !slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == names[0] }) {
+			var err error
+			if tools, err = connection.List(ctx); err != nil {
+				return err
+			}
+		}
+		tool, err := one(view, server, pick(tools, names...), name)
+		if err != nil {
+			return err
+		}
+		result, err = connection.Call(ctx, tool.Name, arguments)
+		return err
+	})
+	return answered(view, result, err), nil
+}
+
+// registerCalls lists call_read and one write_<server> tool for each server that the caller can call.
+func (s *session) registerCalls(view catalog.View) {
+	var refs []string
+	writers := map[string]string{}
+	for _, server := range offered(view) {
+		refs = append(refs, server.Ref())
+		if view.Write {
+			writers[writePrefix+server.Name] = fmt.Sprintf("Run a tool of the MCP server %s of the package %s that "+
+				"can change something. Find its tools with search.", server.Name, server.PackageName())
+		}
+	}
+	s.pool.Keep(refs)
+	if listed := len(refs) > 0; listed != s.reading {
+		s.reading = listed
+		if listed {
+			s.server.AddTool(&mcp.Tool{
+				Name: callRead,
+				Description: "Run a read-only tool of an MCP server. Find tools with search, and give the name " +
+					"<server>__<tool> with the arguments.",
+				InputSchema: callSchema,
+				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+				Meta:        alwaysLoad(),
+			}, s.callRead)
+		} else {
+			s.server.RemoveTools(callRead)
+		}
+	}
+	for name := range s.writers {
+		if _, ok := writers[name]; !ok {
+			s.server.RemoveTools(name)
+		}
+	}
+	for name, description := range writers {
+		if s.writers[name] != description {
+			// No read-only mark and not always loaded, so that the client asks and shows the server.
+			s.server.AddTool(&mcp.Tool{Name: name, Description: description, InputSchema: callSchema}, s.write)
+		}
+	}
+	s.writers = writers
+}

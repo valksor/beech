@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -42,9 +43,14 @@ type Session struct {
 	Warnings []string
 
 	server  catalog.Server
+	home    string
 	stored  map[string]string
 	expires map[string]string // by variable, only for the values that have a date
-	tools   []*mcp.Tool
+
+	lock  sync.Mutex
+	tools []*mcp.Tool
+	// broken means that a request found the connection lost.
+	broken atomic.Bool
 
 	client  *mcp.ClientSession
 	process *launch.Process
@@ -68,6 +74,7 @@ func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Se
 	if err != nil {
 		return nil, err
 	}
+	s.home = home.Dir()
 	if err := s.readValues(ctx, view, home); err != nil {
 		return nil, s.fail(CredentialMissing, "has stored values that cannot be read: %v", err)
 	}
@@ -76,7 +83,7 @@ func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Se
 		return ok
 	}
 	if missing := definition.Missing(has); len(missing) > 0 {
-		return nil, s.missing(missing)
+		return nil, MissingError(server, missing)
 	}
 	filled, err := definition.Fill(server.Folders, func(name string) (string, bool) {
 		value, ok := s.stored[name]
@@ -86,10 +93,7 @@ func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Se
 		return nil, s.fail(Failed, "cannot be used: %v", err)
 	}
 
-	limit := definition.StartupTimeout
-	if limit == 0 {
-		limit = defaultStartup
-	}
+	limit := s.startupLimit()
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	seen := &probe{}
@@ -105,10 +109,17 @@ func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Se
 		failed.Stderr = s.Stderr()
 		return nil, errors.Join(failed, closing)
 	}
-	if err := saveList(home.Dir(), server, s.tools); err != nil {
+	if err := saveList(s.home, server, s.tools); err != nil {
 		s.Warnings = append(s.Warnings, "the tool list is not saved: "+err.Error())
 	}
 	return s, nil
+}
+
+func (s *Session) startupLimit() time.Duration {
+	if limit := s.server.Definition.StartupTimeout; limit > 0 {
+		return limit
+	}
+	return defaultStartup
 }
 
 // readValues reads the stored values of the server, and their dates.
@@ -116,10 +127,7 @@ func (s *Session) readValues(ctx context.Context, view catalog.View, home store.
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(view.Home)
 	values := secrets.Open(home, settings.SecretStore)
-	binding := secrets.Binding{
-		Source: s.server.Source, Package: s.server.Package, Server: s.server.Declared,
-		Origin: s.server.Definition.Origin(),
-	}
+	binding := bindingOf(s.server)
 	var err error
 	if s.stored, err = values.Values(ctx, binding); err != nil {
 		return err
@@ -138,7 +146,7 @@ func (s *Session) readValues(ctx context.Context, view catalog.View, home store.
 	return nil
 }
 
-// open connects, and reads each page of the tools.
+// open connects, and reads the tools.
 func (s *Session) open(ctx context.Context, view catalog.View, filled servers.Definition) error {
 	var transport mcp.Transport
 	if filled.Transport == servers.Stdio {
@@ -166,6 +174,7 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "beech", Version: "0"},
 		&mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	client.AddSendingMiddleware(noCache)
 	var err error
 	if s.client, err = client.Connect(ctx, transport, nil); err != nil {
 		return err
@@ -174,20 +183,59 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 	if info := initialized.ServerInfo; info != nil {
 		s.Name, s.Version = s.redact(info.Name), s.redact(info.Version)
 	}
-	if initialized.Capabilities == nil || initialized.Capabilities.Tools == nil {
-		return nil
+	_, err = s.list(ctx)
+	return err
+}
+
+// noCache takes the time to live from each tool list, so that the SDK never answers a list from its cache.
+func noCache(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+		result, err := next(ctx, method, request)
+		if list, ok := result.(*mcp.ListToolsResult); ok && list != nil {
+			list.TTLMs = 0
+		}
+		return result, err
+	}
+}
+
+// list reads each page of the tools from the server.
+func (s *Session) list(ctx context.Context) ([]*mcp.Tool, error) {
+	if capabilities := s.client.InitializeResult().Capabilities; capabilities == nil || capabilities.Tools == nil {
+		return nil, nil
 	}
 	var tools []*mcp.Tool
 	for tool, err := range s.client.Tools(ctx, nil) {
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if s.allows(tool.Name) {
 			tools = append(tools, tool)
 		}
 	}
-	s.tools, err = s.redactTools(tools)
-	return err
+	tools, err := s.redactTools(tools)
+	if err != nil {
+		return nil, err
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.tools = tools
+	return tools, nil
+}
+
+// List reads the tools as the server has them now, and saves them.
+func (s *Session) List(ctx context.Context) ([]*mcp.Tool, error) {
+	limit := s.startupLimit()
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	seen := &probe{}
+	tools, err := s.list(context.WithValue(limited, probeKey{}, seen))
+	if err != nil {
+		// A list changes nothing, so a server that forgot the session can always be asked again.
+		return nil, s.lost(ctx, limited, limit, seen, err, true)
+	}
+	// reason: a list that cannot be saved is no error for a call
+	_ = saveList(s.home, s.server, tools)
+	return tools, nil
 }
 
 // start starts the program of a stdio server.
@@ -235,8 +283,15 @@ func (s *Session) helperHeaders(ctx context.Context, view catalog.View, filled s
 	return parseHeaders(output)
 }
 
-// Tools are the tools that the filter of the definition lets through, as they were at the connect.
-func (s *Session) Tools() []*mcp.Tool { return s.tools }
+// Tools are the tools that the filter of the definition lets through, as the server last listed them.
+func (s *Session) Tools() []*mcp.Tool {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return s.tools
+}
+
+// Ended reports that the connection cannot take another call.
+func (s *Session) Ended() bool { return s.broken.Load() || s.process != nil && s.process.Exited(0) }
 
 // Call calls one tool.
 func (s *Session) Call(ctx context.Context, tool string, arguments any) (*mcp.CallToolResult, error) {
@@ -253,10 +308,7 @@ func (s *Session) Call(ctx context.Context, tool string, arguments any) (*mcp.Ca
 	result, err := s.client.CallTool(context.WithValue(limited, probeKey{}, seen),
 		&mcp.CallToolParams{Name: tool, Arguments: arguments})
 	if err != nil {
-		if failed := s.explain(ctx, limited, limit, seen, err); failed != nil {
-			return nil, failed
-		}
-		return nil, ctx.Err()
+		return nil, s.lost(ctx, limited, limit, seen, err, seen.unreceived())
 	}
 	return result, nil
 }

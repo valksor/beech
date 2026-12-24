@@ -59,6 +59,15 @@ type probe struct {
 	status                int
 	unreached, redirected bool
 	helper                error
+	// pending counts the requests that the server can have got: each one that it did not answer with 404.
+	pending int
+}
+
+// unreceived reports that the server got no request, or refused each one because it has no such session.
+func (p *probe) unreceived() bool {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return p.pending == 0
 }
 
 type probeKey struct{}
@@ -89,9 +98,14 @@ func refusal(status int) bool {
 // RoundTrip adds the headers. After a 401 or 403 the helper runs once more, and the request is tried once more.
 func (w *web) RoundTrip(request *http.Request) (*http.Response, error) {
 	seen := probeOf(request.Context())
+	// Only a POST is a call. It is counted before it leaves, so that one without an answer counts too.
+	post := request.Method == http.MethodPost
+	if post {
+		seen.set(func() { seen.pending++ })
+	}
 	response, err := w.send(request)
-	// Only a POST is a call. The end of a session is not tried again.
-	if err == nil && refusal(response.StatusCode) && request.Method == http.MethodPost && w.mayRefresh() {
+	// The end of a session is not tried again.
+	if err == nil && refusal(response.StatusCode) && post && w.mayRefresh() {
 		if helper := w.refresh(request.Context()); helper != nil {
 			seen.set(func() { seen.helper = helper })
 		} else {
@@ -109,7 +123,12 @@ func (w *web) RoundTrip(request *http.Request) (*http.Response, error) {
 		seen.set(func() { seen.unreached = true })
 		return nil, err
 	}
-	seen.set(func() { seen.status = response.StatusCode })
+	seen.set(func() {
+		seen.status = response.StatusCode
+		if post && response.StatusCode == http.StatusNotFound {
+			seen.pending--
+		}
+	})
 	if !refusal(response.StatusCode) {
 		w.lock.Lock()
 		w.stale = false

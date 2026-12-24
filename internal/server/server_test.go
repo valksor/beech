@@ -292,7 +292,10 @@ func garden(t *testing.T) (beech, dir string) {
 	return beech, dir
 }
 
-var everything = []string{"seeds:harvest", "seeds:sower", "tools:beds:plan", "tools:compost", "tools:pruning", "tools:water"}
+// everything has the items, and the server "almanac" of seeds.
+var everything = []string{
+	"almanac", "seeds:harvest", "seeds:sower", "tools:beds:plan", "tools:compost", "tools:pruning", "tools:water",
+}
 
 var everyPrompt = []string{"seeds:harvest", "tools:beds:plan", "tools:compost", "tools:pruning", "tools:water"}
 
@@ -334,18 +337,22 @@ func TestRecordedStartup(t *testing.T) {
 		for name, caller := range callers {
 			t.Run(file+"/"+name, func(t *testing.T) {
 				send := serve(t, caller(t))
+				tools := []string{"load", "search"}
+				if name == "valid" {
+					tools = []string{"call_read", "load", "search"}
+				}
 				for _, req := range recorded(t, file) {
 					if req.Method == "subscriptions/listen" {
 						continue // its response comes only when the client ends the subscription
 					}
-					checkStartup(t, req.Method, send.send(req.raw, req.ID))
+					checkStartup(t, req.Method, send.send(req.raw, req.ID), tools)
 				}
 			})
 		}
 	}
 }
 
-func checkStartup(t *testing.T, method string, got response) {
+func checkStartup(t *testing.T, method string, got response, tools []string) {
 	t.Helper()
 	switch {
 	case got.Error != nil:
@@ -353,11 +360,11 @@ func checkStartup(t *testing.T, method string, got response) {
 	case method == "server/discover" && !strings.HasPrefix(got.Result.Instructions, basicIntro):
 		t.Errorf("instructions: %q", got.Result.Instructions)
 	case method == "tools/list":
-		checkTools(t, got.Result.Tools)
+		checkTools(t, got.Result.Tools, tools)
 	}
 }
 
-func checkTools(t *testing.T, tools []mcp.Tool) {
+func checkTools(t *testing.T, tools []mcp.Tool, want []string) {
 	t.Helper()
 	var names []string
 	for _, tool := range tools {
@@ -366,7 +373,7 @@ func checkTools(t *testing.T, tools []mcp.Tool) {
 			t.Errorf("%s: %+v %v", tool.Name, tool.Annotations, tool.Meta)
 		}
 	}
-	if !slices.Equal(names, []string{"load", "search"}) {
+	if !slices.Equal(names, want) {
 		t.Errorf("tools: %v", names)
 	}
 }
@@ -464,7 +471,7 @@ func TestSearchAndLoad(t *testing.T) {
 	if len(commands) != 1 || commands[0].Name != "seeds:sower" || !slices.Equal(commands[0].AllowedTools, []string{"Read", "Grep"}) {
 		t.Errorf("agents: %+v", commands)
 	}
-	if got := send.tool("search", map[string]any{"kind": "tool"}); !got.Result.IsError {
+	if got := send.tool("search", map[string]any{"kind": "plugin"}); !got.Result.IsError {
 		t.Errorf("an unknown kind: %+v", got.Result)
 	}
 
@@ -544,7 +551,7 @@ func TestTwoRolesInOneDirectory(t *testing.T) {
 	if got := full.search(""); !slices.Equal(got, everything) {
 		t.Errorf("full: %v", got)
 	}
-	if got := limited.search(""); !slices.Equal(got, []string{"seeds:harvest", "seeds:sower"}) {
+	if got := limited.search(""); !slices.Equal(got, []string{"almanac", "seeds:harvest", "seeds:sower"}) {
 		t.Errorf("limited: %v", got)
 	}
 	if got := limited.search("water"); len(got) != 0 {
@@ -553,7 +560,7 @@ func TestTwoRolesInOneDirectory(t *testing.T) {
 	if got := limited.prompts(); !slices.Equal(got, []string{"seeds:harvest"}) {
 		t.Errorf("prompts: %v", got)
 	}
-	if got := limited.description(); strings.Contains(got, "tools") {
+	if got := limited.description(); strings.Contains(got, "tools:") || strings.Contains(got, "Packages: seeds, tools") {
 		t.Errorf("description: %s", got)
 	}
 	load := func(extra map[string]any) func(string) string {

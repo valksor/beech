@@ -44,7 +44,7 @@ func (v View) Package(name string) (Package, error) {
 	keys := slices.Sorted(maps.Keys(found))
 	switch len(keys) {
 	case 0:
-		return Package{}, v.unavailable(name)
+		return Package{}, v.Unavailable(name)
 	case 1:
 	default:
 		return Package{}, fmt.Errorf("%q fits more than one package: %s. Give the full name", name, strings.Join(keys, ", "))

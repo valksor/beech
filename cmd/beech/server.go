@@ -64,20 +64,6 @@ func runServer(ctx context.Context, args []string) error {
 	return approveServer(ctx, values[0])
 }
 
-// missingOf are the variables of a server that have no stored value and no default.
-func missingOf(server catalog.Server, entries []secrets.Entry) []string {
-	if server.Broken != "" {
-		return []string{}
-	}
-	binding := secrets.Binding{
-		Source: server.Source, Package: server.Package, Server: server.Declared, Origin: server.Definition.Origin(),
-	}
-	return append([]string{}, server.Definition.Missing(func(name string) bool {
-		binding.Variable = name
-		return slices.ContainsFunc(entries, func(e secrets.Entry) bool { return e.Binding == binding })
-	})...)
-}
-
 // storedEntries reads which values are stored. It needs no key.
 func storedEntries(home string) ([]secrets.Entry, error) {
 	if home == "" {
@@ -127,7 +113,7 @@ func listServers(out io.Writer, asJSON bool) error {
 		listed := listedServer{
 			Name: server.Name, Package: server.PackageName(), Server: server.Declared,
 			Transport: server.Definition.Transport, Problem: server.Broken,
-			Missing: missingOf(server, entries), Waiting: []string{},
+			Missing: append([]string{}, upstream.Missing(server, entries)...), Waiting: []string{},
 		}
 		if server.Definition.Transport == servers.SSE {
 			listed.Problem = "SSE is not supported yet"

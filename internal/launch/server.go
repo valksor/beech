@@ -200,6 +200,12 @@ func (p *Process) Stderr() string {
 
 // Exited reports whether the program has ended, and waits at most that long for it.
 func (p *Process) Exited(within time.Duration) bool {
+	// First without a wait: with both ready, a select takes either one.
+	select {
+	case <-p.exited:
+		return true
+	default:
+	}
 	select {
 	case <-p.exited:
 		return true

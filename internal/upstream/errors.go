@@ -40,31 +40,80 @@ type Error struct {
 	// Stderr is the end of standard error of a server that did not connect. It is for a person only.
 	Stderr  string
 	message string
+	// gone means that the server forgot the session and did not get the request.
+	gone bool
 }
 
 func (e *Error) Error() string { return string(e.Kind) + ": " + e.message }
 
-func (s *Session) fail(kind Kind, format string, args ...any) *Error {
-	return &Error{Kind: kind, message: fmt.Sprintf("the MCP server %q of %s ", s.server.Name, s.server.PackageName()) +
+// Gone reports that the request can be sent again on a new connection, because the server did not get it.
+func Gone(err error) bool {
+	var failed *Error
+	return errors.As(err, &failed) && failed.gone
+}
+
+func newError(server catalog.Server, kind Kind, format string, args ...any) *Error {
+	return &Error{Kind: kind, message: fmt.Sprintf("the MCP server %q of %s ", server.Name, server.PackageName()) +
 		fmt.Sprintf(format, args...)}
 }
 
-// setCommand is the command that stores one value of this server.
-func (s *Session) setCommand(variable string) string {
-	return "beech secret set " + catalog.ShellWord(s.server.PackageName()+":"+s.server.Declared) + " " +
+func (s *Session) fail(kind Kind, format string, args ...any) *Error {
+	return newError(s.server, kind, format, args...)
+}
+
+// setCommand is the command that stores one value of a server.
+func setCommand(server catalog.Server, variable string) string {
+	return "beech secret set " + catalog.ShellWord(server.PackageName()+":"+server.Declared) + " " +
 		catalog.ShellWord(variable)
 }
 
-func (s *Session) missing(names []string) *Error {
+// Missing are the variables of a server that have no stored value and no default.
+func Missing(server catalog.Server, entries []secrets.Entry) []string {
+	if server.Broken != "" {
+		return nil
+	}
+	binding := bindingOf(server)
+	return server.Definition.Missing(func(name string) bool {
+		binding.Variable = name
+		return slices.ContainsFunc(entries, func(e secrets.Entry) bool { return e.Binding == binding })
+	})
+}
+
+// bindingOf is what each stored value of a server is bound to, without the variable.
+func bindingOf(server catalog.Server) secrets.Binding {
+	return secrets.Binding{
+		Source: server.Source, Package: server.Package, Server: server.Declared, Origin: server.Definition.Origin(),
+	}
+}
+
+// MissingError says how a person gives the values.
+func MissingError(server catalog.Server, names []string) *Error {
 	var commands []string
 	for _, name := range names {
 		if secrets.CheckName(name) != nil {
 			commands = append(commands, fmt.Sprintf("Beech does not fill %s, and no value can be stored for it", name))
 			continue
 		}
-		commands = append(commands, "a person can set it in a terminal with: "+s.setCommand(name))
+		commands = append(commands, "a person can set it in a terminal with: "+setCommand(server, name))
 	}
-	return s.fail(CredentialMissing, "has no value for %s: %s", strings.Join(names, ", "), strings.Join(commands, "; "))
+	return newError(server, CredentialMissing, "has no value for %s: %s",
+		strings.Join(names, ", "), strings.Join(commands, "; "))
+}
+
+// lost is the error of a request on an open connection. unreceived means that the server did not get the request.
+func (s *Session) lost(
+	parent, limited context.Context, limit time.Duration, seen *probe, err error, unreceived bool,
+) error {
+	failed := s.explain(parent, limited, limit, seen, err)
+	if failed == nil {
+		return parent.Err()
+	}
+	// An answer of the server and a time limit leave the connection as it was.
+	if failed.Kind != Failed && limited.Err() == nil {
+		s.broken.Store(true)
+	}
+	failed.gone = unreceived && errors.Is(err, mcp.ErrSessionMissing)
+	return failed
 }
 
 // refused is the error for a 401 or a 403.
@@ -88,7 +137,7 @@ func (s *Session) refused(status int, helper error) *Error {
 		}
 	}
 	for _, name := range s.storedNames() {
-		fmt.Fprintf(&more, ". To set it again: %s", s.setCommand(name))
+		fmt.Fprintf(&more, ". To set it again: %s", setCommand(s.server, name))
 	}
 	return s.fail(CredentialRefused, "refused the request (%d %s)%s", status, http.StatusText(status), more.String())
 }
