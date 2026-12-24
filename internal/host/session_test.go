@@ -49,7 +49,7 @@ func TestSessionThatIsRefused(t *testing.T) {
 		new(`,"tools":[""]`):                     codeBadRequest,
 		new(`,"off":["beds"]`):                   codeBadRequest,
 		new(`,"off":["beds@garden/skill/a/b"]`):  codeBadRequest,
-		new(`,"sandbox":"required"`):             codeSandboxNotReady,
+		new(`,"max_grants":{}`):                  codeBadRequest,
 		new(`,"role":"absent"`):                  codeUnknownRole,
 		new(`,"events":["PostCompact"]`):         codeUnknownEvent,
 		new(`,"parent":"bs_x"`):                  codeNotSupported,

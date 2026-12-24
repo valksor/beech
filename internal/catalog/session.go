@@ -20,6 +20,8 @@ type Session struct {
 	Off []string
 	// DenyFailures makes each failure of a hook that can stop an action a deny.
 	DenyFailures bool
+	// Maximum, when set, confines each program and is the largest grant that the host accepts.
+	Maximum *config.Grant
 	// Folder is where the session is stored. It is empty with an error.
 	Folder string
 	// Person means that the host can ask a person, about the calls of the tools that it sends with these events.

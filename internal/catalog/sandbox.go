@@ -12,6 +12,7 @@ import (
 // Confine adds the sandbox that the rules of this view give a package. It never takes one away, so a caller that has
 // two views gets the sandbox of each.
 func (v View) Confine(pkg Package) Package {
+	pkg = v.required(pkg)
 	if pkg.Key == "" {
 		return pkg // reason: a server that a person added is in no package, and a rule confines only packages
 	}

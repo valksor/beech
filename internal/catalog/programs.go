@@ -34,6 +34,8 @@ type Package struct {
 	// Confined means that a matching rule puts its programs into the sandbox, and Grant is what counts for its source.
 	Confined bool
 	Grant    config.Grant
+	// Maximum is set when the host of the session requires the sandbox. A grant above it stops the program.
+	Maximum *config.Grant
 	// Unconfinable says why Beech cannot tell whether it needs the sandbox. Then nothing of it starts.
 	Unconfinable string
 	// Options are the userConfig options of the package.

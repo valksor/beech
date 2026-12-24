@@ -24,7 +24,9 @@ func Bind(caller catalog.Caller, flag, env *string) catalog.Caller {
 	handle, err := chosen(flag, env)
 	switch {
 	case err != nil:
-		refused := catalog.Session{Given: true, Err: err, DenyFailures: strict(flag, env)}
+		refused := catalog.Session{
+			Given: true, Err: err, DenyFailures: strict(flag, env), Maximum: refusedMaximum(flag, env),
+		}
 		caller.Session = func() catalog.Session { return refused }
 	case handle != "":
 		directory := caller.Dir
@@ -59,6 +61,11 @@ func chosen(flag, env *string) (string, error) {
 
 // strict reports whether a session of one of the values denies each failure.
 func strict(values ...*string) bool {
+	return anyFits(func(s Session) bool { return s.HookFailure == DenyFailures }, values...)
+}
+
+// anyFits reports whether fits holds for the session of one of the values. One that cannot be read counts.
+func anyFits(fits func(Session) bool, values ...*string) bool {
 	home, err := store.Open()
 	if err != nil {
 		return true
@@ -68,7 +75,7 @@ func strict(values ...*string) bool {
 			continue
 		}
 		content, err := Load(Folder(home, *value))
-		if err == nil && content.HookFailure == DenyFailures || err != nil && !errors.Is(err, ErrUnknown) {
+		if err == nil && fits(content) || err != nil && !errors.Is(err, ErrUnknown) {
 			return true
 		}
 	}
@@ -80,17 +87,18 @@ func Read(handle, directory string) catalog.Session {
 	result := catalog.Session{Given: true}
 	home, err := store.Open()
 	if err != nil {
-		result.Err = err
+		result.Err, result.Maximum = err, unreadable(err)
 		return result
 	}
 	folder := Folder(home, handle)
 	content, err := Load(folder)
 	if err != nil {
 		// A session that cannot be read can be a strict one.
-		result.Err, result.DenyFailures = err, !errors.Is(err, ErrUnknown)
+		result.Err, result.DenyFailures, result.Maximum = err, !errors.Is(err, ErrUnknown), unreadable(err)
 		return result
 	}
-	result.DenyFailures = content.HookFailure == DenyFailures
+	// Before the end of the session is looked at, so that an ended one keeps both.
+	result.DenyFailures, result.Maximum = content.HookFailure == DenyFailures, content.Maximum()
 	if result.Err = content.Over(folder); result.Err != nil {
 		return result
 	}

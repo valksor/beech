@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -26,9 +27,18 @@ func limits(
 	if pkg.Unconfinable != "" {
 		return nil, nil, fmt.Errorf("%w: %s", ErrSandbox, pkg.Unconfinable)
 	}
+	// Before anything is made: a grant is not cut down, so the program does not start at all.
+	if above := sandbox.Above(pkg, view.Directory).Flags(); above != "" {
+		return nil, nil, fmt.Errorf("%w: it needs more than the host of the session accepts: %s", ErrSandbox, above)
+	}
 	name, market, _ := strings.Cut(pkg.Key, "@")
+	state := store.SandboxDir(view.Home, market, name)
+	if pkg.Key == "" {
+		// A server that a person added has no package, and its data folder has its name.
+		state = store.SandboxServerDir(view.Home, filepath.Base(pkg.Data))
+	}
 	result := &sandbox.Limits{
-		Home: view.Home, State: store.SandboxDir(view.Home, market, name), Root: pkg.Root, Requires: pkg.Requires,
+		Home: view.Home, State: state, Root: pkg.Root, Requires: pkg.Requires,
 		Data: pkg.Data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
 	}
 	// reason: the view has reported a broken file, and the last valid copy applies here too

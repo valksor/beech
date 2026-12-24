@@ -106,7 +106,8 @@ Each request on a session needs `key`, unless the same `beech host` process made
 | `helper` | no | your sentence for "start your own helper". No effect yet |
 | `off` | no | items that are off (see below) |
 | `hook_failure` | no | `"deny"`: each failure of a hook that can stop an action blocks it |
-| `sandbox` | no | `"required"` is **not built yet**: `sandbox_not_ready` |
+| `sandbox` | no | `"required"`: each program of a package runs in the sandbox (see below) |
+| `max_grants` | no | the most that an approved grant can give in this session. Only with `sandbox` |
 
 Without a `session_id`, your events have no ID. Then a hook runs only if it can block a tool call, or if a rule names it. For example, a hook at `SessionStart` does not run.
 
@@ -126,6 +127,36 @@ The result:
 
 A rule can **require** a hook. If a required hook needs an event or a tool that you do not name, and the client's entry does not run it, the request fails with `not_covered`. `data.missing` lists `hook`, `event` and `tool`. `UserPromptExpansion` is not an event of `hook`, so only the client's entry can cover it today.
 
+### A required sandbox
+
+With `"sandbox": "required"`, Beech confines each program that it starts for this session: hooks (also those that run later), MCP servers and their `headersHelper`, declared programs, the run tool and `beech run`. No rule is needed. [The sandbox](sandbox.md) says what a confined program can reach. A server that a person added gets nothing beyond that.
+
+A person can approve more for a package with `beech grant set`. `max_grants` says how much of that you accept. Without it, you accept nothing.
+
+```json
+{"id": 2, "method": "session", "params": {"action": "new", "directory": "/home/ann/garden", "sandbox": "required", "max_grants": {"git": true, "read": ["~/notes"], "write": ["./out"], "programs": ["git"], "network": ["https://example.org"]}}}
+```
+
+| Member | Form | A grant is within it if |
+|---|---|---|
+| `git`, `decide`, `here_documents` | `true` or `false` | the member is `true` |
+| `read` | paths: absolute, `~/...` or `./...` | each path is in one of them, or in one of `write` |
+| `write` | the same | each path is in one of them |
+| `programs` | names | each name is in the list |
+| `network` | `"all"` or origins | each origin is in the list, or the member is `"all"`. `"all"` needs `"all"` |
+
+Beech compares paths after it resolves `~`, `./` and links. A path of `max_grants` that leaves the project through a link of the project counts for nothing.
+
+Beech does not cut a grant down. If one part of the grant of a package is above `max_grants`, no program of that package starts:
+
+- the catalog gives its servers, tools and programs `needs_sandbox`;
+- `problems` names its hooks. At its event, such a hook does not run and counts as failed;
+- its skills, commands and agents stay.
+
+If a required hook is above, `new` fails with `needs_sandbox`. `data.hooks` lists `hook` and `above`, in the form of `max_grants`. If a person approves more later, the required hook fails, so its call is denied.
+
+On a computer that cannot confine a program, `new` fails with `sandbox_not_ready`, and the message says why.
+
 ### Items that are off
 
 `off` is a list of references. It can only remove.
@@ -142,7 +173,7 @@ You cannot turn off a required hook: `required_hook`.
 
 ### `change`
 
-Give `handle` and at least one of `session_id`, `off`, `person`, `events`, `tools`, `client_hooks`, `helper`, `role`. A value that you give replaces the old one. `"role": ""` removes the role.
+Give `handle` and at least one of `session_id`, `off`, `person`, `events`, `tools`, `client_hooks`, `helper`, `role`. A value that you give replaces the old one. `"role": ""` removes the role. You cannot change `sandbox` or `max_grants`.
 
 The result has `send`, `problems` and `removed`: the references of what the session got before this change and does not get now. Tell the agent if it may have loaded one of them. (A later version lists only the loaded ones.)
 
@@ -150,7 +181,7 @@ Send a change of `session_id` when your conversation gets a new ID, for example 
 
 ### `attach`
 
-After a restart of `beech host`: `{"action": "attach", "handle", "key"}`. The result has the stored values, `send`, `environment` and `problems`. It fails with `not_covered` if a required hook is now not covered. Then use `change` with `key`.
+After a restart of `beech host`: `{"action": "attach", "handle", "key"}`. The result has the stored values, also `sandbox` and `max_grants`, and `send`, `environment` and `problems`. It fails with `not_covered` if a required hook is now not covered. Then use `change` with `key`.
 
 ### `end`
 
@@ -160,7 +191,8 @@ After a restart of `beech host`: `{"action": "attach", "handle", "key"}`. The re
 
 - It works in the project directory, below it, and in its Git worktrees.
 - With a handle that is unknown, ended, expired, or used in another directory, the client gets **no items**. Hooks still run, but without a session ID, so hooks that may send data of a session do not run.
-- An ended session keeps `hook_failure`.
+- An ended session keeps `hook_failure`, `sandbox` and `max_grants`. Its hooks that run later are still confined.
+- A session that Beech cannot read counts as one with `sandbox: "required"` and no `max_grants`. An unknown handle does not.
 - `BEECH_SESSION=none` means "no session".
 - If your program has its own MCP client, start `beech mcp` yourself with the values of `environment`, in the project directory. Its tools are then those of the session.
 - You can also write `--session <handle>` in the client's MCP entry. If it differs from `BEECH_SESSION`, the client gets nothing.
@@ -191,6 +223,7 @@ Each item has:
 | `input_schema` | tool, program | |
 | `tools_listed` | server | `false`: Beech has no saved tool list of it yet |
 | `note` | server, tool | a server: what a person or an agent must do before it works. A tool: why it has no `direct_name` |
+| `needs_sandbox` | server, tool, program | what the grant of the package has above `max_grants`, in the same form. Its program does not start |
 
 `beech show <directory> --json` has the same list in `catalog`, for a terminal.
 
@@ -315,13 +348,14 @@ Until then, `send` can get old. Read it again with `attach` after you know that 
 | `unknown_role` | no role has this name |
 | `not_covered` | a required hook would not run |
 | `required_hook` | `off` names a required hook |
-| `sandbox_not_ready` | `sandbox: "required"` does not work yet |
+| `sandbox_not_ready` | this computer cannot confine a program |
+| `needs_sandbox` | a required hook needs more than `max_grants` |
 | `too_large` | the line or the `result` is too large |
 | `cancelled` | `cancel` stopped the request |
 | `not_supported` | the method or field is not built yet |
 | `internal` | Beech failed. Refuse the call |
 
-`needs_sandbox`, `unknown_item`, `not_allowed` and `login_failed` are for parts that are not built yet.
+`unknown_item`, `not_allowed` and `login_failed` are for parts that are not built yet.
 
 ## A complete example
 

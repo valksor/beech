@@ -32,6 +32,7 @@ const (
 	codeNotCovered      = "not_covered"
 	codeRequiredHook    = "required_hook"
 	codeSandboxNotReady = "sandbox_not_ready"
+	codeNeedsSandbox    = "needs_sandbox"
 	codeTooLarge        = "too_large"
 	codeCancelled       = "cancelled"
 	codeNotSupported    = "not_supported"

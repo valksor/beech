@@ -82,6 +82,9 @@ func PrepareServer(view catalog.View, client []string, program ServerProgram) (C
 		}
 	case !filepath.IsAbs(result.Path):
 		result.Path = filepath.Join(program.Package.Root, result.Path)
+	case own:
+		// The sandbox opens its runtime, as for a program that was looked up by name.
+		result.found = result.Path
 	}
 	declared := maps.Clone(program.Env)
 	for _, name := range ownVariables {

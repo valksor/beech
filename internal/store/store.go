@@ -549,6 +549,11 @@ func SandboxDir(home, market, pkg string) string {
 	return filepath.Join(home, "sandbox", "package", market, pkg)
 }
 
+// SandboxServerDir is the private folder of a confined server that a person added.
+func SandboxServerDir(home, name string) string {
+	return filepath.Join(home, "sandbox", "server", name)
+}
+
 // RemoveData removes the data folder of one package, and its private folder of the sandbox.
 func (s Store) RemoveData(ctx context.Context, market, pkg string) error {
 	// An empty part would name more than one package.
@@ -570,13 +575,13 @@ func (s Store) removeLocked(ctx context.Context, dir string) (err error) {
 // ServerDir is the data folder of a server that a person added.
 func (s Store) ServerDir(name string) string { return filepath.Join(s.dir, "servers", name) }
 
-// RemoveServerData removes the data folder of a server that a person added.
+// RemoveServerData removes the data folder of a server that a person added, and its private folder of the sandbox.
 func (s Store) RemoveServerData(ctx context.Context, name string) error {
 	// Another text would name another folder.
 	if err := CheckOwnName(name); err != nil {
 		return err
 	}
-	return s.removeLocked(ctx, s.ServerDir(name))
+	return errors.Join(s.removeLocked(ctx, s.ServerDir(name)), s.removeLocked(ctx, SandboxServerDir(s.dir, name)))
 }
 
 func (s Store) marketDir(name string) string { return filepath.Join(s.dir, "store", name) }

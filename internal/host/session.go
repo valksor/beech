@@ -37,6 +37,8 @@ type sessionParams struct {
 	Off         *[]string `json:"off"`
 	HookFailure string    `json:"hook_failure"`
 	Sandbox     string    `json:"sandbox"`
+	// MaxGrants is what "sandbox": "required" accepts.
+	MaxGrants *config.Grant `json:"max_grants"`
 	// The four of a child session, which is not built yet.
 	Parent    jsontext.Value `json:"parent"`
 	ParentKey jsontext.Value `json:"parent_key"`
@@ -48,7 +50,7 @@ type sessionParams struct {
 var actions = map[string][]string{
 	"new": {
 		"directory", "role", "session_id", "client", "profile", "client_hooks", "events", "tools", "person", "commands",
-		"helper", "off", "hook_failure", "sandbox", "parent", "parent_key", "agent", "read_only",
+		"helper", "off", "hook_failure", "sandbox", "max_grants", "parent", "parent_key", "agent", "read_only",
 	},
 	"change": {"handle", "key", "session_id", "off", "person", "events", "tools", "client_hooks", "helper", "role"},
 	"attach": {"handle", "key"},
@@ -86,6 +88,9 @@ type stored struct {
 	Helper      string   `json:"helper"`
 	Off         []string `json:"off"`
 	HookFailure string   `json:"hook_failure"`
+	// Sandbox and MaxGrants are those of "new".
+	Sandbox   string       `json:"sandbox"`
+	MaxGrants config.Grant `json:"max_grants"`
 }
 
 func (c *connection) session(ctx context.Context, params jsontext.Value) (any, error) {
@@ -132,10 +137,6 @@ func (c *connection) create(home store.Store, in sessionParams) (any, error) {
 	switch {
 	case in.Parent != nil || in.ParentKey != nil || in.Agent != nil || in.ReadOnly != nil:
 		return nil, refused(codeNotSupported, "child sessions are not built yet")
-	case in.Sandbox == "required":
-		return nil, refused(codeSandboxNotReady, "Beech cannot force a sandbox yet")
-	case in.Sandbox != "":
-		return nil, refused(codeBadRequest, `"sandbox" must be "required"`)
 	case in.HookFailure != "" && in.HookFailure != session.DenyFailures:
 		return nil, refused(codeBadRequest, `"hook_failure" must be %q`, session.DenyFailures)
 	case in.Client != "" && in.Client != config.ClientClaude && in.Client != config.ClientCodex:
@@ -157,11 +158,17 @@ func (c *connection) create(home store.Store, in sessionParams) (any, error) {
 		Directory: location.Dir, Client: in.Client, Profile: in.Profile, HookFailure: in.HookFailure,
 		Commands: in.Commands,
 	}
+	if err := in.confine(&content); err != nil {
+		return nil, err
+	}
 	if err := in.apply(home, &content); err != nil {
 		return nil, err
 	}
 	covered, err := check(home, content)
 	if err != nil {
+		return nil, err
+	}
+	if err := needsSandbox(covered.view); err != nil {
 		return nil, err
 	}
 	handle, key, folder, err := session.New(home, content)
@@ -352,7 +359,8 @@ func (c *connection) attach(home store.Store, in sessionParams) (any, error) {
 			Directory: content.Directory, Role: content.Role, SessionID: content.ID, Client: content.Client,
 			Profile: content.Profile, ClientHooks: content.ClientHooks, Events: list(content.Events),
 			Tools: list(content.Tools), Person: content.Person, Commands: content.Commands, Helper: content.Helper,
-			Off: list(content.Off), HookFailure: content.HookFailure,
+			Off: list(content.Off), HookFailure: content.HookFailure, Sandbox: content.Sandbox,
+			MaxGrants: content.MaxGrants,
 		},
 		Send: covered.send, Problems: covered.problems, Environment: map[string]string{session.Env: in.Handle},
 	}, nil

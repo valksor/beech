@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -141,36 +142,6 @@ func grantNotes(grant config.Grant) []string {
 	return notes
 }
 
-// grantText is one grant as the flags that give it.
-func grantText(grant config.Grant) string {
-	var parts []string
-	add := func(flag string, values ...string) {
-		for _, value := range values {
-			parts = append(parts, flag+" "+value)
-		}
-	}
-	if grant.Git {
-		parts = append(parts, "--git")
-	}
-	add("--read", grant.Read...)
-	add("--write", grant.Write...)
-	add("--program", grant.Programs...)
-	add("--network", grant.Network.Origins...)
-	if grant.Network.All {
-		add("--network", "all")
-	}
-	if grant.Decide {
-		parts = append(parts, "--decide")
-	}
-	if grant.HereDocuments {
-		parts = append(parts, "--here-documents")
-	}
-	if len(parts) == 0 {
-		return "nothing"
-	}
-	return strings.Join(parts, " ")
-}
-
 const otherSource = " (for another source of the marketplace, so it does not count)"
 
 func listGrants(out io.Writer, asJSON bool) error {
@@ -202,7 +173,7 @@ func listGrants(out io.Writer, asJSON bool) error {
 		if ref, err := config.ParseRef(key); err == nil && sources[ref.Marketplace].Address != grant.Source {
 			note = otherSource
 		}
-		line(out, "%s  %s%s", key, grantText(grant), note)
+		line(out, "%s  %s%s", key, cmp.Or(grant.Flags(), "nothing"), note)
 	}
 	return nil
 }

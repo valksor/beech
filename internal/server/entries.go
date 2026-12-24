@@ -6,6 +6,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
 )
 
 // Entry is one item, server, tool or program of the catalog that a host gets and that "beech show --json" prints.
@@ -32,6 +33,8 @@ type Entry struct {
 	// ToolsListed is that of a server: false until its tools were listed once.
 	ToolsListed *bool  `json:"tools_listed,omitempty"`
 	Note        string `json:"note,omitempty"`
+	// NeedsSandbox is what the grant of the package has above the maximum of the session, so it does not start.
+	NeedsSandbox *config.Grant `json:"needs_sandbox,omitempty"`
 }
 
 // Entries lists what the caller gets, also the items that only a person may run. It contacts nothing, and it has no
@@ -60,6 +63,7 @@ func Entries(view catalog.View) (result []Entry, problems []string) {
 			InputSchema: programSchema(program),
 		})
 	}
+	markAbove(view, result)
 	return result, problems
 }
 

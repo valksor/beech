@@ -41,5 +41,5 @@ func (c *connection) catalog(_ context.Context, params jsontext.Value) (any, err
 	return struct {
 		Items    []server.Entry `json:"items"`
 		Problems []string       `json:"problems"`
-	}{entries, append([]string{}, slices.Concat(view.Problems, problems)...)}, nil
+	}{entries, append([]string{}, slices.Concat(view.Problems, problems, aboveProblems(view))...)}, nil
 }

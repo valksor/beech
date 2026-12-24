@@ -2,6 +2,14 @@
 
 A rule with `--sandbox` runs the programs of a package in a sandbox: `sandbox-exec` on macOS, and an installed `bwrap` on Linux. `beech grant set` gives a package more, and a grant replaces the one before. A program that cannot be confined does not start.
 
+## Hosts
+
+A program that hosts agents can require the sandbox for a session, also without a rule. It says which grants it accepts, and a package with a larger grant does not start. [Connect a host to Beech](hosts.md#a-required-sandbox) has the details.
+
+A server that a person added has no package, so no rule confines it and no grant opens more for it. In such a session it runs in the sandbox with nothing extra.
+
+`beech server check` is for a person. It takes no session, so it confines only what a rule confines.
+
 ## Network
 
 A package has no network, also not to this computer. There are two grants.

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
@@ -22,6 +23,8 @@ const hostWord = "host-of-the-test"
 
 // TestMain makes the test binary act as "beech host", or as the worker that a hook starts.
 func TestMain(m *testing.M) {
+	// The sandbox of Linux starts the test binary as its relay.
+	sandbox.RunRelay()
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == hooks.WorkerCommand:
 		if err := hooks.Work(context.Background(), os.Args[2]); err != nil {
@@ -84,13 +87,19 @@ type world struct {
 // beds is the rule that turns "beds" on in the project.
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldOf(t, files())
+}
+
+// newWorldOf is newWorld with other files of the marketplace.
+func newWorldOf(t *testing.T, content map[string]string) *world {
+	t.Helper()
 	beech := testrepo.Isolate(t)
 	w := &world{t: t, beech: beech, home: os.Getenv("HOME"), dir: testrepo.Dir(t)}
 	home, err := store.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := home.Prepare(context.Background(), testrepo.New(t, files()), "")
+	found, err := home.Prepare(context.Background(), testrepo.New(t, content), "")
 	if err != nil {
 		t.Fatal(err)
 	}

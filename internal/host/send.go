@@ -22,7 +22,7 @@ type covered struct {
 
 // viewOf resolves what a session with these values gets, with the items of off turned off.
 func viewOf(content session.Session, off []string) catalog.View {
-	draft := catalog.Session{Given: true, ID: content.ID, Role: content.Role, Off: off}
+	draft := catalog.Session{Given: true, ID: content.ID, Role: content.Role, Off: off, Maximum: content.Maximum()}
 	return catalog.Resolve(catalog.Caller{
 		Dir: content.Directory, Role: scope.DefaultRole, Session: func() catalog.Session { return draft },
 	})
@@ -41,6 +41,7 @@ func check(home store.Store, content session.Session) (covered, error) {
 			result.problems = append(result.problems, fmt.Sprintf("%q in \"off\" names nothing that is installed", text))
 		}
 	}
+	result.problems = append(result.problems, aboveProblems(view)...)
 	entry, problem := clientEntry(home, content)
 	if problem != "" {
 		result.problems = append(result.problems, problem)
