@@ -31,8 +31,9 @@ type answer struct {
 	interrupt   bool
 	// top and specific are members that pass through: of the answer, and of "hookSpecificOutput".
 	top, specific map[string]jsontext.Value
-	// failure is set for a run that failed.
+	// failure is set for a run that failed, and refused are the hosts that its sandbox did not let it reach.
 	failure *Failure
+	refused []string
 }
 
 var (

@@ -17,6 +17,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -24,8 +25,8 @@ import (
 // could read a key in the home folder.
 func attempting(t *testing.T) (beech, dir string) {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("the sandbox of macOS")
+	if err := sandbox.Available(); err != nil {
+		t.Skip(err)
 	}
 	beech = testrepo.Isolate(t)
 	noRole(t)
@@ -198,13 +199,32 @@ func TestEachStartUsesTheSandbox(t *testing.T) {
 func TestSandboxedRunBehavesAsADirectOne(t *testing.T) {
 	beech, dir := attempting(t)
 	pid := filepath.Join(beech, "data", "garden", "seeds", "pid")
-	for _, confined := range []bool{false, true} {
+	source := sourceOf(t, "garden").Address
+	for name, test := range map[string]struct {
+		confined bool
+		grant    config.Grant
+		// same is that the program has the process of "beech run".
+		same bool
+	}{
+		"no sandbox": {same: true},
+		"a sandbox":  {confined: true},
+		"a sandbox with all that needs no parent": {
+			confined: true, grant: config.Grant{HereDocuments: true}, same: runtime.GOOS == "darwin",
+		},
+		"a sandbox with a proxy": {
+			confined: true, grant: config.Grant{Network: config.Network{Origins: []string{"https://example.invalid"}}},
+		},
+	} {
 		rule := config.Rule{Name: "beds", Directory: dir, Packages: []string{"seeds@garden"}}
 		want := "open"
-		if confined {
+		if test.confined {
 			rule.Sandbox, want = []string{config.EachPackage}, "closed"
 		}
-		writeConfig(t, beech, config.Config{Version: 1, SecretStore: "file", Rules: []config.Rule{rule}})
+		test.grant.Source = source
+		writeConfig(t, beech, config.Config{
+			Version: 1, SecretStore: "file", Rules: []config.Rule{rule},
+			Grants: map[string]config.Grant{"seeds@garden": test.grant},
+		})
 		if err := os.RemoveAll(pid); err != nil {
 			t.Fatal(err)
 		}
@@ -219,19 +239,19 @@ func TestSandboxedRunBehavesAsADirectOne(t *testing.T) {
 		// The script has the process and the group that the caller gave to Beech.
 		script = strings.TrimSpace(outcome(t, pid, "the script did not start"))
 		group, err := syscall.Getpgid(run.Process.Pid)
-		if err != nil || group != run.Process.Pid || script != strconv.Itoa(run.Process.Pid) {
-			t.Errorf("confined %v: process %s in group %d of %d: %v", confined, script, group, run.Process.Pid, err)
+		if err != nil || group != run.Process.Pid || test.same && script != strconv.Itoa(run.Process.Pid) {
+			t.Errorf("%s: process %s in group %d of %d: %v", name, script, group, run.Process.Pid, err)
 		}
 		if err := run.Process.Signal(syscall.SIGTERM); err != nil {
 			t.Fatal(err)
 		}
 		var ended *exec.ExitError
 		if err := run.Wait(); !errors.As(err, &ended) || ended.ExitCode() != 7 {
-			t.Errorf("confined %v: %v", confined, err)
+			t.Errorf("%s: %v", name, err)
 		}
 		if got := want + "\nsown\n" + dir + "\ntwo words '$HOME'\n"; stdout.String() != got ||
 			stderr.String() != "problem\nterm\n" {
-			t.Errorf("confined %v: %q %q", confined, stdout.String(), stderr.String())
+			t.Errorf("%s: %q %q", name, stdout.String(), stderr.String())
 		}
 	}
 }
@@ -257,7 +277,8 @@ func TestGrantCommands(t *testing.T) {
 	}
 	for _, refused := range [][]string{
 		{"--read", "/"}, {"--write", "~/"}, {"--read", beech}, {"--read", "notes"},
-		{"--network", "https://example.invalid"}, {"--network", "all", "--network", "https://example.invalid"},
+		{"--network", "example.invalid"}, {"--network", "all", "--network", "https://example.invalid"},
+		{"--network", "https://example.invalid/path"}, {"--network", "ftp://example.invalid"},
 		{"--program", "bin/trowel"},
 	} {
 		output, err := startTalk(t, append([]string{"grant", "set", "seeds@garden"}, refused...)...).end()
@@ -300,6 +321,15 @@ func TestGrantCommands(t *testing.T) {
 	}
 	contains(t, shown, "in the sandbox:", "seeds@garden: grants --git --read ~/notes")
 
+	output = yes(t, "grant", "set", "seeds@garden", "--network", "https://example.invalid",
+		"--network", "http://127.0.0.1:8080", "--here-documents")
+	contains(t, output, "the network, only to https://example.invalid, http://127.0.0.1:8080", "write here-documents")
+	listed, err = plain(t, "", "grant", "list")
+	if err != nil || listed != "seeds@garden  --network https://example.invalid --network http://127.0.0.1:8080 "+
+		"--here-documents\n" {
+		t.Errorf("%v: %q", err, listed)
+	}
+
 	contains(t, yes(t, "grant", "remove", "seeds@garden"), "grant seeds@garden")
 	if listed, err = plain(t, "", "grant", "list"); err != nil || listed != "There is no grant.\n" {
 		t.Errorf("%v: %q", err, listed)
@@ -326,15 +356,25 @@ func TestSeemsToNeed(t *testing.T) {
 	noRole(t)
 	repo := testrepo.New(t, map[string]string{
 		".claude-plugin/marketplace.json": `{"name":"garden","plugins":[{"name":"seeds","source":"./seeds"},` +
-			`{"name":"tools","source":"./tools"}]}`,
+			`{"name":"tools","source":"./tools"},{"name":"beans","source":"./beans"},` +
+			`{"name":"peas","source":"./peas"},{"name":"kale","source":"./kale"}]}`,
 		"seeds/scripts/sync.sh":   "git pull\nclaude -p hello\ncat ~/.claude/notes\n",
 		"tools/scripts/count.sh":  "echo \"${CLAUDE_PLUGIN_ROOT}/legit/.gitignore\"\n",
 		"tools/.mcp.json":         `{"mcpServers":{"a":{"type":"http","url":"https://x.invalid","headersHelper":"token"}}}`,
 		"seeds/skills/s/SKILL.md": "Use codex and curl.\n",
+		// A script of a shell with a here-document, whatever its name is, and a hook command with one.
+		"beans/bin/guard":       "#!/usr/bin/env bash\ncat <<END\nx\nEND\n",
+		"peas/hooks/hooks.json": `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"cat <<<x"}]}]}}`,
+		// Neither another language nor a file without such a first line.
+		"kale/scripts/a.py":       "#!/usr/bin/env python3\nprint(1 << 2)\n",
+		"kale/notes.md":           "cat <<END\n",
 		"tools/skills/s/SKILL.md": "A.\n",
 	})
 	output := yes(t, "source", "add", repo)
 	contains(t, output, "in the sandbox it seems to need: --git --network all --program claude --read ~/.claude",
 		"in the sandbox it seems to need: --network all")
 	lacks(t, output, "--program codex")
+	if got := strings.Count(output, "in the sandbox it seems to need: --here-documents"); got != 2 {
+		t.Errorf("%d packages need here-documents: %s", got, output)
+	}
 }

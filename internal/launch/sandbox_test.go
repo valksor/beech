@@ -17,9 +17,11 @@ func TestEveryStartIsKnown(t *testing.T) {
 	want := map[string]bool{
 		// The programs of packages: each goes into the sandbox.
 		"internal/launch/launch.go Exec": true, "internal/launch/tool.go wait": true,
-		"internal/launch/server.go Start": true,
+		"internal/launch/server.go Start": true, "internal/launch/parent.go supervise": true,
 		// The sandbox itself, tried with a program of the system.
-		"internal/sandbox/sandbox.go Check": false,
+		"internal/sandbox/sandbox.go Check": false, "internal/sandbox/bwrap.go tryBwrap": false,
+		// What runs inside the sandbox of Linux, and starts the program there.
+		"internal/sandbox/relay.go relay": false,
 		// Programs that Beech starts for itself: runtimes, git, the keychain, the browser, its worker and test tools.
 		"internal/launch/runtimes.go Version": false, "internal/store/git.go gitCommand": false,
 		"internal/secrets/keychain.go security": false, "cmd/beech/login.go (outside a function)": false,

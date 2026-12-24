@@ -72,15 +72,17 @@ func (r *runner) run(jobs []job) {
 // one is the answer of one run, also when the run failed.
 func (r *runner) one(j job) answer {
 	result, stderr, err := r.start(j)
+	refused := result.refused
 	if err == nil {
 		err = r.check(j, &result)
 	}
 	switch {
 	case err != nil:
-		return r.failed(j, err, stderr)
+		result = r.keepDeny(j, result, r.failed(j, err, stderr), err)
 	case !j.hook.Open:
-		return hide(r.event.name, result)
+		result = hide(r.event.name, result)
 	}
+	noteRefused(j, &result, refused)
 	return result
 }
 
@@ -161,7 +163,7 @@ func startError(err error) error {
 }
 
 // start runs the command of the hook and reads what it printed. stderr is the end of its standard error.
-func (r *runner) start(j job) (_ answer, stderr string, err error) {
+func (r *runner) start(j job) (result answer, stderr string, err error) {
 	h, name := j.hook, r.event.name
 	input, err := r.input(j)
 	if err != nil {
@@ -184,6 +186,8 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	defer cancel()
 	ran, err := launch.RunHook(ctx, r.ending, command, directory, string(input))
 	stderr = tail(ran.Stderr)
+	// Also a run that fails below says which hosts it could not reach.
+	defer func() { result.refused = ran.Refused }()
 	switch {
 	case ran.ExitCode >= 0:
 	case errors.Is(r.ending.Err(), context.DeadlineExceeded):
@@ -202,7 +206,6 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	if ran.Dropped > 0 {
 		return answer{}, stderr, errors.New("its output is over the limit of 1 MB")
 	}
-	var result answer
 	if h.Portable {
 		result, err = readPortable(name, ran.ExitCode, ran.Stdout)
 	} else {
@@ -212,7 +215,7 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	if err == nil && !command.Decides() {
 		err = undecided(&result)
 	}
-	return result, stderr, err
+	return result, stderr, shellFailed(ran.NoHereDocument, err)
 }
 
 // tail is the end of a text.

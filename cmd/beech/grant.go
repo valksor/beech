@@ -37,6 +37,7 @@ func runGrant(ctx context.Context, args []string) error {
 		repeated(flags, "program", &grant.Programs)
 		repeated(flags, "network", &network)
 		flags.BoolVar(&grant.Decide, "decide", false, "")
+		flags.BoolVar(&grant.HereDocuments, "here-documents", false, "")
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -89,8 +90,10 @@ func setGrant(ctx context.Context, key string, grant config.Grant, network []str
 			return err
 		}
 	}
-	if len(grant.Network.Origins) > 0 {
-		return errors.New("a list of origins is not supported yet: use \"--network all\", or no network")
+	for _, origin := range grant.Network.Origins {
+		if _, err := config.ParseOrigin(origin); err != nil {
+			return err
+		}
 	}
 	for _, path := range slices.Concat(grant.Read, grant.Write) {
 		if err := config.CheckGrantPath(path); err != nil {
@@ -126,8 +129,12 @@ func grantNotes(grant config.Grant) []string {
 	add(len(grant.Write) > 0, "read and change %s", strings.Join(grant.Write, ", "))
 	add(len(grant.Programs) > 0, "read the folders of the programs %s", strings.Join(grant.Programs, ", "))
 	add(grant.Network.All, "the network: they can send away everything that they can read")
+	add(len(grant.Network.Origins) > 0, "the network, only to %s: they can send these everything that they can read",
+		strings.Join(grant.Network.Origins, ", "))
 	add(grant.Decide, "answer \"allow\" and change the input and the results of tools, so they can run any command "+
 		"through the client")
+	add(grant.HereDocuments, "write here-documents in /tmp on macOS: they can then read and change the "+
+		"here-documents that shells outside the sandbox keep there, and so what those shells run")
 	if len(notes) == 1 {
 		return []string{"This grant gives nothing beyond what is always open."}
 	}
@@ -154,6 +161,9 @@ func grantText(grant config.Grant) string {
 	}
 	if grant.Decide {
 		parts = append(parts, "--decide")
+	}
+	if grant.HereDocuments {
+		parts = append(parts, "--here-documents")
 	}
 	if len(parts) == 0 {
 		return "nothing"

@@ -26,6 +26,8 @@ type Grant struct {
 	Programs []string `json:"programs,omitzero"`
 	Network  Network  `json:"network,omitzero"`
 	Decide   bool     `json:"decide,omitzero"`
+	// HereDocuments opens the files of the shell of macOS for here-documents in /tmp.
+	HereDocuments bool `json:"here_documents,omitzero"`
 }
 
 // Network is "all", or a list of origins.
@@ -98,8 +100,10 @@ func checkGrants(grants map[string]Grant) error {
 				return fmt.Errorf("%q: %q is not the name of a program", at+".programs", program)
 			}
 		}
-		if slices.Contains(grant.Network.Origins, "") {
-			return fmt.Errorf("%q: an origin is empty", at+".network")
+		for _, origin := range grant.Network.Origins {
+			if _, err := ParseOrigin(origin); err != nil {
+				return fmt.Errorf("%q: %w", at+".network", err)
+			}
 		}
 	}
 	return nil

@@ -104,11 +104,15 @@ func expand(path, project string) (string, error) {
 	return path, nil
 }
 
-// followed is a path with its links resolved, and the folders that hold the links that it passed.
+// followed is a path with its links resolved, the folders that hold the links that it passed, and those links.
 type followed struct {
-	path  string
-	links []string
+	path    string
+	links   []string
+	crossed []crossing
 }
+
+// crossing is one link: where it is, and what it points to.
+type crossing struct{ at, to string }
 
 // follow resolves an absolute path one part at a time.
 func follow(path string) (followed, error) {
@@ -141,6 +145,7 @@ func follow(path string) (followed, error) {
 			return followed{}, fmt.Errorf("resolve %q: %w", path, err)
 		}
 		result.links = append(result.links, result.path)
+		result.crossed = append(result.crossed, crossing{at: next, to: target})
 		if filepath.IsAbs(target) {
 			result.path = "/"
 		}
