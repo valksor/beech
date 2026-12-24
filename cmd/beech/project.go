@@ -15,6 +15,7 @@ import (
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/projecthooks"
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/store"
 )
 
 const hooksOff = "off"
@@ -25,10 +26,14 @@ type shownProject struct {
 	Hooks     string `json:"hooks"`
 	// Approved counts the approved hooks of "pinned".
 	Approved int `json:"approved,omitzero"`
+	// Home, Sandbox and Grant are as in config.json.
+	Home    *config.Mirror `json:"home,omitzero"`
+	Sandbox bool           `json:"sandbox,omitzero"`
+	Grant   *config.Grant  `json:"grant,omitzero"`
 }
 
 func projectEntry(p config.Project) shownProject {
-	result := shownProject{Directory: p.Directory, Hooks: p.Hooks}
+	result := shownProject{Directory: p.Directory, Hooks: p.Hooks, Home: p.Home, Sandbox: p.Sandbox, Grant: p.Grant}
 	if p.Pinned != nil {
 		result.Approved = len(p.Pinned.Hooks)
 	}
@@ -41,7 +46,7 @@ func runProject(ctx context.Context, args []string) error {
 	}
 	flags := flag.NewFlagSet("project "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	var hooks string
+	var choice projectChoice
 	var asJSON bool
 	want := 1
 	switch args[0] {
@@ -49,7 +54,7 @@ func runProject(ctx context.Context, args []string) error {
 		flags.BoolVar(&asJSON, "json", false, "")
 		want = 0
 	case "set":
-		flags.StringVar(&hooks, "hooks", "", "")
+		choice.register(flags)
 	case "approve", "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -74,11 +79,14 @@ func runProject(ctx context.Context, args []string) error {
 	if args[0] == "approve" {
 		return approveProject(ctx, directory)
 	}
-	switch hooks {
+	switch choice.hooks {
 	case hooksOff:
+		if flags.NFlag() > 1 {
+			return errors.New("--hooks off removes the entry, so it takes no other flag")
+		}
 		return removeProject(ctx, directory)
 	case config.HooksOn, config.HooksPinned:
-		return setProject(ctx, directory, hooks)
+		return setProject(ctx, directory, choice)
 	}
 	return fmt.Errorf("give --hooks %s, %s or %s", config.HooksOn, hooksOff, config.HooksPinned)
 }
@@ -112,21 +120,29 @@ func supported(project projecthooks.Project) []projecthooks.Hook {
 	return slices.DeleteFunc(slices.Clone(project.Hooks), func(h projecthooks.Hook) bool { return h.Unsupported != "" })
 }
 
-func setProject(ctx context.Context, directory, hooks string) error {
+func setProject(ctx context.Context, directory string, choice projectChoice) error {
+	home, err := store.Open()
+	if err != nil {
+		return err
+	}
+	entry, err := choice.entry(directory, home.Dir())
+	if err != nil {
+		return err
+	}
 	return apply(ctx, func(settings *config.Config) (change, error) {
 		project, err := loadProject(*settings, directory)
 		if err != nil {
 			return change{}, err
 		}
-		entry := config.Project{Directory: directory, Hooks: hooks}
-		if hooks == config.HooksPinned {
+		entry := entry
+		if entry.Hooks == config.HooksPinned {
 			// An approval of a part would drop the rest without a word.
 			if len(project.Problems) > 0 {
 				return change{}, errors.New(strings.Join(project.Problems, "; "))
 			}
 			entry.Pinned = projecthooks.Approval(supported(project))
 		}
-		result := change{title: "project " + directory, new: projectEntry(entry), notes: projectNotes(hooks, project)}
+		result := change{title: "project " + directory, new: projectEntry(entry), notes: projectNotes(entry, project)}
 		i := slices.IndexFunc(settings.Projects, func(p config.Project) bool { return scope.SameDir(p.Directory, directory) })
 		if i < 0 {
 			settings.Projects = append(settings.Projects, entry)
@@ -140,12 +156,20 @@ func setProject(ctx context.Context, directory, hooks string) error {
 }
 
 // projectNotes say what a yes starts, and list each hook that would run now.
-func projectNotes(hooks string, project projecthooks.Project) []string {
-	notes := []string{
-		"In clients other than Claude Code, Beech runs these hooks with your rights and outside any sandbox.",
-		"They are code of the branch that is checked out, so another branch can run other code.",
+func projectNotes(entry config.Project, project projecthooks.Project) []string {
+	runs := "In clients other than Claude Code, Beech runs these hooks with your rights and outside any sandbox."
+	if entry.Sandbox {
+		runs = "In clients other than Claude Code, Beech runs these hooks in its sandbox. Claude Code runs them " +
+			"itself, outside of it."
 	}
-	if hooks == config.HooksPinned {
+	notes := []string{runs, "They are code of the branch that is checked out, so another branch can run other code."}
+	if entry.Grant != nil {
+		notes = append(notes, grantNotes(*entry.Grant)...)
+	}
+	if entry.Home != nil {
+		notes = append(notes, mirrorNote("these hooks", *entry.Home))
+	}
+	if entry.Hooks == config.HooksPinned {
 		notes = append(notes, "A new or changed hook, or a changed file that it names, does not run until "+
 			"\"beech project approve\".")
 	} else {
@@ -165,7 +189,7 @@ func projectNotes(hooks string, project projecthooks.Project) []string {
 			text += ", not supported: " + h.Unsupported
 		}
 		notes = append(notes, text)
-		if hooks == config.HooksPinned && len(h.Pin.Files) > 0 {
+		if entry.Hooks == config.HooksPinned && len(h.Pin.Files) > 0 {
 			notes = append(notes, "    files: "+strings.Join(slices.Sorted(maps.Keys(h.Pin.Files)), ", "))
 		}
 	}

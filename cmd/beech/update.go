@@ -180,7 +180,7 @@ func followSource(ctx context.Context, name string, follow bool) error {
 
 // cleanup follows each change of the store. The change has succeeded, so a failure is only a warning.
 func cleanup(ctx context.Context, home store.Store) {
-	if err := home.Cleanup(ctx); err != nil {
+	if err := errors.Join(home.Cleanup(ctx), tidy(home)); err != nil {
 		// reason: a warning that cannot be printed changes nothing
 		_, _ = fmt.Fprintln(os.Stderr, escapeLines("beech: warning: the cleanup failed: "+err.Error()))
 	}

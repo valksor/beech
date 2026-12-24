@@ -90,6 +90,8 @@ type Rule struct {
 	Required []Required `json:"required,omitzero"`
 	// Sandbox are the packages whose programs run in the sandbox, or "*" for all that the rule turns on.
 	Sandbox []string `json:"sandbox,omitzero"`
+	// Home turns on a mirrored home for the programs of a package, by "<package>@<marketplace>".
+	Home map[string]Mirror `json:"home,omitzero"`
 }
 
 // Role limits what a caller gets from what the rules turn on.
@@ -183,6 +185,7 @@ func (c Config) Validate() error {
 			checkEnv(key+".env", rule.Env),
 			checkRequired(key, rule),
 			checkSandbox(key+".sandbox", rule.Sandbox),
+			checkMirrors(key+".home", rule.Home),
 		); err != nil {
 			return err
 		}

@@ -48,6 +48,7 @@ func addSandbox(out *shown, view catalog.View) {
 		}
 		out.Sandbox = append(out.Sandbox, entry)
 	}
+	addProjectSandbox(out, view, settings)
 	if len(out.Sandbox) == 0 {
 		return
 	}
@@ -74,5 +75,12 @@ func printShownSandbox(out io.Writer, entries []shownSandbox) {
 			text += "; seems to need " + strings.Join(entry.SeemsToNeed, " ")
 		}
 		line(out, "%s", text)
+	}
+}
+
+// addProjectSandbox lists the hooks of the project, which are no package.
+func addProjectSandbox(out *shown, view catalog.View, settings config.Config) {
+	if entry, on := settings.Project(view.Directory, view.MainDirectory); on && entry.Sandbox {
+		out.Sandbox = append(out.Sandbox, shownSandbox{Package: config.ProjectKey, Grant: entry.Grant})
 	}
 }

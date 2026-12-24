@@ -31,13 +31,7 @@ func runGrant(ctx context.Context, args []string) error {
 		flags.BoolVar(&asJSON, "json", false, "")
 		want = 0
 	case "set":
-		flags.BoolVar(&grant.Git, "git", false, "")
-		repeated(flags, "read", &grant.Read)
-		repeated(flags, "write", &grant.Write)
-		repeated(flags, "program", &grant.Programs)
-		repeated(flags, "network", &network)
-		flags.BoolVar(&grant.Decide, "decide", false, "")
-		flags.BoolVar(&grant.HereDocuments, "here-documents", false, "")
+		grantFlags(flags, &grant, &network)
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -60,6 +54,40 @@ func runGrant(ctx context.Context, args []string) error {
 		}, nil)
 	}
 	return setGrant(ctx, values[0], grant, network)
+}
+
+// grantFlags are the flags that say what a grant gives.
+func grantFlags(flags *flag.FlagSet, grant *config.Grant, network *[]string) {
+	flags.BoolVar(&grant.Git, "git", false, "")
+	repeated(flags, "read", &grant.Read)
+	repeated(flags, "write", &grant.Write)
+	repeated(flags, "program", &grant.Programs)
+	repeated(flags, "network", network)
+	flags.BoolVar(&grant.Decide, "decide", false, "")
+	flags.BoolVar(&grant.HereDocuments, "here-documents", false, "")
+}
+
+// checkedGrant is the grant with its network, if each part of it can be granted. beech is the home folder of Beech.
+func checkedGrant(grant config.Grant, network []string, beech string) (_ config.Grant, err error) {
+	if len(network) > 0 {
+		if grant.Network, err = config.ParseNetwork(network); err != nil {
+			return grant, err
+		}
+	}
+	for _, origin := range grant.Network.Origins {
+		if _, err := config.ParseOrigin(origin); err != nil {
+			return grant, err
+		}
+	}
+	for _, path := range slices.Concat(grant.Read, grant.Write) {
+		if err := config.CheckGrantPath(path); err != nil {
+			return grant, err
+		}
+		if err := sandbox.CheckPath(path, beech); err != nil {
+			return grant, fmt.Errorf("%q cannot be granted: %w", path, err)
+		}
+	}
+	return grant, nil
 }
 
 // setGrant replaces what is approved for a package, so that a person sees all of it at once.
@@ -85,23 +113,8 @@ func setGrant(ctx context.Context, key string, grant config.Grant, network []str
 		return err
 	}
 	grant.Source = source.Address
-	if len(network) > 0 {
-		if grant.Network, err = config.ParseNetwork(network); err != nil {
-			return err
-		}
-	}
-	for _, origin := range grant.Network.Origins {
-		if _, err := config.ParseOrigin(origin); err != nil {
-			return err
-		}
-	}
-	for _, path := range slices.Concat(grant.Read, grant.Write) {
-		if err := config.CheckGrantPath(path); err != nil {
-			return err
-		}
-		if err := sandbox.CheckPath(path, home.Dir()); err != nil {
-			return fmt.Errorf("%q cannot be granted: %w", path, err)
-		}
+	if grant, err = checkedGrant(grant, network, home.Dir()); err != nil {
+		return err
 	}
 	return apply(ctx, func(settings *config.Config) (change, error) {
 		result := change{title: "grant " + key, new: grant, notes: grantNotes(grant)}

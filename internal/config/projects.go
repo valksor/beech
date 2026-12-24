@@ -14,6 +14,9 @@ const (
 	HooksPinned = "pinned"
 )
 
+// ProjectKey stands for the hooks of a project in place of "<package>@<marketplace>".
+const ProjectKey = "project"
+
 // Project is the choice of a person about the hooks of the project itself.
 type Project struct {
 	// Directory is the top of a repository, or a folder with ".claude".
@@ -21,6 +24,11 @@ type Project struct {
 	Hooks     string `json:"hooks"`
 	// Pinned is what was approved, only with "pinned".
 	Pinned *Approval `json:"pinned,omitzero"`
+	// Home turns on a mirrored home for these hooks.
+	Home *Mirror `json:"home,omitzero"`
+	// Sandbox puts these hooks into the sandbox, and Grant is what they get there.
+	Sandbox bool   `json:"sandbox,omitzero"`
+	Grant   *Grant `json:"grant,omitzero"`
 }
 
 // Approval holds the hooks that run.
@@ -63,7 +71,26 @@ func checkProjects(projects []Project) error {
 		case project.Pinned != nil && project.Hooks != HooksPinned:
 			return fmt.Errorf("%q: only %q has \"pinned\"", key, HooksPinned)
 		}
+		if err := project.checkStart(key); err != nil {
+			return err
+		}
 		seen[project.Directory] = true
+	}
+	return nil
+}
+
+// checkStart checks what a project sets for the start of its hooks.
+func (p Project) checkStart(at string) error {
+	if p.Grant != nil {
+		if !p.Sandbox || p.Grant.Source != "" {
+			return fmt.Errorf("%q: a grant of a project is for \"sandbox\": true and has no \"source\"", at)
+		}
+		if err := p.Grant.check(at + ".grant"); err != nil {
+			return err
+		}
+	}
+	if p.Home != nil {
+		return p.Home.check(at + ".home")
 	}
 	return nil
 }

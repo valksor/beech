@@ -56,6 +56,7 @@ func (v View) Package(name string) (Package, error) {
 			found[s.PackageName()] = Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data}
 		}
 	}
+	v.addWhole(found, name)
 	keys := slices.Sorted(maps.Keys(found))
 	switch len(keys) {
 	case 0:
@@ -67,6 +68,25 @@ func (v View) Package(name string) (Package, error) {
 	result := v.complete(keys[0], found[keys[0]])
 	result.Env, result.EnvFrom = v.PackageValues(keys[0])
 	return result, nil
+}
+
+// addWhole is for a package with only hooks or programs, which has no item and no server.
+func (v View) addWhole(found map[string]Package, name string) {
+	for key, entry := range v.packages {
+		if (name == key || name == entry.pkg.Name) && v.whole(key) {
+			found[key] = Package{
+				Name: entry.pkg.Name, Root: store.PackageDir(entry.dir, entry.market, entry.pkg.Name, entry.pkg.Version),
+				Data: filepath.Join(v.Home, "data", entry.market, entry.pkg.Name),
+			}
+		}
+	}
+}
+
+// whole reports whether the rules turn the package on as a whole, and the role allows all of it.
+func (v View) whole(key string) bool {
+	r := v.resolved
+	return r != nil && v.role != nil && r.on[key] && r.off[key] == "" && v.unusable(key) == "" && r.broken(key) == "" &&
+		(v.role.All || slices.Contains(v.role.Packages, key))
 }
 
 // PackageValues are what the rules give the programs of a package: those that name it or one of its items.

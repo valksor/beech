@@ -19,7 +19,7 @@ const allNetwork = "all"
 // Grant is what a person approved for the sandboxed programs of one package, beyond what is always open.
 type Grant struct {
 	// Source is the address of the marketplace. Another source with the same name gets nothing of this.
-	Source   string   `json:"source"`
+	Source   string   `json:"source,omitzero"`
 	Git      bool     `json:"git,omitzero"`
 	Read     []string `json:"read,omitzero"`
 	Write    []string `json:"write,omitzero"`
@@ -90,20 +90,28 @@ func checkGrants(grants map[string]Grant) error {
 		if grant.Source == "" {
 			return fmt.Errorf("%q is missing", at+".source")
 		}
-		for _, path := range slices.Concat(grant.Read, grant.Write) {
-			if err := CheckGrantPath(path); err != nil {
-				return fmt.Errorf("%q: %w", at, err)
-			}
+		if err := grant.check(at); err != nil {
+			return err
 		}
-		for _, program := range grant.Programs {
-			if program == "" || strings.ContainsRune(program, '/') {
-				return fmt.Errorf("%q: %q is not the name of a program", at+".programs", program)
-			}
+	}
+	return nil
+}
+
+// check checks what a grant opens.
+func (grant Grant) check(at string) error {
+	for _, path := range slices.Concat(grant.Read, grant.Write) {
+		if err := CheckGrantPath(path); err != nil {
+			return fmt.Errorf("%q: %w", at, err)
 		}
-		for _, origin := range grant.Network.Origins {
-			if _, err := ParseOrigin(origin); err != nil {
-				return fmt.Errorf("%q: %w", at+".network", err)
-			}
+	}
+	for _, program := range grant.Programs {
+		if program == "" || strings.ContainsRune(program, '/') {
+			return fmt.Errorf("%q: %q is not the name of a program", at+".programs", program)
+		}
+	}
+	for _, origin := range grant.Network.Origins {
+		if _, err := ParseOrigin(origin); err != nil {
+			return fmt.Errorf("%q: %w", at+".network", err)
 		}
 	}
 	return nil

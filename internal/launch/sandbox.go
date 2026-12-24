@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -27,9 +28,15 @@ func limits(
 		return nil, nil, fmt.Errorf("%w: %s", ErrSandbox, pkg.Unconfinable)
 	}
 	name, market, _ := strings.Cut(pkg.Key, "@")
+	state, data := store.SandboxDir(view.Home, market, name), pkg.Data
+	// The hooks of a project are in no package, so each project has its own private folders.
+	if pkg.Key == config.ProjectKey {
+		state = store.ProjectSandboxDir(view.Home, view.Directory)
+		data = filepath.Join(state, "data")
+	}
 	result := &sandbox.Limits{
-		Home: view.Home, State: store.SandboxDir(view.Home, market, name), Root: pkg.Root, Requires: pkg.Requires,
-		Data: pkg.Data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
+		Home: view.Home, State: state, Root: pkg.Root, Requires: pkg.Requires,
+		Data: data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
 		Fill: fillPrivate(view, pkg),
 	}
 	// reason: the view has reported a broken file, and the last valid copy applies here too

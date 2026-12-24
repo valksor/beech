@@ -104,6 +104,7 @@ type State struct {
 	// LastStart is nil when Beech has seen none, and LastHook too.
 	LastStart *Start `json:"last_start,omitempty"`
 	HookState
+	WrapperState
 	LastHook *HookRun `json:"last_hook,omitempty"`
 }
 
@@ -119,6 +120,9 @@ func Inspect(home string, profile config.Profile) (State, error) {
 		return state, err
 	}
 	if state.HookState, err = inspectHooks(profile); err != nil {
+		return state, err
+	}
+	if state.WrapperState, err = inspectWrapper(home, profile); err != nil {
 		return state, err
 	}
 	var seen Start
