@@ -14,19 +14,21 @@ type DataFolder struct {
 	Size          int64
 }
 
-// DataFolders lists the data folders of a marketplace. With an error, the list is there and a size can be too small.
+// DataFolders lists the data folders of a marketplace, with the private folders of its sandboxes. With an error, the
+// list is there and a size can be too small.
 func (s Store) DataFolders(market string) ([]DataFolder, error) {
-	dir := s.DataDir(market, "")
-	names, err := folders(dir)
-	if err != nil {
-		return nil, err
-	}
 	var result []DataFolder
 	var failed []error
-	for _, name := range names {
-		folder, err := measure(name, filepath.Join(dir, name))
-		failed = append(failed, err)
-		result = append(result, folder)
+	for _, dir := range []string{s.DataDir(market, ""), SandboxDir(s.dir, market, "")} {
+		names, err := folders(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			folder, err := measure(name, filepath.Join(dir, name))
+			failed = append(failed, err)
+			result = append(result, folder)
+		}
 	}
 	return result, errors.Join(failed...)
 }
@@ -61,3 +63,6 @@ func measure(pkg, dir string) (DataFolder, error) {
 	}
 	return folder, err
 }
+
+// RemoveTree removes a folder, also when a program left read-only folders in it. A link is removed and not followed.
+func RemoveTree(dir string) error { return removeAll(dir) }

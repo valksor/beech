@@ -62,6 +62,7 @@ func RunTool(ctx context.Context, call ToolEvent) (_ ToolAnswer, err error) {
 	if len(r.hooks) == 0 && len(r.requirements) == 0 {
 		return ToolAnswer{}, nil
 	}
+	call.Session = call.View.Session.ClientID(call.Session)
 	if r.event, err = call.event(); err != nil {
 		return ToolAnswer{}, err
 	}
@@ -75,6 +76,7 @@ func RunTool(ctx context.Context, call ToolEvent) (_ ToolAnswer, err error) {
 	if err != nil {
 		return ToolAnswer{}, err
 	}
+	r.refuseAsk(&verdict)
 	result := ToolAnswer{Input: verdict.input, Notes: verdict.notes}
 	switch {
 	// A client stops its agent at "continue": false, so the call must not happen either.

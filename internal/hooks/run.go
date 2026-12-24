@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/valksor/beech/internal/launch"
@@ -34,6 +35,8 @@ type job struct {
 	// unreadable is a hook that would see a file of a patch that Beech cannot read.
 	unreadable bool
 	answer     answer
+	// took is how long the run took.
+	took time.Duration
 }
 
 // run runs the hooks of the jobs at the same time and stores their answers.
@@ -53,7 +56,9 @@ func (r *runner) run(jobs []job) {
 				defer func() { <-slots }()
 			case <-r.ending.Done():
 			}
+			started := time.Now()
 			jobs[i].answer = r.one(jobs[i])
+			jobs[i].took = time.Since(started)
 		})
 	}
 	wait.Wait()
@@ -126,6 +131,10 @@ func (r *runner) input(j job) ([]byte, error) {
 // prepare builds the start of the hook, and says where it starts.
 func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string, error) {
 	pkg := h.view.ProgramPackage(h.Package)
+	// The sandbox of each directory of the event counts, so that neither can be used to get around it.
+	for _, view := range r.views {
+		pkg = view.Confine(pkg)
+	}
 	command, err := launch.PrepareHook(ctx, r.project, r.request.Env, launch.Hook{
 		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
 		EnvFile: h.Event == "SessionStart" || h.Event == "CwdChanged",
@@ -174,6 +183,8 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 		return answer{}, stderr, errors.New("it was stopped together with Beech")
 	case ctx.Err() != nil:
 		return answer{}, stderr, fmt.Errorf("it did not end in %g seconds", limit.Seconds())
+	case errors.Is(err, launch.ErrSandbox):
+		return answer{}, "", err
 	case errors.Is(err, launch.ErrNotStarted):
 		return answer{}, stderr, errors.New("it cannot start")
 	default:
@@ -186,8 +197,11 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	if h.Portable {
 		result, err = readPortable(name, ran.ExitCode, ran.Stdout)
 	} else {
-		strict := len(h.needs) > 0 || h.Block && !stops(name)
+		strict := len(h.needs) > 0 || (h.Block || r.project.Session.DenyFailures) && !stops(name)
 		result, err = readAnswer(name, ran.ExitCode, ran.Stdout, ran.Stderr, strict)
+	}
+	if err == nil && !command.Decides() {
+		err = undecided(&result)
 	}
 	return result, stderr, err
 }
@@ -221,14 +235,16 @@ func (r *runner) failed(j job, cause error, stderr string) answer {
 
 // blocks reports whether a failure denies.
 func (r *runner) blocks(required, onFailure bool) bool {
+	// A host can make each failure count as that of a required hook.
+	strict := r.project.Session.DenyFailures
 	switch name := r.event.name; {
 	case !pkgformat.CanStop(name):
 		return false
 	case stops(name):
 		// A block while the hook already keeps the agent working would loop.
-		return required && !r.event.fields.flag("stop_hook_active")
+		return (required || strict) && !r.event.fields.flag("stop_hook_active")
 	}
-	return required || onFailure
+	return required || onFailure || strict
 }
 
 // hide keeps of an answer only what guards: a deny or an ask without the text of the hook, and a changed input.

@@ -75,7 +75,10 @@ func installedPackages(
 		marketOnly[market] = snapshot.Marketplace.Unsupported
 		for _, pkg := range snapshot.Marketplace.Packages {
 			key := pkg.Name + "@" + market
-			packages[key] = installed{market: market, dir: snapshot.Dir, pkg: pkg, source: sources[market].Address}
+			packages[key] = installed{
+				market: market, dir: snapshot.Dir, pkg: pkg, source: sources[market].Address,
+				revision: snapshot.Revision(pkg.Name),
+			}
 			order = append(order, key)
 		}
 	}

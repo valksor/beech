@@ -330,6 +330,9 @@ func describe(out io.Writer, snapshot store.Snapshot) {
 		}
 		line(out, "")
 		describePackage(out, market.Name, pkg)
+		if pkg.Unavailable == "" {
+			printNeeds(out, store.PackageDir(snapshot.Dir, market.Name, pkg.Name, pkg.Version), pkg)
+		}
 	}
 	printUnchosenDependencies(out, snapshot)
 }

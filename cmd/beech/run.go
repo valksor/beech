@@ -24,6 +24,7 @@ func runProgram(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	role := flags.String("role", "", "")
 	project := flags.String("project", "", "")
+	handle := flags.String("session", "", "")
 	// All that follows "--" belongs to the program, so only the part before it is read.
 	values, err := parseWant(flags, args[:split], 1)
 	if err != nil {
@@ -46,7 +47,7 @@ func runProgram(ctx context.Context, args []string) error {
 		}
 		caller.Dir, caller.DirErr = filepath.Abs(*givenProject)
 	}
-	view := catalog.Resolve(caller)
+	view := catalog.Resolve(bound(caller, flags, handle))
 	command, err := launch.Prepare(ctx, view, values[0], args[split+1:], os.Environ())
 	if err != nil {
 		for _, problem := range view.Problems {

@@ -59,6 +59,7 @@ func runRule(ctx context.Context, args []string) error {
 		repeated(flags, "required", &required)
 		repeated(flags, "required-program", &programs)
 		repeated(flags, "required-explicit", &explicit)
+		repeated(flags, "sandbox", &rule.Sandbox)
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -268,8 +269,9 @@ func listRules(out io.Writer, asJSON bool) error {
 		for _, entry := range rule.Required {
 			required = append(required, requiredText(entry))
 		}
-		line(out, "%s  %s%s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
-			listText("items", rule.Items), listText("off", rule.Off), listText("env", env), listText("required", required))
+		line(out, "%s  %s%s%s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
+			listText("items", rule.Items), listText("off", rule.Off), listText("env", env), listText("required", required),
+			listText("sandbox", rule.Sandbox))
 		for _, text := range hookLines(view, rule) {
 			line(out, "%s", text)
 		}

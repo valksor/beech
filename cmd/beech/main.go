@@ -20,9 +20,12 @@ import (
 
 const usage = `usage:
   beech mcp [--role <name>] [--run-tool] [--tools <search|direct>] [--profile <id>]
+            [--session <handle>]
                                               MCP server on standard input and output, with --run-tool
                                               also a tool that runs programs outside the client's sandbox,
                                               with --tools direct each tool of an MCP server as its own tool
+  beech host                                  JSON lines on standard input and output, for a program that
+                                              hosts agents, see docs/hosts.md
   beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--tools <search|direct>]
                 [--mcp-from-host] [--ask]
                                               the MCP and hook entries for a client profile, and remember the
@@ -48,7 +51,8 @@ const usage = `usage:
                                               declare a program of a package as read-only, or change it
   beech program remove <name>                 remove that, also from the rules and roles
   beech program list [--json]                 the declared programs
-  beech run [--role <name>] [--project <directory>] <package> -- <command> [<argument>...]
+  beech run [--role <name>] [--project <directory>] [--session <handle>]
+            <package> -- <command> [<argument>...]
                                               a program with the environment of a package
   beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <name> <VARIABLE> [--expires <YYYY-MM-DD>]
@@ -77,14 +81,22 @@ const usage = `usage:
   beech runtime list [--json]                 the runtimes, and their versions now
   beech runtime set <name> <path> [--minimum <version>]
   beech runtime remove <name>
-  beech hook <claude-code|codex> [--role <name>] [--profile <id>] [--ask] [--catalog]
+  beech hook <claude-code|codex> [--role <name>] [--profile <id>] [--session <handle>] [--ask]
+             [--catalog]
                                               run the hooks of packages for the event on standard input,
                                               with --ask an "ask" of a hook goes to Claude Code, with
                                               --catalog only list the skills when a session starts
   beech rule list [--json]                    the rules, and their hooks
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
                  [--env <NAME>=<value>]... [--required <h>]... [--required-program <h>=<program>]...
-                 [--required-explicit <h>]...
+                 [--required-explicit <h>]... [--sandbox <p|*>]...
+                                              with --sandbox the programs of <p>, or of each package that
+                                              the rule turns on, run in a sandbox, and do not start without
+  beech grant set <p> [--git] [--read <path>]... [--write <path>]... [--program <name>]... [--network all]
+                  [--decide]                  what the programs of <p> get in the sandbox, in place of the
+                                              grant before. A path is absolute or starts with ~/ or ./
+  beech grant list [--json]                   the grants
+  beech grant remove <p>
   beech rule remove <name>
   beech role list [--json]                    the roles
   beech role set <name> (--all | [--package <p>]... [--item <i>]...) [--write]
@@ -122,8 +134,12 @@ func run(ctx context.Context, args []string) error {
 			return runPackage(ctx, args[1:])
 		case "rule":
 			return runRule(ctx, args[1:])
+		case "grant":
+			return runGrant(ctx, args[1:])
 		case "hook":
 			return runHook(ctx, args[1:])
+		case "host":
+			return runHost(ctx, args[1:])
 		case hooks.WorkerCommand: // not in the usage, because only "beech hook" starts it
 			return runHookWorker(ctx, args[1:])
 		case "role":
@@ -157,6 +173,7 @@ func run(ctx context.Context, args []string) error {
 	runTool := flags.Bool("run-tool", false, "")
 	tools := config.ToolsFlag(flags)
 	profile := flags.String("profile", "", "")
+	handle := flags.String("session", "", "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
 	}
@@ -169,7 +186,7 @@ func run(ctx context.Context, args []string) error {
 			given = role
 		}
 	})
-	caller := callerFrom(given)
+	caller := bound(callerFrom(given), flags, handle)
 	caller.RunTool, caller.Direct, caller.Profile = *runTool, *tools == config.ToolsDirect, *profile
 	// A write to a client that is gone must fail and not end Beech, which has programs to end.
 	broken := make(chan os.Signal, 1)

@@ -46,6 +46,17 @@ type Commit struct {
 	Package string `json:"package,omitempty"`
 }
 
+// Revision is the commit that the package is from: that of its own repository, or else that of the marketplace.
+func (s Snapshot) Revision(pkg string) string {
+	if i := slices.IndexFunc(s.Commits, func(c Commit) bool { return c.Package == pkg }); i >= 0 {
+		return s.Commits[i].Commit
+	}
+	if i := slices.IndexFunc(s.Commits, func(c Commit) bool { return c.Package == "" }); i >= 0 {
+		return s.Commits[i].Commit
+	}
+	return ""
+}
+
 // skipped are the packages that were not chosen: without them, two choices can give the same commits.
 func snapshotID(commits []Commit, skipped ...string) string {
 	lines := make([]string, 0, len(commits)+len(skipped))

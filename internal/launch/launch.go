@@ -17,6 +17,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -135,6 +136,10 @@ type Command struct {
 	Dir string
 	// Warnings are for standard error, because standard output belongs to the program.
 	Warnings []string
+
+	// limits are set for the program of a confined package, and found is Path when Beech looked it up by name.
+	limits *sandbox.Limits
+	found  string
 }
 
 // Prepare builds the start of a command, if the caller may run programs of the package. client is its environment.
@@ -160,21 +165,20 @@ func prepare(ctx context.Context, view catalog.View, pkg catalog.Package, comman
 		// The values go only to what was checked, and it looks programs up where the project cannot put one.
 		command, client = checked, trustedPath(client, view.Directory, view.MainDirectory)
 	}
-	result := Command{
-		Path: command[0], Args: command, Snapshots: pkg.Snapshots,
-		Warnings: slices.Concat(view.Problems, view.RuntimeProblems),
-	}
-	env, paths, identity, err := environment(view, pkg, client)
+	result, paths, identity, err := environment(view, pkg, client)
 	if err != nil {
 		return Command{}, err
 	}
-	result.Env = withValues(env, values)
+	result.Path, result.Args, result.Snapshots = command[0], command, pkg.Snapshots
+	result.Warnings = slices.Concat(view.Problems, view.RuntimeProblems, result.Warnings)
+	result.Env = withSession(withValues(result.Env, values), pkg)
 	if !strings.Contains(command[0], "/") {
 		for _, entry := range result.Env {
 			if path, ok := strings.CutPrefix(entry, "PATH="); ok {
 				if result.Path, err = Find(command[0], path); err != nil {
 					return Command{}, err
 				}
+				result.found = result.Path
 			}
 		}
 	}
@@ -182,24 +186,47 @@ func prepare(ctx context.Context, view catalog.View, pkg catalog.Package, comman
 	return result, nil
 }
 
-// environment is shared, so that each program of a package gets the same variables.
-func environment(view catalog.View, pkg catalog.Package, client []string) ([]string, Paths, []byte, error) {
+// withSession gives a program the session ID of a host, which no value of a rule or a package replaces.
+func withSession(env []string, pkg catalog.Package) []string {
+	if pkg.SessionID == "" {
+		return env
+	}
+	return withValues(env, map[string]string{"CLAUDE_CODE_SESSION_ID": pkg.SessionID})
+}
+
+// environment is shared, so that each program of a package gets the same variables and the same sandbox. The command
+// that it returns has both, and the caller adds what to start.
+func environment(view catalog.View, pkg catalog.Package, client []string) (Command, Paths, []byte, error) {
+	// Here and not only where the package was read, so that a package of another view cannot miss the rules of this one.
+	pkg = view.Confine(pkg)
+	if pkg.Confined {
+		client = trustedPath(client, view.Directory, view.MainDirectory)
+	}
 	project := claudeProject{Directory: view.Directory, Rules: slices.Sorted(slices.Values(view.Rules))}
 	identity, err := json.Marshal(project, json.Deterministic(true))
 	if err != nil {
-		return nil, Paths{}, nil, fmt.Errorf("encode the project of the Claude folder: %w", err)
+		return Command{}, Paths{}, nil, fmt.Errorf("encode the project of the Claude folder: %w", err)
 	}
 	sum := sha256.Sum256(identity)
 	paths := Paths{
 		Runtimes: config.RuntimeDir(view.Home), Root: pkg.Root, Requires: pkg.Requires,
 		Data: pkg.Data, Project: view.Directory, Config: filepath.Join(view.Home, "claude", hex.EncodeToString(sum[:16])),
 	}
+	identity = append(identity, '\n')
 	env, err := Environment(client, paths)
-	return env, paths, append(identity, '\n'), err
+	if err != nil {
+		return Command{}, Paths{}, nil, err
+	}
+	result := Command{Env: env}
+	result.limits, result.Warnings, err = limits(view, pkg, paths, env, identity)
+	return result, paths, identity, err
 }
 
 // makeFolders adds a warning when the folders cannot be made, because the program can work without them.
 func (c *Command) makeFolders(paths Paths, identity []byte) {
+	if c.limits != nil {
+		return // reason: the sandbox makes its own at the start, and a confined package does not get the shared folder
+	}
 	if err := makeFolders(paths, identity); err != nil {
 		c.Warnings = append(c.Warnings, "cannot make the folders of the package, so it may fail to write there: "+
 			strings.ReplaceAll(err.Error(), "\n", "; "))
@@ -226,9 +253,24 @@ func makeFolders(paths Paths, identity []byte) error {
 }
 
 // Exec replaces this process with the program, so that it behaves as in a direct start. It returns only on failure.
-func (c Command) Exec() error {
+func (c Command) Exec() (err error) {
+	inner, box, err := c.inside()
+	if err != nil {
+		return fmt.Errorf("start %q: %w", c.Path, err)
+	}
+	if box != nil {
+		defer func() { err = errors.Join(err, box.Close()) }()
+		// Nothing can report a failed start of the sandbox after the replacement, so it is tried first.
+		if err := box.Check(context.Background()); err != nil {
+			return fmt.Errorf("%w: %w. If this shell is in the sandbox of a client, use the run tool instead: "+
+				"\"beech mcp --run-tool\"", ErrSandbox, err)
+		}
+		if err := box.Keep(); err != nil {
+			return fmt.Errorf("start %q: %w", c.Path, err)
+		}
+	}
 	for _, snapshot := range c.Snapshots {
 		_ = store.Hold(snapshot) // reason: the program runs also without the lock
 	}
-	return fmt.Errorf("start %q: %w", c.Path, syscall.Exec(c.Path, c.Args, c.Env))
+	return fmt.Errorf("start %q: %w", c.Path, syscall.Exec(inner.Path, inner.Args, inner.Env))
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/launch"
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/session"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -40,6 +41,9 @@ type queued struct {
 	Digest  string `json:"digest"`
 	Event   string `json:"event"`
 	Session string `json:"session,omitzero"`
+	// Host is the folder of the session of a host, and HostID the ID that the host gave.
+	Host   string `json:"host,omitzero"`
+	HostID string `json:"host_id,omitzero"`
 	// Project and Directory are the two directories of the event.
 	Project   string    `json:"project"`
 	Directory string    `json:"directory"`
@@ -90,6 +94,7 @@ func (r *runner) add(j job) error {
 		Client: r.request.Client, Package: h.Package, Name: h.Name, Digest: h.Digest, Event: r.event.name,
 		Session: r.event.session, Project: r.projectDir, Directory: r.event.directory, Input: input,
 		Env: launch.Kept(r.request.Env), Time: time.Now().UTC(),
+		Host: r.project.Session.Folder, HostID: r.project.Session.ID,
 	}, json.Deterministic(true), lenient)
 	if err != nil {
 		return fmt.Errorf("encode the entry of the queue: %w", err)
@@ -166,6 +171,10 @@ func (q queued) find(ctx context.Context) (*runner, *found) {
 		request: Request{Client: q.Client, Env: q.Env, Caller: catalog.Caller{Dir: q.Project, Role: scope.DefaultRole}},
 		event:   event{name: q.Event, session: q.Session, directory: q.Directory},
 		ending:  ctx, projectDir: q.Project,
+	}
+	if q.Host != "" {
+		later := session.Later(q.Host, q.HostID)
+		r.request.Caller.Session = func() catalog.Session { return later }
 	}
 	r.find()
 	i := slices.IndexFunc(r.hooks, func(h *found) bool {

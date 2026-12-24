@@ -579,7 +579,7 @@ func (s Store) RemoveSource(ctx context.Context, name string, seen Source) (err 
 	if err := WriteJSON(s.stateFile(), current); err != nil {
 		return err
 	}
-	if err := removeAll(s.DataDir(name, "")); err != nil {
+	if err := errors.Join(removeAll(s.DataDir(name, "")), removeAll(SandboxDir(s.dir, name, ""))); err != nil {
 		return fmt.Errorf("the marketplace is removed, but its data is not: %w", err)
 	}
 	return nil
@@ -588,13 +588,18 @@ func (s Store) RemoveSource(ctx context.Context, name string, seen Source) (err 
 // DataDir is the data folder of a package, or of a whole marketplace when pkg is empty.
 func (s Store) DataDir(market, pkg string) string { return filepath.Join(s.dir, "data", market, pkg) }
 
-// RemoveData removes the data folder of one package.
+// SandboxDir is the private folder of a confined package, or of a whole marketplace when pkg is empty.
+func SandboxDir(home, market, pkg string) string {
+	return filepath.Join(home, "sandbox", "package", market, pkg)
+}
+
+// RemoveData removes the data folder of one package, and its private folder of the sandbox.
 func (s Store) RemoveData(ctx context.Context, market, pkg string) error {
 	// An empty part would name more than one package.
 	if !pkgformat.ValidName(market) || !pkgformat.ValidName(pkg) {
 		return fmt.Errorf("%q is not a package", pkg+"@"+market)
 	}
-	return s.removeLocked(ctx, s.DataDir(market, pkg))
+	return errors.Join(s.removeLocked(ctx, s.DataDir(market, pkg)), s.removeLocked(ctx, SandboxDir(s.dir, market, pkg)))
 }
 
 func (s Store) removeLocked(ctx context.Context, dir string) (err error) {
