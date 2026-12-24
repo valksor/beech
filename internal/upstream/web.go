@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const maxRedirects = 10
@@ -23,6 +25,8 @@ type web struct {
 	declared http.Header
 	// helper gives the headers of the headersHelper, or is nil.
 	helper func(context.Context) (http.Header, error)
+	// progress gets the progress messages of the answers.
+	progress func(*mcp.ProgressNotificationParams)
 	// life ends each request that runs, and refuses each new one.
 	life context.Context
 	end  context.CancelFunc
@@ -157,6 +161,9 @@ func (w *web) send(request *http.Request) (*http.Response, error) {
 	if err != nil {
 		release()
 		return nil, err
+	}
+	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+		response.Body = &tap{ReadCloser: response.Body, events: true, report: w.progress}
 	}
 	response.Body = &released{response.Body, release}
 	return response, nil

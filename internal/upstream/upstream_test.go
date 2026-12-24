@@ -204,9 +204,14 @@ func gone(t *testing.T, numbers []int) {
 	}
 }
 
+func invoke(ctx context.Context, session *Session, tool string, arguments any) (*mcp.CallToolResult, error) {
+	result, _, err := session.Start(Request{Tool: tool, Arguments: arguments}, nil).Next(ctx)
+	return result, err
+}
+
 func call(t *testing.T, session *Session, tool string) string {
 	t.Helper()
-	result, err := session.Call(context.Background(), tool, map[string]any{})
+	result, err := invoke(context.Background(), session, tool, map[string]any{})
 	if err != nil {
 		t.Fatalf("%s: %v", tool, err)
 	}
@@ -422,19 +427,19 @@ func TestCall(t *testing.T) {
 	}, nil)
 	keep(t, view, "almanac", "GARDEN_KEY", planted, "")
 	session := connect(t, view, "almanac")
-	_, err := session.Call(context.Background(), "boom", nil)
+	_, err := invoke(context.Background(), session, "boom", nil)
 	_ = checked(t, err, Failed, "bad key [redacted]")
-	_, err = session.Call(context.Background(), "slow", nil)
+	_, err = invoke(context.Background(), session, "slow", nil)
 	_ = checked(t, err, NotReachable, "did not answer in 0.3 seconds")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := session.Call(ctx, "dig", nil); !errors.Is(err, context.Canceled) {
+	if _, err := invoke(ctx, session, "dig", nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
 	}
 	if got := call(t, session, "dig"); got != "dug" {
 		t.Error(got)
 	}
-	_, err = session.Call(context.Background(), "die", nil)
+	_, err = invoke(context.Background(), session, "die", nil)
 	_ = checked(t, err, Ended, "beech server check almanac")
 }
 
@@ -468,7 +473,7 @@ func TestToolsAndFilter(t *testing.T) {
 	}
 	reported(t, some)
 	for _, tool := range []string{"dig", "die", "slow"} {
-		_, err := some.Call(context.Background(), tool, nil)
+		_, err := invoke(context.Background(), some, tool, nil)
 		_ = checked(t, err, Filtered, tool)
 	}
 	if got := names(connect(t, view, "none")); got != nil {

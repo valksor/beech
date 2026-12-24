@@ -88,7 +88,7 @@ func TestHTTPHeaders(t *testing.T) {
 		t.Errorf("description: %q", got)
 	}
 	reported(t, session)
-	_, err := session.Call(context.Background(), "boom", nil)
+	_, err := invoke(context.Background(), session, "boom", nil)
 	_ = checked(t, err, Failed, "bad key Bearer [redacted]")
 	if err := session.Close(); err != nil {
 		t.Fatal(err)
@@ -248,7 +248,7 @@ func TestHeadersHelper(t *testing.T) {
 	if got := last().Get("X-Run"); got != "2" || runs() != 2 {
 		t.Errorf("X-Run %q, %d runs", got, runs())
 	}
-	_, err := session.Call(context.Background(), "boom", nil)
+	_, err := invoke(context.Background(), session, "boom", nil)
 	_ = checked(t, err, Failed, "[redacted]")
 
 	// One 401 at the start.

@@ -81,6 +81,9 @@ type session struct {
 	writers map[string]string
 	// ending is done when the server ends, so that its programs get only a short time.
 	ending context.Context
+	// waits is for held, the waiting calls by their state.
+	waits sync.Mutex
+	held  map[string]*held
 }
 
 type prompt struct{ kind, description string }
@@ -108,7 +111,9 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	view := catalog.Resolve(caller)
 	ending, end := context.WithCancel(ctx)
 	defer end()
-	s := &session{caller: caller, prompts: map[string]prompt{}, ending: ending, pool: upstream.NewPool()}
+	s := &session{caller: caller, prompts: map[string]prompt{}, held: map[string]*held{}, ending: ending}
+	// A server that changed its tools changes the count in the catalog.
+	s.pool = upstream.NewPool(upstream.Events{ListChanged: func() { s.look() }, Completed: s.completed})
 	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, &mcp.ServerOptions{
 		Instructions: describe(view),
 		// A server that starts with no prompts can get some later.
@@ -125,6 +130,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 		Meta:        alwaysLoad(),
 	}, s.load)
 	s.register(view)
+	s.server.AddReceivingMiddleware(s.endCalls)
 	var recording sync.WaitGroup
 	if caller.Profile != "" {
 		s.server.AddReceivingMiddleware(recordStart(caller.Profile, started, &recording))
@@ -154,10 +160,23 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	cancel()
 	end()
 	<-done
+	s.cancelHeld(func(*held) bool { return true })
 	closing := s.pool.Close()
 	checking.Wait()
 	recording.Wait()
 	return errors.Join(err, closing)
+}
+
+// endCalls ends each call also when the server ends, so that a question to the client cannot hold the end.
+func (s *session) endCalls(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+		if method != "tools/call" {
+			return next(ctx, method, request)
+		}
+		ctx, stop := s.serving(ctx)
+		defer stop()
+		return next(ctx, method, request)
+	}
 }
 
 // look resolves the caller and lists what it gets, so that a call also follows a change at once.
@@ -376,9 +395,9 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 	return nil, out, nil
 }
 
-func (s *session) load(ctx context.Context, _ *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
+func (s *session) load(ctx context.Context, request *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
 	view := s.look()
-	text, err := s.read(ctx, view, in)
+	text, err := s.read(ctx, view, modesOf(request), in)
 	if err != nil {
 		return nil, nil, withProblems(err, view)
 	}
@@ -391,27 +410,27 @@ func (s *session) load(ctx context.Context, _ *mcp.CallToolRequest, in loadInput
 }
 
 // read is the text of an item, a tool or a server. An item wins over a server with the same name.
-func (s *session) read(ctx context.Context, view catalog.View, in loadInput) (string, error) {
+func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Modes, in loadInput) (string, error) {
 	if err := checkKind(in.Kind, kindTool, kindServer); err != nil {
 		return "", err
 	}
 	switch in.Kind {
 	case kindTool:
-		return s.loadTool(ctx, view, in)
+		return s.loadTool(ctx, view, modes, in)
 	case kindServer:
 		server, ok := offeredByName(view, in.Name)
 		if !ok {
 			return "", view.Unavailable(in.Name)
 		}
-		return s.loadServer(ctx, view, server, in)
+		return s.loadServer(ctx, view, server, modes, in)
 	}
 	item, err := view.Find(in.Name, in.Kind)
 	if err != nil {
 		if server, ok := offeredByName(view, in.Name); ok && in.Kind == "" {
-			return s.loadServer(ctx, view, server, in)
+			return s.loadServer(ctx, view, server, modes, in)
 		}
 		if in.Kind == "" && len(targets(offered(view), in.Name)) > 0 {
-			return s.loadTool(ctx, view, in)
+			return s.loadTool(ctx, view, modes, in)
 		}
 		return "", err
 	}

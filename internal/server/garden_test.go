@@ -71,8 +71,12 @@ func serveGarden(folder, name string) {
 	if exists(filepath.Join(folder, "slow-"+name)) {
 		until(context.Background(), filepath.Join(folder, "go"))
 	}
+	server := gardenServer(folder, name, key)
+	if old, talks := talking(name); talks {
+		server = talkServer(folder, old)
+	}
 	// reason: the end of the input is the normal end
-	_ = gardenServer(folder, name, key).Run(context.Background(), &mcp.StdioTransport{})
+	_ = server.Run(context.Background(), &mcp.StdioTransport{})
 }
 
 // bigNumber is above what a float holds exactly.

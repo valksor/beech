@@ -117,6 +117,12 @@ type toolClient struct {
 
 func connect(t *testing.T, caller catalog.Caller) *toolClient {
 	t.Helper()
+	return connectAs(t, caller, nil, "")
+}
+
+// connectAs connects a client with the options, and with a version of MCP if one is given.
+func connectAs(t *testing.T, caller catalog.Caller, options *mcp.ClientOptions, version string) *toolClient {
+	t.Helper()
 	inRead, inWrite := io.Pipe()
 	outRead, outWrite := io.Pipe()
 	ctx, stop := context.WithCancel(context.Background())
@@ -128,8 +134,9 @@ func connect(t *testing.T, caller catalog.Caller) *toolClient {
 		}
 		_ = outWrite.Close() // reason: a pipe never fails to close
 	}()
-	client := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil)
-	session, err := client.Connect(context.Background(), &mcp.IOTransport{Reader: outRead, Writer: inWrite}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, options)
+	session, err := client.Connect(context.Background(), &mcp.IOTransport{Reader: outRead, Writer: inWrite},
+		&mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
 		t.Fatal(err)
 	}

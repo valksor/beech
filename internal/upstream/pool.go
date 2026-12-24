@@ -18,6 +18,7 @@ import (
 
 // Pool keeps one connection for each server, and shares it between calls.
 type Pool struct {
+	events Events
 	// life ends each connect that runs.
 	life    context.Context
 	end     context.CancelFunc
@@ -54,15 +55,16 @@ func (c *connection) ended() bool {
 }
 
 // NewPool returns a pool without a connection. The caller has to call Close.
-func NewPool() *Pool {
-	p := &Pool{open: map[string]*connection{}, all: map[*connection]bool{}}
+func NewPool(events Events) *Pool {
+	p := &Pool{events: events, open: map[string]*connection{}, all: map[*connection]bool{}}
 	p.life, p.end = context.WithCancel(context.Background())
 	return p
 }
 
 // Use opens a connection if none fits, until release. The end of ctx stops only the wait, as others can wait too.
-func (p *Pool) Use(ctx context.Context, view catalog.View, server catalog.Server) (*Session, func(), error) {
-	fits, err := fingerprint(view, server)
+// A call that goes on keeps the connection open after release.
+func (p *Pool) Use(ctx context.Context, view catalog.View, server catalog.Server, modes Modes) (*Session, func(), error) {
+	fits, err := fingerprint(view, server, modes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -78,18 +80,11 @@ func (p *Pool) Use(ctx context.Context, view catalog.View, server catalog.Server
 		found = nil
 	}
 	if found == nil {
-		found = p.start(view, server, fits)
+		found = p.start(view, server, modes, fits)
 		p.open[ref] = found
 	}
-	found.users++
+	release := p.take(found)
 	p.lock.Unlock()
-
-	release := sync.OnceFunc(func() {
-		p.lock.Lock()
-		defer p.lock.Unlock()
-		found.users--
-		p.settle(found)
-	})
 	select {
 	case <-found.ready:
 	case <-ctx.Done():
@@ -103,15 +98,38 @@ func (p *Pool) Use(ctx context.Context, view catalog.View, server catalog.Server
 	return found.session, release, nil
 }
 
+// take counts one user of a connection, until the func that it returns is called. p.lock is held.
+func (p *Pool) take(c *connection) func() {
+	c.users++
+	return sync.OnceFunc(func() {
+		p.lock.Lock()
+		defer p.lock.Unlock()
+		c.users--
+		p.settle(c)
+	})
+}
+
 // start connects in the background. p.lock is held.
-func (p *Pool) start(view catalog.View, server catalog.Server, fits string) *connection {
+func (p *Pool) start(view catalog.View, server catalog.Server, modes Modes, fits string) *connection {
 	ctx, stop := context.WithCancel(p.life)
 	c := &connection{fits: fits, stop: stop, ready: make(chan struct{})}
 	p.all[c] = true
 	p.running.Go(func() {
 		defer close(c.ready)
 		defer stop()
-		c.session, c.err = Connect(ctx, view, server)
+		c.session, c.err = dial(ctx, view, server, link{
+			modes: modes, events: p.events,
+			hold: func() func() {
+				p.lock.Lock()
+				defer p.lock.Unlock()
+				return p.take(c)
+			},
+			current: func() bool {
+				p.lock.Lock()
+				defer p.lock.Unlock()
+				return !c.retired && !p.closed
+			},
+		})
 	})
 	return c
 }
@@ -174,7 +192,7 @@ func (p *Pool) Close() error {
 }
 
 // fingerprint takes the stored values sealed, so that no call has to read the keychain to compare them.
-func fingerprint(view catalog.View, server catalog.Server) (string, error) {
+func fingerprint(view catalog.View, server catalog.Server, modes Modes) (string, error) {
 	home, err := store.Open()
 	if err != nil {
 		return "", err
@@ -193,7 +211,8 @@ func fingerprint(view catalog.View, server catalog.Server) (string, error) {
 		Package             catalog.Package
 		Folders             servers.Folders
 		Values              []secrets.Entry
-	}{server.Source, server.Digest, view.ServerPackage(server), server.Folders, entries}, json.Deterministic(true))
+		Modes               Modes
+	}{server.Source, server.Digest, view.ServerPackage(server), server.Folders, entries, modes}, json.Deterministic(true))
 	if err != nil {
 		return "", fmt.Errorf("compare the connection of an MCP server: %w", err)
 	}

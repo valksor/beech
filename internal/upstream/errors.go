@@ -175,7 +175,7 @@ func (s *Session) classify(limited context.Context, limit time.Duration, seen *p
 	case redirected:
 		return s.fail(NotReachable, "redirects out of the origin %s, or changes the request, and Beech does not follow that",
 			servers.Origin(s.server.Definition.URL))
-	case errors.Is(limited.Err(), context.DeadlineExceeded):
+	case errors.Is(context.Cause(limited), context.DeadlineExceeded):
 		return s.fail(NotReachable, "did not answer in %g seconds", limit.Seconds())
 	case unreached:
 		return s.fail(NotReachable, "cannot be reached at %s", servers.Origin(s.server.Definition.URL))

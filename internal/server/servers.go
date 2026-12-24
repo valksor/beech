@@ -148,7 +148,9 @@ func oneServerOnly(in loadInput) error {
 }
 
 // loadTool describes one tool, from the saved list and else from the server.
-func (s *session) loadTool(ctx context.Context, view catalog.View, in loadInput) (string, error) {
+func (s *session) loadTool(ctx context.Context, view catalog.View, modes upstream.Modes, in loadInput) (
+	string, error,
+) {
 	wanted, err := oneTarget(view, in.Name)
 	if err != nil {
 		return "", err
@@ -160,7 +162,7 @@ func (s *session) loadTool(ctx context.Context, view catalog.View, in loadInput)
 	// reason: a list that cannot be read is written again by the connection
 	tools, readOnly, saved, _ := savedTools(view, server)
 	if !saved {
-		if tools, readOnly, err = s.listed(ctx, view, server); err != nil {
+		if tools, readOnly, err = s.listed(ctx, view, server, modes); err != nil {
 			return "", err
 		}
 	}
@@ -193,10 +195,10 @@ func (s *session) loadTool(ctx context.Context, view catalog.View, in loadInput)
 }
 
 // listed connects, and reads the tools that the caller can know about.
-func (s *session) listed(ctx context.Context, view catalog.View, server catalog.Server) (
+func (s *session) listed(ctx context.Context, view catalog.View, server catalog.Server, modes upstream.Modes) (
 	tools []*mcp.Tool, readOnly []string, err error,
 ) {
-	err = s.on(ctx, view, server, func(ctx context.Context, connection *upstream.Session) error {
+	err = s.on(ctx, view, server, modes, func(connection *upstream.Session) error {
 		all, err := connection.List(ctx)
 		if err != nil {
 			return err
@@ -209,11 +211,13 @@ func (s *session) listed(ctx context.Context, view catalog.View, server catalog.
 }
 
 // loadServer connects to the server, and names its tools.
-func (s *session) loadServer(ctx context.Context, view catalog.View, server catalog.Server, in loadInput) (string, error) {
+func (s *session) loadServer(
+	ctx context.Context, view catalog.View, server catalog.Server, modes upstream.Modes, in loadInput,
+) (string, error) {
 	if err := oneServerOnly(in); err != nil {
 		return "", err
 	}
-	tools, readOnly, err := s.listed(ctx, view, server)
+	tools, readOnly, err := s.listed(ctx, view, server, modes)
 	if err != nil {
 		return "", err
 	}

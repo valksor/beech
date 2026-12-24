@@ -27,6 +27,8 @@ import (
 const (
 	defaultStartup = 30 * time.Second
 	shell          = "/bin/sh"
+	// listDelay collects the notifications of a changed list that come close together.
+	listDelay = 200 * time.Millisecond
 )
 
 // A test shortens these.
@@ -47,8 +49,23 @@ type Session struct {
 	stored  map[string]string
 	expires map[string]string // by variable, only for the values that have a date
 
+	link link
+	// life ends each call and each read of the list.
+	life    context.Context
+	end     context.CancelFunc
+	running sync.WaitGroup // the calls and the reads of a changed list
+	// opened is closed when the connection can be used.
+	opened chan struct{}
+	// rereading keeps an older list from being saved after a newer one.
+	rereading sync.Mutex
+
 	lock  sync.Mutex
 	tools []*mcp.Tool
+	// calls are those that run, the oldest first, and asking counts the questions without an answer.
+	calls           []*Call
+	asking, started int
+	// stale means that a read of the changed list will start.
+	stale, closed bool
 	// broken means that a request found the connection lost.
 	broken atomic.Bool
 
@@ -60,10 +77,39 @@ type Session struct {
 	stopped error
 }
 
+// Events are what the servers tell outside of a call. Each func can be nil.
+type Events struct {
+	// ListChanged runs after a server changed its tools, and the new list is saved.
+	ListChanged func()
+	// Completed runs after a server said that a person is done at its address.
+	Completed func(*mcp.ElicitationCompleteParams)
+}
+
+// link is what a connection has of its pool and of the client of Beech. The zero value has nothing.
+type link struct {
+	modes  Modes
+	events Events
+	// hold keeps the connection open until the func that it returns is called.
+	hold func() func()
+	// current reports that the connection still takes new calls.
+	current func() bool
+}
+
 // Connect checks no rule and no role, because "server check" in a terminal needs none.
 func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Session, error) {
-	s := &Session{server: server}
+	return dial(ctx, view, server, link{})
+}
+
+func dial(ctx context.Context, view catalog.View, server catalog.Server, with link) (*Session, error) {
+	s := &Session{server: server, link: with, opened: make(chan struct{})}
+	s.life, s.end = context.WithCancel(context.Background())
 	definition := server.Definition
+	ready := false
+	defer func() {
+		if !ready {
+			s.end()
+		}
+	}()
 	switch {
 	case server.Broken != "":
 		return nil, s.fail(Failed, "is broken: %s", server.Broken)
@@ -112,6 +158,8 @@ func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Se
 	if err := saveList(s.home, server, s.tools); err != nil {
 		s.Warnings = append(s.Warnings, "the tool list is not saved: "+err.Error())
 	}
+	ready = true
+	close(s.opened)
 	return s, nil
 }
 
@@ -154,9 +202,11 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 			return err
 		}
 		// The end of the input is the first step of Stop, and it must not close what the program still writes to.
-		transport = &mcp.IOTransport{Reader: io.NopCloser(s.process.Stdout), Writer: s.process.Stdin}
+		reader := &tap{ReadCloser: io.NopCloser(s.process.Stdout), report: s.progressed}
+		transport = &mcp.IOTransport{Reader: reader, Writer: s.process.Stdin}
 	} else {
 		s.web = newWeb(filled.Headers)
+		s.web.progress = s.progressed
 		if filled.HeadersHelper != "" {
 			s.web.helper = func(ctx context.Context) (http.Header, error) { return s.helperHeaders(ctx, view, filled) }
 			if err := s.web.refresh(ctx); err != nil {
@@ -172,9 +222,9 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 		}
 	}
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "beech", Version: "0"},
-		&mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	client := mcp.NewClient(&mcp.Implementation{Name: "beech", Version: "0"}, s.clientOptions())
 	client.AddSendingMiddleware(noCache)
+	client.AddReceivingMiddleware(s.noOtherRequests)
 	var err error
 	if s.client, err = client.Connect(ctx, transport, nil); err != nil {
 		return err
@@ -185,6 +235,72 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 	}
 	_, err = s.list(ctx)
 	return err
+}
+
+// clientOptions tell a server what the client of Beech can do, and nothing more: no roots and no sampling.
+func (s *Session) clientOptions() *mcp.ClientOptions {
+	options := &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{},
+		// A question of a server with the new protocol goes on to the client of Beech, so the SDK must not answer it.
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	}
+	if modes := s.link.modes; modes != (Modes{}) {
+		asks := &mcp.ElicitationCapabilities{}
+		if modes.Form {
+			asks.Form = &mcp.FormElicitationCapabilities{}
+		}
+		if modes.URL {
+			asks.URL = &mcp.URLElicitationCapabilities{}
+		}
+		options.Capabilities.Elicitation, options.ElicitationHandler = asks, s.elicit
+	}
+	// With this handler, the SDK also subscribes to the changes of a server with the new protocol.
+	if s.link.events.ListChanged != nil {
+		options.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { s.listChanged() }
+	}
+	if completed := s.link.events.Completed; completed != nil {
+		options.ElicitationCompleteHandler = func(_ context.Context, request *mcp.ElicitationCompleteNotificationRequest) {
+			completed(request.Params)
+		}
+	}
+	return options
+}
+
+// listChanged reads the list once for all notifications that come before the read starts.
+func (s *Session) listChanged() {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.stale || s.closed {
+		return
+	}
+	s.stale = true
+	s.running.Go(s.reread)
+}
+
+func (s *Session) reread() {
+	select {
+	case <-s.life.Done():
+		return
+	case <-time.After(listDelay):
+	}
+	select {
+	case <-s.life.Done():
+		return
+	case <-s.opened:
+	}
+	s.rereading.Lock()
+	defer s.rereading.Unlock()
+	s.lock.Lock()
+	s.stale = false
+	s.lock.Unlock()
+	// A connection that is replaced must not save the list of its old declaration.
+	if s.link.current != nil && !s.link.current() {
+		return
+	}
+	// reason: nobody waits for this read, and a call reports a server that fails
+	if _, err := s.List(s.life); err == nil {
+		s.link.events.ListChanged()
+	}
 }
 
 // noCache takes the time to live from each tool list, so that the SDK never answers a list from its cache.
@@ -225,7 +341,14 @@ func (s *Session) list(ctx context.Context) ([]*mcp.Tool, error) {
 // List reads the tools as the server has them now, and saves them.
 func (s *Session) List(ctx context.Context) ([]*mcp.Tool, error) {
 	limit := s.startupLimit()
-	limited, cancel := context.WithTimeout(ctx, limit)
+	s.lock.Lock()
+	busy := len(s.calls) > 0
+	s.lock.Unlock()
+	limited, cancel := context.WithCancel(ctx)
+	// A server that does one thing at a time lists its tools only after the calls that run.
+	if !busy {
+		limited, cancel = context.WithTimeout(ctx, limit)
+	}
 	defer cancel()
 	seen := &probe{}
 	tools, err := s.list(context.WithValue(limited, probeKey{}, seen))
@@ -293,26 +416,6 @@ func (s *Session) Tools() []*mcp.Tool {
 // Ended reports that the connection cannot take another call.
 func (s *Session) Ended() bool { return s.broken.Load() || s.process != nil && s.process.Exited(0) }
 
-// Call calls one tool.
-func (s *Session) Call(ctx context.Context, tool string, arguments any) (*mcp.CallToolResult, error) {
-	if !s.allows(tool) {
-		return nil, s.fail(Filtered, "does not offer the tool %q: its definition leaves it out", tool)
-	}
-	limited, limit := ctx, s.server.Definition.ToolTimeout
-	if limit > 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
-	}
-	seen := &probe{}
-	result, err := s.client.CallTool(context.WithValue(limited, probeKey{}, seen),
-		&mcp.CallToolParams{Name: tool, Arguments: arguments})
-	if err != nil {
-		return nil, s.lost(ctx, limited, limit, seen, err, seen.unreceived())
-	}
-	return result, nil
-}
-
 // allows applies "enabled_tools" and "disabled_tools". A disabled tool wins.
 func (s *Session) allows(tool string) bool {
 	definition := s.server.Definition
@@ -328,13 +431,19 @@ func (s *Session) Stderr() string {
 	return lastPart(s.redact(s.process.Stderr()))
 }
 
-// Close returns only when nothing of the server runs any more.
+// Close cancels the calls that run, and returns only when nothing of the server runs any more.
 func (s *Session) Close() error {
 	s.once.Do(func() { s.stopped = s.close() })
 	return s.stopped
 }
 
 func (s *Session) close() (err error) {
+	s.lock.Lock()
+	s.closed = true
+	s.lock.Unlock()
+	s.end()
+	// After the program and the client, which a write to a program that reads nothing holds.
+	defer s.running.Wait()
 	if s.web != nil {
 		// A server that does not answer must not hold the end for long.
 		timer := time.AfterFunc(closeLimit, s.web.end)

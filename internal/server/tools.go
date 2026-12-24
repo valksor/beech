@@ -154,17 +154,15 @@ func (s *session) serving(ctx context.Context) (context.Context, func()) {
 }
 
 // on runs do with the connection to a server. A request that the server did not get is sent once more.
-func (s *session) on(ctx context.Context, view catalog.View, server catalog.Server,
-	do func(context.Context, *upstream.Session) error,
+func (s *session) on(ctx context.Context, view catalog.View, server catalog.Server, modes upstream.Modes,
+	do func(*upstream.Session) error,
 ) error {
-	ctx, stop := s.serving(ctx)
-	defer stop()
 	for attempt := 0; ; attempt++ {
-		connection, release, err := s.pool.Use(ctx, view, server)
+		connection, release, err := s.pool.Use(ctx, view, server, modes)
 		if err != nil {
 			return err
 		}
-		err = do(ctx, connection)
+		err = do(connection)
 		release()
 		if attempt > 0 || !upstream.Gone(err) {
 			return err
@@ -229,35 +227,37 @@ func answered(view catalog.View, result *mcp.CallToolResult, err error) *mcp.Cal
 	delete(meta, mcp.MetaKeyServerInfo)
 	return &mcp.CallToolResult{
 		Meta: meta, Content: result.Content, StructuredContent: result.StructuredContent, IsError: result.IsError,
+		InputRequests: result.InputRequests, RequestState: result.RequestState,
 	}
 }
 
 func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	// Before the look, which cancels the waiting calls of what is gone, so that the gates say why.
+	in, err := s.readInvocation(request)
 	view := s.look()
-	name, arguments, err := readCall(request.Params.Arguments)
 	if err != nil {
 		return answered(view, nil, err), nil
 	}
-	found, err := oneTarget(view, name)
+	defer in.drop()
+	found, err := oneTarget(view, in.name)
 	if err != nil {
 		return answered(view, nil, err), nil
 	}
 	var result *mcp.CallToolResult
-	err = s.on(ctx, view, found.server, func(ctx context.Context, connection *upstream.Session) error {
-		// From the server each time, so that a mark that it took back stops the call.
-		tools, err := connection.List(ctx)
+	err = s.on(ctx, view, found.server, modesOf(request), func(connection *upstream.Session) error {
+		tools, err := in.tools(ctx, connection)
 		if err != nil {
 			return err
 		}
 		readOnly := marked(view, found.server, tools)
-		tool, err := one(view, found.server, pick(visible(view, tools, readOnly), found.tool), name)
+		tool, err := one(view, found.server, pick(visible(view, tools, readOnly), found.tool), in.name)
 		if err != nil {
 			return err
 		}
 		if !slices.Contains(readOnly, tool.Name) {
-			return notReadOnly(view, found.server, tool, name)
+			return notReadOnly(view, found.server, tool, in.name)
 		}
-		result, err = connection.Call(ctx, tool.Name, arguments)
+		result, err = s.send(ctx, connection, found.server, tool.Name, in)
 		return err
 	})
 	return answered(view, result, err), nil
@@ -274,34 +274,35 @@ func notReadOnly(view catalog.View, server catalog.Server, tool *mcp.Tool, name 
 }
 
 func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	in, err := s.readInvocation(request)
 	view := s.look()
-	name, arguments, err := readCall(request.Params.Arguments)
 	if err != nil {
 		return answered(view, nil, err), nil
 	}
+	defer in.drop()
 	server, ok := offeredByName(view, strings.TrimPrefix(request.Params.Name, writePrefix))
 	if !ok || !view.Write {
-		return answered(view, nil, view.Unavailable(name)), nil
+		return answered(view, nil, view.Unavailable(in.name)), nil
 	}
 	var names []string
-	for _, t := range targets([]catalog.Server{server}, name) {
+	for _, t := range targets([]catalog.Server{server}, in.name) {
 		names = append(names, t.tool)
 	}
-	names = append(names, name) // the bare name
+	names = append(names, in.name) // the bare name
 	var result *mcp.CallToolResult
-	err = s.on(ctx, view, server, func(ctx context.Context, connection *upstream.Session) error {
+	err = s.on(ctx, view, server, modesOf(request), func(connection *upstream.Session) error {
 		tools := connection.Tools()
 		if !slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == names[0] }) {
 			var err error
-			if tools, err = connection.List(ctx); err != nil {
+			if tools, err = in.tools(ctx, connection); err != nil {
 				return err
 			}
 		}
-		tool, err := one(view, server, pick(tools, names...), name)
+		tool, err := one(view, server, pick(tools, names...), in.name)
 		if err != nil {
 			return err
 		}
-		result, err = connection.Call(ctx, tool.Name, arguments)
+		result, err = s.send(ctx, connection, server, tool.Name, in)
 		return err
 	})
 	return answered(view, result, err), nil
@@ -319,6 +320,10 @@ func (s *session) registerCalls(view catalog.View) {
 		}
 	}
 	s.pool.Keep(refs)
+	s.cancelHeld(func(waiting *held) bool {
+		_, writes := writers[waiting.via]
+		return !slices.Contains(refs, waiting.target.Server) || waiting.via != callRead && !writes
+	})
 	if listed := len(refs) > 0; listed != s.reading {
 		s.reading = listed
 		if listed {
