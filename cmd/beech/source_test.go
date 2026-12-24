@@ -75,6 +75,28 @@ func (s *screen) String() string {
 	return s.text.String()
 }
 
+// copy shows what comes from the terminal until endOfShow, and reports whether that came.
+func (s *screen) copy(from io.Reader) bool {
+	part := make([]byte, 4096)
+	for {
+		count, err := from.Read(part)
+		s.lock.Lock()
+		s.text.Write(part[:count])
+		shown, ended := strings.CutSuffix(s.text.String(), endOfShow)
+		if ended {
+			s.text.Reset()
+			s.text.WriteString(shown)
+		}
+		s.lock.Unlock()
+		if ended || err != nil {
+			return ended
+		}
+	}
+}
+
+// endOfShow is what the test writes to the terminal behind the last text of a program.
+const endOfShow = "\x00end\x00"
+
 const endOfInput = "\x04" // Ctrl-D at the start of a line
 
 func inTerminal(t *testing.T, answer string, args ...string) (string, error) {
@@ -115,15 +137,25 @@ func startTalk(t *testing.T, args ...string) *talk {
 	if err := run.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if err := slave.Close(); err != nil {
-		t.Fatal(err)
-	}
 	c := &talk{t: t, master: master, copied: make(chan struct{}), ended: make(chan error, 1)}
 	go func() {
-		_, _ = io.Copy(&c.shown, master) // reason: the read ends with an error when the program is gone
-		close(c.copied)
+		defer close(c.copied)
+		if !c.shown.copy(master) {
+			t.Error("the terminal closed before the end of the program")
+		}
 	}()
-	go func() { c.ended <- run.Wait() }()
+	go func() {
+		failed := run.Wait()
+		// macOS can lose the last text when the program is the last one that has the terminal open.
+		if _, err := io.WriteString(slave, endOfShow); err != nil {
+			t.Error(err)
+		}
+		<-c.copied
+		if err := slave.Close(); err != nil {
+			t.Error(err)
+		}
+		c.ended <- failed
+	}()
 	t.Cleanup(func() {
 		_ = run.Process.Kill() // reason: it has mostly ended
 	})

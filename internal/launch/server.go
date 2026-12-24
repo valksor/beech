@@ -53,6 +53,8 @@ func PrepareServer(view catalog.View, client []string, program ServerProgram) (C
 		return Command{}, errRelativeProgram
 	}
 	client = trustedPath(client, view.Directory, view.MainDirectory)
+	// A server of a package is for each client, so it lists no plugin of one of them.
+	view.Profile = ""
 	result, paths, identity, err := environment(view, program.Package, client)
 	if err != nil {
 		return Command{}, err

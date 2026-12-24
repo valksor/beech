@@ -63,6 +63,12 @@ const usage = `usage:
   beech option set <package> <key>            store a value that a package asks for in "userConfig"
   beech option list [--json]                  those values, without the sensitive ones
   beech option remove <package> <key>
+  beech project set <directory> --hooks <on|off|pinned>
+                                              run the hooks of the project itself in clients other than
+                                              Claude Code, with pinned only those that you approved
+  beech project approve <directory>           show what changed, ask, and approve it
+  beech project list [--json]                 the projects whose hooks Beech runs
+  beech project remove <directory>            run them no longer
   beech server add <name> --url <url> [--header "<Name>: <value>"]...
   beech server add <name> [--env <NAME>=<value>]... -- <command> [<argument>...]
   beech server add <name> --json <declaration>
@@ -131,6 +137,8 @@ func run(ctx context.Context, args []string) error {
 			return runPackage(ctx, args[1:])
 		case "rule":
 			return runRule(ctx, args[1:])
+		case "project":
+			return runProject(ctx, args[1:])
 		case "grant":
 			return runGrant(ctx, args[1:])
 		case "hook":

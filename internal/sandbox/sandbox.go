@@ -35,8 +35,10 @@ type Limits struct {
 	Project string
 	// Grant is what a person approved.
 	Grant config.Grant
-	// Identity is the content of the file of its Claude-shaped folder.
+	// Identity is the content of the file of its Claude-shaped folder, and Fill writes the rest there. It gets the
+	// folder and its path, and takes the lock only to write.
 	Identity []byte
+	Fill     func(claude *os.Root, folder string, lock func() (func() error, error)) error
 	// Runtimes are the runtimes that a person recorded, and Programs the files of the programs of the grant.
 	Runtimes, Programs []string
 }

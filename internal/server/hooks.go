@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/hooks"
 )
 
@@ -36,9 +37,21 @@ func aroundCall(view catalog.View, request *mcp.CallToolRequest, tool string, in
 		return value
 	}
 	return &hookedCall{event: hooks.ToolEvent{
-		View: view, Env: os.Environ(), Tool: tool, Input: input,
+		View: view, Env: os.Environ(), Tool: tool, Input: input, OwnProjectHooks: inClaudeCode(view, request),
 		Session: text("sessionId"), CallID: cmp.Or(text("claudecode/toolUseId"), text("callId")),
 	}}
+}
+
+// inClaudeCode reports whether the client is Claude Code, which runs the hooks of a project itself.
+func inClaudeCode(view catalog.View, request *mcp.CallToolRequest) bool {
+	if strings.HasPrefix(view.Profile, config.ClientClaude+"-") {
+		return true
+	}
+	if request.Session == nil {
+		return false
+	}
+	params := request.Session.InitializeParams()
+	return params != nil && params.ClientInfo != nil && params.ClientInfo.Name == config.ClientClaude
 }
 
 // aroundItem is a load as the Skill or the Task tool of Claude Code.

@@ -34,6 +34,8 @@ type shown struct {
 	Programs []shownProgram `json:"programs"`
 	// Hooks are those of each installed package, and the required ones that are not there.
 	Hooks []shownHook `json:"hooks"`
+	// ProjectHooks are those that the project itself declares for Claude Code.
+	ProjectHooks []shownProjectHook `json:"project_hooks"`
 	// CanSendData are packages that keep items from agents, and whose hooks and tools can send data.
 	CanSendData []string `json:"can_send_data"`
 	// Sandbox are the packages whose programs run in the sandbox here.
@@ -119,6 +121,7 @@ func runShow(args []string) error {
 	addValues(&out, view)
 	addProfiles(&out, view.Home)
 	addHooks(&out, view)
+	addProjects(&out, view)
 	addCatalog(&out, view)
 	addSessions(&out, view.Home)
 	addSandbox(&out, view)
@@ -136,7 +139,7 @@ func shownFrom(view catalog.View) shown {
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
 		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Values: []shownValue{},
 		Programs: []shownProgram{}, Profiles: []connect.State{}, Hooks: []shownHook{}, CanSendData: []string{},
-		Sandbox: []shownSandbox{},
+		Sandbox: []shownSandbox{}, ProjectHooks: []shownProjectHook{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -306,6 +309,7 @@ func printShown(out io.Writer, view shown) {
 	printShownServers(out, view.Servers)
 	printShownPrograms(out, view.Programs)
 	printShownHooks(out, view)
+	printShownProjectHooks(out, view.ProjectHooks)
 	if view.OpenSessions > 0 {
 		line(out, "open sessions of hosts: %d", view.OpenSessions)
 	}

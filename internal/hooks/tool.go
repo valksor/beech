@@ -30,6 +30,8 @@ type ToolEvent struct {
 	// Own is a package whose hooks get OwnInput, because they compare with the short name of its agent.
 	Own      string
 	OwnInput any
+	// OwnProjectHooks means that the client runs the hooks of the project itself, as Claude Code does.
+	OwnProjectHooks bool
 }
 
 // ToolAnswer is what all hooks of the event say.
@@ -56,7 +58,7 @@ func RunTool(ctx context.Context, call ToolEvent) (_ ToolAnswer, err error) {
 	request := Request{Client: ClaudeCode, Env: call.Env, Clean: func(string) string { return "" }}
 	r := &runner{
 		request: request, ending: ctx, project: call.View, projectDir: directory, directory: existing(directory),
-		home: value(call.Env, "HOME"), fixed: call.Fixed,
+		home: value(call.Env, "HOME"), fixed: call.Fixed, ownProjectHooks: call.OwnProjectHooks,
 	}
 	r.merge([]catalog.View{call.View})
 	if len(r.hooks) == 0 && len(r.requirements) == 0 {

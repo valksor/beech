@@ -28,7 +28,8 @@ type Caller struct {
 	RunTool bool
 	// Direct means that each tool of a server is a tool of the caller.
 	Direct bool
-	// Profile is the ID of the client profile in the entry, or nothing. It changes nothing that the caller gets.
+	// Profile is the ID of the client profile in the entry, its folder for a session of a host, or nothing. It changes
+	// only which plugins of the client the Claude-shaped folder lists.
 	Profile string
 	// Session reads the session of a host. It is nil for a caller without a handle.
 	Session func() Session
@@ -78,8 +79,9 @@ type View struct {
 	Programs []Program
 	// Write means that the role lets the caller run programs.
 	Write bool
-	// Direct is that of the caller.
-	Direct bool
+	// Direct is that of the caller, and Profile too.
+	Direct  bool
+	Profile string
 	// Session is what the session of a host gives the caller.
 	Session Session
 	// Home is the Beech home folder.
@@ -104,7 +106,9 @@ type installed struct {
 	pkg         pkgformat.Package
 	// source is the address of the marketplace, and revision the commit of the package.
 	source, revision string
-	options          []Option
+	// use is the added marketplace, for its times.
+	use     store.Source
+	options []Option
 }
 
 type resolution struct {
@@ -129,7 +133,7 @@ func Resolve(caller Caller) View {
 		caller = session.limit(caller)
 	}
 	view := View{
-		Directory: caller.Dir, Role: caller.Role, Direct: caller.Direct, Session: session,
+		Directory: caller.Dir, Role: caller.Role, Direct: caller.Direct, Profile: caller.Profile, Session: session,
 		roleGiven: caller.RoleGiven, runTool: caller.RunTool,
 	}
 	problem := func(err error) {

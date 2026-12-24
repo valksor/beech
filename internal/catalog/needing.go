@@ -74,7 +74,7 @@ func installedPackages(
 			key := pkg.Name + "@" + market
 			packages[key] = installed{
 				market: market, dir: snapshot.Dir, pkg: pkg, source: sources[market].Address,
-				revision: snapshot.Revision(pkg.Name),
+				revision: snapshot.Revision(pkg.Name), use: sources[market],
 			}
 			order = append(order, key)
 		}

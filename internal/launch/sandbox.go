@@ -30,6 +30,7 @@ func limits(
 	result := &sandbox.Limits{
 		Home: view.Home, State: store.SandboxDir(view.Home, market, name), Root: pkg.Root, Requires: pkg.Requires,
 		Data: pkg.Data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
+		Fill: fillPrivate(view, pkg),
 	}
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(view.Home)

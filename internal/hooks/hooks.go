@@ -42,6 +42,8 @@ type found struct {
 	// view is that of a directory that turns the hook on, and gives the values of its package.
 	view  catalog.View
 	needs []catalog.Requirement
+	// project is a hook of the project itself, which is in no package.
+	project bool
 }
 
 type runner struct {
@@ -64,6 +66,8 @@ type runner struct {
 	fixed    bool
 	own      string
 	ownInput jsontext.Value
+	// ownProjectHooks means that the client runs the hooks of the project itself.
+	ownProjectHooks bool
 }
 
 // Run returns what "beech hook" prints for the event. It is nothing when there is nothing to say.
@@ -87,7 +91,10 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, Limits(request.Client, event.name).Total)
 	defer cancel()
-	r := &runner{request: request, event: event, ending: ctx, home: value(request.Env, "HOME")}
+	r := &runner{
+		request: request, event: event, ending: ctx, home: value(request.Env, "HOME"),
+		ownProjectHooks: request.Client == ClaudeCode,
+	}
 	if err := r.load(); err != nil {
 		return nil, err
 	}
@@ -183,6 +190,11 @@ func (r *runner) merge(views []catalog.View) {
 				required[key] = true
 				r.requirements = append(r.requirements, requirement)
 			}
+		}
+	}
+	if !r.ownProjectHooks {
+		for _, hook := range projectHooks(r.project) {
+			r.hooks = append(r.hooks, &found{Hook: hook, view: r.project, project: true})
 		}
 	}
 	for _, hook := range r.hooks {

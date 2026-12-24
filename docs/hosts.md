@@ -110,6 +110,8 @@ Each request on a session needs `key`, unless the same `beech host` process made
 
 Without a `session_id`, your events have no ID. Then a hook runs only if it can block a tool call, or if a rule names it. For example, a hook at `SessionStart` does not run.
 
+A project can have hooks of its own in `.claude/settings.json`. They run only after a person turned them on with `beech project set`. With `client: "claude-code"`, Beech leaves them to the client, because Claude Code runs them itself. If you turned the hooks of Claude Code off, leave `client` out. Then Beech runs them with your events.
+
 Child sessions (`parent`, `parent_key`, `agent`, `read_only`) are **not built yet**.
 
 Name only those events and tools that you really control. For a tool, this means: the client waits for your answer before it runs the call, together with its own hooks, and does not run the call if you are gone. An approval step that comes after the hooks is not enough.

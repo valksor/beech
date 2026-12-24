@@ -277,6 +277,7 @@ func TestShow(t *testing.T) {
       "state": "on"
     }
   ],
+  "project_hooks": [],
   "can_send_data": [],
   "sandbox": [],
   "values": [],
