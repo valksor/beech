@@ -48,6 +48,7 @@ type held struct {
 	target    callTarget
 	expiry    *time.Timer
 	unwatch   func() bool // of the request of a client with the old protocol
+	around    *hookedCall
 }
 
 func (h *held) release() {
@@ -73,6 +74,8 @@ type invocation struct {
 	// waiting and passed are from the state of a repeated call. waiting is nil after its server got the answer.
 	waiting *held
 	passed  *passed
+	// around has the hooks of the call. A waiting call keeps it.
+	around *hookedCall
 }
 
 // fits is the digest of the Beech tool, the name and the arguments, which a state is for.
@@ -119,7 +122,7 @@ func (s *session) readInvocation(request *mcp.CallToolRequest, name string, argu
 		}
 		delete(s.held, state)
 		found.release()
-		in.waiting = found
+		in.waiting, in.around = found, found.around
 	case strings.HasPrefix(state, passState):
 		data, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(state, passState))
 		if err != nil || json.Unmarshal(data, &in.passed) != nil || in.passed == nil {
@@ -190,7 +193,9 @@ func (s *session) send(
 		if !oldClient(in.request) {
 			call.Report(nil)
 		}
-		result.RequestState = s.hold(ctx, in, &held{call: call, via: in.request.Params.Name, fits: in.fits, target: target})
+		result.RequestState = s.hold(ctx, in, &held{
+			call: call, via: in.request.Params.Name, fits: in.fits, target: target, around: in.around,
+		})
 	case result.InputRequests != nil || result.RequestState != "":
 		data, err := json.Marshal(passed{Fits: in.fits, Target: target, State: result.RequestState})
 		if err != nil {

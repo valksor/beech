@@ -439,54 +439,48 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 
 func (s *session) load(ctx context.Context, request *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
 	view := s.look()
-	text, err := s.read(ctx, view, modesOf(request), in)
+	text, item, err := s.read(ctx, view, modesOf(request), in)
 	// The read can have saved the list of a server, and its tools are listed before the answer.
 	if view.Direct {
 		s.look()
 	}
-	if err != nil {
-		return nil, nil, withProblems(err, view)
-	}
-	result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
-	// A second block, so that the text of the item stays as it is.
-	if len(view.Problems) > 0 {
-		result.Content = append(result.Content, &mcp.TextContent{Text: problemText(view)})
-	}
-	return result, nil, nil
+	return s.loaded(ctx, view, request, in, text, item, err), nil, nil
 }
 
-// read is the text of an item, a tool, a server or a program. For one name, they win in this order: item, server,
-// program.
-func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Modes, in loadInput) (string, error) {
+// read is the text of a tool, a server or a program, or the item that the name means. For one name, they win in this
+// order: item, server, program.
+func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Modes, in loadInput) (
+	text string, item *catalog.Item, err error,
+) {
 	if err := checkKind(in.Kind, kindTool, kindServer, kindProgram); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	switch in.Kind {
 	case kindProgram:
 		if program, ok := view.Program(in.Name); ok {
-			return loadProgram(view, program, in)
+			text, err = loadProgram(view, program, in)
+			return text, nil, err
 		}
-		return "", view.Unavailable(in.Name)
+		return "", nil, view.Unavailable(in.Name)
 	case kindTool:
-		return s.loadTool(ctx, view, modes, in)
+		text, err = s.loadTool(ctx, view, modes, in)
+		return text, nil, err
 	case kindServer:
 		server, ok := offeredByName(view, in.Name)
 		if !ok {
-			return "", view.Unavailable(in.Name)
+			return "", nil, view.Unavailable(in.Name)
 		}
-		return s.loadServer(ctx, view, server, modes, in)
+		text, err = s.loadServer(ctx, view, server, modes, in)
+		return text, nil, err
 	}
-	item, err := view.Find(in.Name, in.Kind)
-	if err != nil {
-		if in.Kind == "" {
-			return s.readOther(ctx, view, modes, in, err)
-		}
-		return "", err
+	found, err := view.Find(in.Name, in.Kind)
+	switch {
+	case err == nil:
+		return "", &found, nil
+	case in.Kind == "":
+		text, err = s.readOther(ctx, view, modes, in, err)
 	}
-	if in.File != "" {
-		return view.File(item, in.File)
-	}
-	return view.Text(item, in.Arguments)
+	return text, nil, err
 }
 
 // readOther is for a name without a kind that is no item. notFound is the answer if it is nothing else either.

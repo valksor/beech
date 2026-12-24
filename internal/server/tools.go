@@ -48,15 +48,19 @@ type target struct {
 	tool   string
 }
 
+// claudePrefix starts the name that Claude gives each tool of the server.
+func claudePrefix(s catalog.Server) string {
+	if s.Own() {
+		return "mcp__" + replaced(s.Name) + "__"
+	}
+	return "mcp__plugin_" + replaced(s.Package) + "_" + replaced(s.Declared) + "__"
+}
+
 // targets reads the name that Claude gives a tool of a server, or else "<server>__<tool>".
 func targets(servers []catalog.Server, name string) []target {
 	var found []target
 	for _, s := range servers {
-		prefix := "mcp__plugin_" + replaced(s.Package) + "_" + replaced(s.Declared) + "__"
-		if s.Own() {
-			prefix = "mcp__" + replaced(s.Name) + "__"
-		}
-		if tool, ok := strings.CutPrefix(name, prefix); ok && tool != "" {
+		if tool, ok := strings.CutPrefix(name, claudePrefix(s)); ok && tool != "" {
 			found = append(found, target{s, tool})
 		}
 	}
@@ -257,17 +261,14 @@ func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*
 	defer in.drop()
 	// The name of a tool of a server has "__", so it is never that of a program.
 	if program, ok := view.Program(in.name); ok {
-		return s.runDeclared(ctx, view, program, in.arguments), nil
+		return s.runDeclared(ctx, view, request, program, in.arguments), nil
 	}
 	found, err := oneTarget(view, in.name)
 	if err != nil {
 		return answered(view, nil, err), nil
 	}
-	return s.perform(ctx, view, found.server, in, func(connection *upstream.Session) (*mcp.Tool, error) {
-		tools, err := in.tools(ctx, connection)
-		if err != nil {
-			return nil, err
-		}
+	listed := func(connection *upstream.Session) ([]*mcp.Tool, error) { return in.tools(ctx, connection) }
+	return s.perform(ctx, view, found.server, in, listed, func(tools []*mcp.Tool) (*mcp.Tool, error) {
 		readOnly := marked(view, found.server, tools)
 		tool, err := one(view, found.server, pick(visible(view, tools, readOnly), found.tool), in.name)
 		if err != nil {
@@ -280,20 +281,36 @@ func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*
 	}), nil
 }
 
-// perform sends the call to the tool that choose picks on the connection, as each form of a call does.
+// perform sends the call to the tool that choose picks of the tools that list gives, as each form of a call does. The
+// hooks run around it.
 func (s *session) perform(ctx context.Context, view catalog.View, server catalog.Server, in *invocation,
-	choose func(*upstream.Session) (*mcp.Tool, error),
+	list func(*upstream.Session) ([]*mcp.Tool, error), choose func([]*mcp.Tool) (*mcp.Tool, error),
 ) *mcp.CallToolResult {
+	denied := in.guardSaved(ctx, view, server, choose)
+	if denied != nil {
+		return denied
+	}
 	var result *mcp.CallToolResult
 	err := s.on(ctx, view, server, modesOf(in.request), func(connection *upstream.Session) error {
-		tool, err := choose(connection)
+		tools, err := list(connection)
 		if err != nil {
 			return err
 		}
+		tool, err := choose(tools)
+		if err != nil {
+			return err
+		}
+		if denied = in.guard(ctx, view, server, tool); denied != nil {
+			return errDenied
+		}
+		in.around.typed = view.Direct && outputSchema(tool) != nil
 		result, err = s.send(ctx, connection, server, tool.Name, in)
 		return err
 	})
-	return answered(view, result, err)
+	if denied != nil {
+		return denied
+	}
+	return in.ended(ctx, answered(view, result, err))
 }
 
 func notReadOnly(view catalog.View, server catalog.Server, tool *mcp.Tool, name string) error {
@@ -322,14 +339,14 @@ func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp
 		names = append(names, t.tool)
 	}
 	names = append(names, in.name) // the bare name
-	return s.perform(ctx, view, server, in, func(connection *upstream.Session) (*mcp.Tool, error) {
+	listed := func(connection *upstream.Session) ([]*mcp.Tool, error) {
 		tools := connection.Tools()
-		if !slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == names[0] }) {
-			var err error
-			if tools, err = in.tools(ctx, connection); err != nil {
-				return nil, err
-			}
+		if slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == names[0] }) {
+			return tools, nil
 		}
+		return in.tools(ctx, connection)
+	}
+	return s.perform(ctx, view, server, in, listed, func(tools []*mcp.Tool) (*mcp.Tool, error) {
 		return one(view, server, pick(tools, names...), in.name)
 	}), nil
 }
