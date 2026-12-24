@@ -202,6 +202,15 @@ func TestReasons(t *testing.T) {
 			settings: config.Config{Roles: map[string]config.Role{"limited": {Items: []string{named}}}},
 			want:     []string{`the role "limited" names tools@garden/skill/pruning`},
 		},
+		"a bundle with a new address": {
+			old:  files{manifestFile: `{"name":"tools","mcpServers":"https://bundles.example.invalid/one.mcpb"}`},
+			new:  files{manifestFile: `{"name":"tools","mcpServers":"https://bundles.example.invalid/two.mcpb"}`},
+			want: []string{"tools has an MCP bundle with a new address: https://bundles.example.invalid/two.mcpb"},
+		},
+		"a bundle with the same address": {
+			old: files{manifestFile: `{"name":"tools","mcpServers":"https://bundles.example.invalid/one.mcpb"}`},
+			new: files{manifestFile: `{"name":"tools","mcpServers":"https://bundles.example.invalid/one.mcpb"}`},
+		},
 		"a removed item that no rule names": {new: withoutPruning, settings: rules("seeds@garden/skill/sow")},
 		"a removed server that a rule names": {
 			old: files{serversFile: declaredServers(stdio)}, settings: rules("tools@garden/server/almanac"),
@@ -211,7 +220,6 @@ func TestReasons(t *testing.T) {
 			old:      files{serversFile: declaredServers(remote)},
 			new:      files{serversFile: declaredServers(`{"type":"sse","url":"https://almanac.example.invalid/v1"}`)},
 			settings: rules("tools@garden/server/almanac"),
-			want:     []string{"names tools@garden/server/almanac"},
 		},
 		"a server that a rule names and that stays": {
 			old:      files{serversFile: declaredServers(stdio)},

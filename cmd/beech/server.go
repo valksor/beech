@@ -153,9 +153,6 @@ func listServers(out io.Writer, asJSON bool) error {
 			Missing: append([]string{}, upstream.Missing(server, entries)...), Waiting: []string{},
 			Login: loginOf(entries, server),
 		}
-		if server.Definition.Transport == servers.SSE {
-			listed.Problem = "SSE is not supported yet"
-		}
 		saved, found, err := upstream.Saved(view.Home, server)
 		problem(err)
 		if found {

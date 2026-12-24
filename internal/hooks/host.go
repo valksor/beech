@@ -88,7 +88,7 @@ func RunHost(ctx context.Context, sent HostEvent) (_ HostAnswer, err error) {
 	defer cancel()
 	r := &runner{
 		request: Request{Client: client, Env: sent.Env, Caller: sent.Caller, Clean: sent.Clean}, ending: ctx,
-		projectDir: sent.Caller.Dir, home: value(sent.Env, "HOME"),
+		projectDir: sent.Caller.Dir, home: value(sent.Env, "HOME"), ownProjectHooks: sent.Client == ClaudeCode,
 	}
 	name, err := encode(sent.Name)
 	if err != nil {
@@ -150,7 +150,7 @@ func (r *runner) hostAnswer(v verdict) (HostAnswer, error) {
 		reasons = append(slices.Clone(reasons), v.stopReasons...)
 	}
 	if v.decision == ask {
-		reasons, person = []string{askText}, append(slices.Clone(person), v.asked...)
+		reasons, person = []string{AskText}, append(slices.Clone(person), v.asked...)
 	}
 	switch {
 	case stops(name):

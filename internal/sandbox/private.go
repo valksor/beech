@@ -59,6 +59,9 @@ func makePrivate(limits Limits) (result private, err error) {
 	if err := writeClaude(result.home, limits.Identity); err != nil {
 		return private{}, err
 	}
+	if err := fillClaude(state, result.home, limits); err != nil {
+		return private{}, err
+	}
 	result.temporary, err = makeTemporary(state)
 	return result, err
 }
@@ -112,6 +115,35 @@ func writeClaude(home string, identity []byte) (err error) {
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("write the Claude folder of the private home: %w", err), root.Remove(next))
+	}
+	return nil
+}
+
+// fillClaude lets the caller write into the Claude-shaped folder. Nothing there can lead out of the private home, and
+// the lock is where the package cannot take it.
+func fillClaude(state, home string, limits Limits) (err error) {
+	if limits.Fill == nil {
+		return nil
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return fmt.Errorf("open the private home: %w", err)
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	claude, err := root.OpenRoot(claudeFolder)
+	if err != nil {
+		return fmt.Errorf("open the Claude folder of the private home: %w", err)
+	}
+	defer func() { err = errors.Join(err, claude.Close()) }()
+	err = limits.Fill(claude, filepath.Join(home, claudeFolder), func() (func() error, error) {
+		held, err := lock(state, syscall.LOCK_EX)
+		if err != nil {
+			return nil, err
+		}
+		return held.Close, nil
+	})
+	if err != nil {
+		return fmt.Errorf("write the Claude folder of the private home: %w", err)
 	}
 	return nil
 }

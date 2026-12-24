@@ -7,8 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/valksor/beech/internal/catalog"
@@ -90,20 +88,8 @@ func loginServer(ctx context.Context, name string, options loginOptions) (err er
 	line(os.Stdout, "  server: %s", definition.Origin())
 	line(os.Stdout, "  login service: %s", attempt.Service)
 	line(os.Stdout, "  scopes: %s", named(attempt.Scopes))
-	if i := slices.IndexFunc(entries, func(e secrets.Entry) bool { return e.Binding == binding }); i >= 0 &&
-		entries[i].Service != attempt.Service {
-		line(os.Stdout, "  note: at the last login, the login service was %s", entries[i].Service)
-	}
-	if len(target.InAddress) > 0 {
-		line(os.Stdout, "  note: the login service gets the address of the server, with the stored values of: %s",
-			strings.Join(target.InAddress, ", "))
-	}
-	if target.Overridden {
-		line(os.Stdout, "  note: its headersHelper prints an Authorization header, which wins: the server does not get "+
-			"this login")
-	}
-	if len(definition.Unread) > 0 {
-		line(os.Stdout, "  note: Beech does not read these keys: %s", strings.Join(definition.Unread, ", "))
+	for _, note := range upstream.LoginNotes(server, target, attempt.Service, entries) {
+		line(os.Stdout, "  note: %s", note)
 	}
 	question := "Type yes to open the login service in the browser: "
 	if options.noBrowser {
@@ -138,14 +124,9 @@ func loginServer(ctx context.Context, name string, options loginOptions) (err er
 func startLogin(
 	ctx context.Context, server catalog.Server, target upstream.Target, options loginOptions,
 ) (*login.Attempt, error) {
-	declared := server.Definition.OAuth
-	given := login.Config{
-		Server: target.URL, Headers: target.Headers, Hidden: target.Hidden, Scopes: options.scopes,
-		ClientID: declared.ClientID, ClientSecret: declared.ClientSecret,
-		Callback: declared.CallbackURL, Host: server.Definition.CallbackHost(), Port: declared.CallbackPort,
-	}
-	if len(given.Scopes) == 0 {
-		given.Scopes = declared.Scopes
+	declared, given := server.Definition.OAuth, upstream.LoginConfig(server, target)
+	if len(options.scopes) > 0 {
+		given.Scopes = options.scopes
 	}
 	// A declared secret belongs to the declared client only.
 	if options.clientID != "" && options.clientID != declared.ClientID {

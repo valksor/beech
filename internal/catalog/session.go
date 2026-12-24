@@ -27,6 +27,13 @@ type Session struct {
 	// Person means that the host can ask a person, about the calls of the tools that it sends with these events.
 	Person        bool
 	Events, Tools []string
+	// Commands means that a person can type commands in the host, so that the hooks of a private package may run.
+	Commands bool
+	// Helper is what "load" gives for an agent when the host starts helpers itself.
+	Helper string
+	// Agents and ReadOnly are the limits of a child session.
+	Agents   []string
+	ReadOnly bool
 }
 
 // bySession marks in place of a rule name what the session turns off. No rule name has a space.
@@ -66,9 +73,11 @@ func offBy(rule string) string {
 	return fmt.Sprintf("the rule %q", rule)
 }
 
-// ToolOff reports whether the session turns off one tool of the server.
+// ToolOff reports whether the session, or the agent of a child session, turns off one tool of the server.
 func (v View) ToolOff(server Server, tool string) bool {
-	return slices.Contains(v.Session.Off, server.Ref()+"/"+tool)
+	word := ClaudeWord(tool)
+	return slices.Contains(v.Session.Off, server.Ref()+"/"+tool) ||
+		server.only != nil && !slices.Contains(server.only, word) || slices.Contains(server.denied, word)
 }
 
 // InstalledRef reports whether the reference names something that is installed, or a server that a person added.

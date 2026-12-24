@@ -123,7 +123,7 @@ func TestEachEventOfAHost(t *testing.T) {
 		"changed input": {event: "PreToolUse", does: changes("ls -a"), members: call,
 			want: HostAnswer{Decision: allow, Input: jsontext.Value(`{"command":"ls -a"}`)}},
 		"ask": {event: "PreToolUse", does: says("ask", "really?"), members: call, want: HostAnswer{
-			Decision: ask, Reason: askText, Input: jsontext.Value(`{"command":"ls"}`),
+			Decision: ask, Reason: AskText, Input: jsontext.Value(`{"command":"ls"}`),
 			Message: "Beech: PreToolUse:pretooluse.sh of beds@garden asked for a person: really?",
 		}},
 		"ask with no person": {event: "PreToolUse", does: says("ask", "really?"), members: call, handle: careless,

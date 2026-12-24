@@ -132,6 +132,10 @@ func (r *runner) input(j job) ([]byte, error) {
 
 // prepare builds the start of the hook, and says where it starts.
 func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string, error) {
+	if h.project {
+		command, err := launch.PrepareProjectHook(r.project, r.request.Env, h.Command, h.Args)
+		return command, r.directory, startError(err)
+	}
 	pkg := h.view.ProgramPackage(h.Package)
 	// The sandbox of each directory of the event counts, so that neither can be used to get around it.
 	for _, view := range r.views {
@@ -141,16 +145,21 @@ func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string,
 		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
 		EnvFile: h.Event == "SessionStart" || h.Event == "CwdChanged",
 	})
-	switch {
-	case errors.Is(err, launch.ErrNotOnPath):
-		return launch.Command{}, "", errors.New("its program is not on PATH")
-	case err != nil:
-		return launch.Command{}, "", err
+	if err != nil {
+		return launch.Command{}, "", startError(err)
 	}
 	if h.Portable {
 		return command, pkg.Root, nil
 	}
 	return command, r.directory, nil
+}
+
+// startError says why a hook cannot be prepared, without the name of the program that is not there.
+func startError(err error) error {
+	if errors.Is(err, launch.ErrNotOnPath) {
+		return errors.New("its program is not on PATH")
+	}
+	return err
 }
 
 // start runs the command of the hook and reads what it printed. stderr is the end of its standard error.

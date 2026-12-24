@@ -57,10 +57,8 @@ func TestServersByRulesAndRoles(t *testing.T) {
 		"no rule": {reasons: map[string]string{"almanac": "no matching rule", "pots_almanac": "no matching rule"}},
 		"by its package": {
 			rules:   []config.Rule{{Name: "r", Global: true, Packages: []string{beds}}},
-			offered: []string{"almanac"},
-			reasons: map[string]string{
-				"odd_one": "broken", "wrong": "broken", "old": "SSE", "pots_almanac": "no matching rule",
-			},
+			offered: []string{"almanac", "old"},
+			reasons: map[string]string{"odd_one": "broken", "wrong": "broken", "pots_almanac": "no matching rule"},
 		},
 		"by its reference": {
 			rules:   []config.Rule{{Name: "r", Global: true, Items: []string{one}}},
@@ -69,6 +67,7 @@ func TestServersByRulesAndRoles(t *testing.T) {
 		},
 		"turned off": {
 			rules:   []config.Rule{{Name: "r", Global: true, Packages: []string{beds}, Off: []string{one}}},
+			offered: []string{"old"},
 			reasons: map[string]string{"almanac": `the rule "r" turns it off`},
 		},
 		"its package off": {
@@ -90,7 +89,7 @@ func TestServersByRulesAndRoles(t *testing.T) {
 			rules:   []config.Rule{{Name: "r", Global: true, Packages: []string{beds, "pots@shed"}}},
 			roles:   map[string]config.Role{"beds": {Packages: []string{beds}}},
 			role:    "beds",
-			offered: []string{"almanac"},
+			offered: []string{"almanac", "old"},
 			reasons: map[string]string{"pots_almanac": "does not allow it"},
 		},
 	} {

@@ -102,12 +102,17 @@ func Read(handle, directory string) catalog.Session {
 	if result.Err = content.Over(folder); result.Err != nil {
 		return result
 	}
+	if content, result.Err = Inherit(home, content); result.Err != nil {
+		return result
+	}
 	if !holds(content.Directory, directory) {
 		result.Err = errElsewhere
 		return result
 	}
 	result.ID, result.Role, result.Off = content.ID, content.Role, content.Off
 	result.Person, result.Events, result.Tools = content.Person, content.Events, content.Tools
+	result.Commands, result.Helper = content.Commands, content.Helper
+	result.Agents, result.ReadOnly = content.Agents, content.ReadOnly
 	result.Folder = folder
 	Used(folder)
 	return result
@@ -130,8 +135,11 @@ func holds(project, directory string) bool {
 // now. An end of the session does not stop such a hook, because it often saves a summary.
 func Later(folder, id string) catalog.Session {
 	result := catalog.Session{Given: true, ID: id}
-	// reason: without the file nothing more is off
+	// reason: without the files nothing more is off
 	content, _ := Load(folder)
+	if home, err := store.Open(); err == nil {
+		content, _ = Inherit(home, content) // reason: an end of a parent does not stop such a hook either
+	}
 	result.Off = content.Off
 	return result
 }

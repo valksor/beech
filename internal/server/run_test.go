@@ -123,6 +123,14 @@ func connect(t *testing.T, caller catalog.Caller) *toolClient {
 // connectAs connects a client with the options, and with a version of MCP if one is given.
 func connectAs(t *testing.T, caller catalog.Caller, options *mcp.ClientOptions, version string) *toolClient {
 	t.Helper()
+	return connectNamed(t, caller, options, version, "t")
+}
+
+// connectNamed is connectAs with the name that the client gives in the handshake.
+func connectNamed(
+	t *testing.T, caller catalog.Caller, options *mcp.ClientOptions, version, name string,
+) *toolClient {
+	t.Helper()
 	inRead, inWrite := io.Pipe()
 	outRead, outWrite := io.Pipe()
 	ctx, stop := context.WithCancel(context.Background())
@@ -134,7 +142,7 @@ func connectAs(t *testing.T, caller catalog.Caller, options *mcp.ClientOptions, 
 		}
 		_ = outWrite.Close() // reason: a pipe never fails to close
 	}()
-	client := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, options)
+	client := mcp.NewClient(&mcp.Implementation{Name: name, Version: "0"}, options)
 	session, err := client.Connect(context.Background(), &mcp.IOTransport{Reader: outRead, Writer: inWrite},
 		&mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {

@@ -303,7 +303,7 @@ func TestRoles(t *testing.T) {
 			default:
 				want := neutral
 				if decision == ask {
-					want = askText
+					want = AskText
 				}
 				if got.decided() != deny || got.why() != want || strings.Contains(got.raw, "SECRET") {
 					t.Errorf("%s %s: %q", role, decision, got.raw)

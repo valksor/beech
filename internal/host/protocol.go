@@ -31,6 +31,9 @@ const (
 	codeUnknownRole     = "unknown_role"
 	codeNotCovered      = "not_covered"
 	codeRequiredHook    = "required_hook"
+	codeUnknownItem     = "unknown_item"
+	codeLoginFailed     = "login_failed"
+	codeNotAllowed      = "not_allowed"
 	codeSandboxNotReady = "sandbox_not_ready"
 	codeNeedsSandbox    = "needs_sandbox"
 	codeTooLarge        = "too_large"
@@ -69,6 +72,14 @@ type connection struct {
 	running  map[string]context.CancelFunc
 	owned    map[string]bool
 	requests sync.WaitGroup
+
+	// noticing guards what the host was told, and keeps a notice out of a change that the host makes.
+	noticing sync.Mutex
+	followed map[string]*followed
+	logins   map[string]loginState
+	stamp    string
+	// attempts are the logins that run, under lock.
+	attempts map[string]*attempted
 }
 
 // method answers one request. It runs beside the others.
@@ -78,10 +89,13 @@ var methods = map[string]method{
 	"session": (*connection).session,
 	"catalog": (*connection).catalog,
 	"hook":    (*connection).hook,
+	"command": (*connection).command,
+	"status":  (*connection).status,
+	"login":   (*connection).login,
 }
 
 // unbuilt are the methods of the protocol that answer "not_supported" now.
-var unbuilt = []string{"command", "status", "login", "open"}
+var unbuilt = []string{"open"}
 
 // Run serves the host until it closes in or ctx ends. It returns when no program of a request runs any more.
 func Run(ctx context.Context, env []string, clean func(string) string, in io.Reader, out io.Writer) error {
@@ -89,8 +103,10 @@ func Run(ctx context.Context, env []string, clean func(string) string, in io.Rea
 	defer end(nil)
 	c := &connection{
 		env: env, clean: clean, life: life, end: end, out: out,
-		running: map[string]context.CancelFunc{}, owned: map[string]bool{},
+		running: map[string]context.CancelFunc{}, owned: map[string]bool{}, followed: map[string]*followed{},
+		attempts: map[string]*attempted{},
 	}
+	c.requests.Go(c.watch)
 	lines := make(chan line)
 	// A read cannot be stopped, so ctx ends the wait and then the process.
 	go read(life, in, lines)
@@ -270,6 +286,18 @@ func (c *connection) cancel(params jsontext.Value) (any, error) {
 
 var errWrite = errors.New("write an answer to the host")
 
+// notify writes one notice, which has no "id".
+func (c *connection) notify(name string, params any) {
+	data, err := json.Marshal(struct {
+		Method string `json:"method"`
+		Params any    `json:"params"`
+	}{name, params})
+	if err != nil || len(data) > lineLimit {
+		return // reason: the host learns the same from its next request
+	}
+	c.send(data)
+}
+
 // answer writes one line. Without id it is "null", for a line that cannot be read.
 func (c *connection) answer(id jsontext.Value, result any, failed error) {
 	if id == nil {
@@ -282,12 +310,17 @@ func (c *connection) answer(id jsontext.Value, result any, failed error) {
 	if err != nil {
 		data, err = encodeAnswer(id, nil, refused(codeInternal, "Beech cannot write the answer"))
 	}
+	if err != nil {
+		c.end(fmt.Errorf("%w: %w", errWrite, err))
+		return
+	}
+	c.send(data)
+}
+
+func (c *connection) send(data []byte) {
 	c.writing.Lock()
 	defer c.writing.Unlock()
-	if err == nil {
-		_, err = c.out.Write(append(data, '\n'))
-	}
-	if err != nil {
+	if _, err := c.out.Write(append(data, '\n')); err != nil {
 		c.end(fmt.Errorf("%w: %w", errWrite, err))
 	}
 }

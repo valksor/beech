@@ -27,6 +27,10 @@ func limits(
 	if pkg.Unconfinable != "" {
 		return nil, nil, fmt.Errorf("%w: %s", ErrSandbox, pkg.Unconfinable)
 	}
+	if pkg.Key == "" && pkg.Data == "" {
+		// Without a folder of its own it could write to those of others.
+		return nil, nil, fmt.Errorf("%w: a hook of the project has no private folder there", ErrSandbox)
+	}
 	// Before anything is made: a grant is not cut down, so the program does not start at all.
 	if above := sandbox.Above(pkg, view.Directory).Flags(); above != "" {
 		return nil, nil, fmt.Errorf("%w: it needs more than the host of the session accepts: %s", ErrSandbox, above)
@@ -40,6 +44,7 @@ func limits(
 	result := &sandbox.Limits{
 		Home: view.Home, State: state, Root: pkg.Root, Requires: pkg.Requires,
 		Data: pkg.Data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
+		Fill: fillPrivate(view, pkg),
 	}
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(view.Home)

@@ -156,8 +156,6 @@ func (s *Session) prepare(ctx context.Context, view catalog.View, home store.Sto
 	switch {
 	case s.server.Broken != "":
 		return none, s.fail(Failed, "is broken: %s", s.server.Broken)
-	case definition.Transport == servers.SSE:
-		return none, s.fail(Failed, "uses SSE, which is not supported yet")
 	case s.server.Lacks != "":
 		return none, s.fail(CredentialMissing, "cannot start: %s", s.server.Lacks)
 	}
@@ -270,9 +268,9 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 		// Until the tools are read, the end of the startup time also ends each request.
 		stop := context.AfterFunc(ctx, s.web.end)
 		defer stop()
-		transport = &mcp.StreamableClientTransport{
-			Endpoint: filled.URL, HTTPClient: &http.Client{Transport: s.web, CheckRedirect: s.web.redirect},
-			MaxRetries: 1, DisableStandaloneSSE: true,
+		var err error
+		if transport, err = s.webTransport(filled); err != nil {
+			return err
 		}
 	}
 

@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/claudedir"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
@@ -144,6 +145,8 @@ type Command struct {
 	// by name.
 	limits     *sandbox.Limits
 	key, found string
+	// claude is what the Claude-shaped folder of a program that is not confined lists.
+	claude claudedir.Registry
 }
 
 // Prepare builds the start of a command, if the caller may run programs of the package. client is its environment.
@@ -206,24 +209,39 @@ func environment(view catalog.View, pkg catalog.Package, client []string) (Comma
 	if pkg.Confined {
 		client = trustedPath(client, view.Directory, view.MainDirectory)
 	}
-	project := claudeProject{Directory: view.Directory, Rules: slices.Sorted(slices.Values(view.Rules))}
-	identity, err := json.Marshal(project, json.Deterministic(true))
+	profile := profileFolder(view)
+	identity, folder, err := claudeIdentity(view, profile)
 	if err != nil {
-		return Command{}, Paths{}, nil, fmt.Errorf("encode the project of the Claude folder: %w", err)
+		return Command{}, Paths{}, nil, err
 	}
-	sum := sha256.Sum256(identity)
 	paths := Paths{
 		Runtimes: config.RuntimeDir(view.Home), Root: pkg.Root, Requires: pkg.Requires,
-		Data: pkg.Data, Project: view.Directory, Config: filepath.Join(view.Home, "claude", hex.EncodeToString(sum[:16])),
+		Data: pkg.Data, Project: view.Directory, Config: folder,
 	}
-	identity = append(identity, '\n')
 	env, err := Environment(client, paths)
 	if err != nil {
 		return Command{}, Paths{}, nil, err
 	}
 	result := Command{Env: env, key: pkg.Key}
 	result.limits, result.Warnings, err = limits(view, pkg, paths, env, identity)
+	if result.limits == nil {
+		result.claude = registry(view, profile)
+	}
 	return result, paths, identity, err
+}
+
+// claudeIdentity is the content of the file of the Claude-shaped folder of the view, and the path of that folder.
+func claudeIdentity(view catalog.View, profile string) (identity []byte, folder string, err error) {
+	project := claudeProject{
+		Directory: view.Directory, Rules: slices.Sorted(slices.Values(view.Rules)), Profile: profile,
+		Off: slices.Sorted(slices.Values(view.Session.Off)),
+	}
+	identity, err = json.Marshal(project, json.Deterministic(true))
+	if err != nil {
+		return nil, "", fmt.Errorf("encode the project of the Claude folder: %w", err)
+	}
+	sum := sha256.Sum256(identity)
+	return append(identity, '\n'), filepath.Join(view.Home, "claude", hex.EncodeToString(sum[:16])), nil
 }
 
 // makeFolders adds a warning when the folders cannot be made, because the program can work without them.
@@ -231,7 +249,13 @@ func (c *Command) makeFolders(paths Paths, identity []byte) {
 	if c.limits != nil {
 		return // reason: the sandbox makes its own at the start, and a confined package does not get the shared folder
 	}
-	if err := makeFolders(paths, identity); err != nil {
+	err := makeFolders(paths, identity)
+	if err == nil {
+		var reports []string
+		reports, err = fillFolder(paths.Config, c.claude)
+		c.Warnings = append(c.Warnings, reports...)
+	}
+	if err != nil {
 		c.Warnings = append(c.Warnings, "cannot make the folders of the package, so it may fail to write there: "+
 			strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
@@ -241,11 +265,19 @@ func (c *Command) makeFolders(paths Paths, identity []byte) {
 type claudeProject struct {
 	Directory string   `json:"directory"`
 	Rules     []string `json:"rules"`
+	// Profile is the folder of the profile of Claude Code whose plugins the folder lists too.
+	Profile string `json:"profile,omitzero"`
+	// Off is what a session of a host turns off, which the folder does not list.
+	Off []string `json:"off,omitzero"`
 }
 
 // makeFolders makes the data folder and the Claude folder. It writes nothing that is already there.
 func makeFolders(paths Paths, identity []byte) error {
-	data := os.MkdirAll(paths.Data, 0o700)
+	var data error
+	// A hook of a project has no data folder.
+	if paths.Data != "" {
+		data = os.MkdirAll(paths.Data, 0o700)
+	}
 	if err := os.MkdirAll(paths.Config, 0o700); err != nil {
 		return errors.Join(data, err)
 	}

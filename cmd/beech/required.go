@@ -120,7 +120,7 @@ func hookLines(view catalog.View, rule config.Rule) []string {
 		case hook.Unsupported != "":
 			text += " (does not run: " + hook.Unsupported + ")"
 		case hooks.Withheld(hook):
-			text += " (does not run: the privacy rule, because its package has items that only a person may run)"
+			text += " (runs only where a person can start the person-only commands of its package: the privacy rule)"
 		case hook.Async:
 			text += " (" + asyncNote + ")"
 		}

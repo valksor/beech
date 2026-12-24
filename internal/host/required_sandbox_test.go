@@ -284,3 +284,33 @@ func TestCatalogNamesWhatNeedsMore(t *testing.T) {
 		}
 	}
 }
+
+// A child, and a child of that, are confined as the parent, and none of them can accept more.
+func TestChildOfASessionWithTheSandbox(t *testing.T) {
+	w := sandboxed(t)
+	w.approve("", config.Grant{Git: true})
+	c := dial(t)
+	for most, want := range map[string]string{"": "failed", `,"max_grants":{"git":true}`: "none"} {
+		parent := w.session(c, confined+most)
+		if got := c.ask("session", `{"action":"new","parent":"`+parent.handle+`","max_grants":{"git":true}}`); got.code() !=
+			codeBadRequest {
+			t.Errorf("%s", got.raw)
+		}
+		child, _ := childOf(t, c, parent, "")
+		grandchild, _ := childOf(t, c, child, "")
+		for _, s := range []made{child, grandchild} {
+			before := w.guards()
+			_, result := call(c, s)
+			// The private home shows that the hook was confined.
+			if ran := w.guards() - before; result != want || (ran == 1) != (want == "none") {
+				t.Errorf("%q: %s after %d runs", most, result, ran)
+			}
+		}
+	}
+	w.approve(guarded, config.Grant{})
+	parent := w.session(c, confined)
+	w.approve(guarded, config.Grant{Git: true})
+	if got := c.ask("session", `{"action":"new","parent":"`+parent.handle+`"}`); got.code() != codeNeedsSandbox {
+		t.Errorf("%s", got.raw)
+	}
+}

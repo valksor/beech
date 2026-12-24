@@ -27,6 +27,10 @@ type web struct {
 	helper func(context.Context) (http.Header, error)
 	// login is the stored login of the server, or nil.
 	login *bearer
+	// only is set for the older SSE transport, whose server names the address for messages. Each request has to be
+	// at its origin. ended runs when the stream of the server ends.
+	only  *url.URL
+	ended func()
 	// progress gets the progress messages of the answers.
 	progress func(*mcp.ProgressNotificationParams)
 	// life ends each request that runs, and refuses each new one.
@@ -64,7 +68,9 @@ type probe struct {
 	lock                  sync.Mutex
 	status                int
 	unreached, redirected bool
-	helper                error
+	// elsewhere means that the server named another origin for its messages.
+	elsewhere bool
+	helper    error
 	// bearer means that the last request had the token of a login, login is why it could not be used, and
 	// challenges are those of a 403.
 	bearer     bool
@@ -94,6 +100,12 @@ func (p *probe) set(edit func()) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
 	edit()
+}
+
+func (p *probe) namedElsewhere() bool {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return p.elsewhere
 }
 
 // authorization are what the requests met of a login.
@@ -141,18 +153,33 @@ func refusal(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
+// refuseElsewhere ends a request before it gets a header or a token.
+func refuseElsewhere(seen *probe, request *http.Request) error {
+	seen.set(func() { seen.elsewhere = true })
+	if request.Body != nil {
+		return errors.Join(errElsewhere, request.Body.Close())
+	}
+	return errElsewhere
+}
+
 // RoundTrip adds the headers. After a 401 or 403 the helper runs once more, and after a 401 the token of a login is
 // renewed. Then the request is tried once more.
 func (w *web) RoundTrip(request *http.Request) (*http.Response, error) {
 	seen := probeOf(request.Context())
-	// Only a POST is a call. It is counted before it leaves, so that one without an answer counts too.
+	if w.only != nil && (!sameOrigin(w.only, request.URL) || request.URL.User != nil) {
+		return nil, refuseElsewhere(seen, request)
+	}
+	// Only a POST is a call. It is counted before it leaves, so that one without an answer counts too. The GET of
+	// SSE opens the session, so it gets a new token as a call does.
 	post := request.Method == http.MethodPost
+	opening := w.only != nil && request.Method == http.MethodGet
 	if post {
 		seen.set(func() { seen.pending++ })
 	}
 	response, sent, err := w.send(request)
 	// The end of a session is not tried again.
-	if err == nil && post && refusal(response.StatusCode) && w.renewed(request.Context(), seen, response.StatusCode, sent) {
+	if err == nil && (post || opening) && refusal(response.StatusCode) &&
+		w.renewed(request.Context(), seen, response.StatusCode, sent) {
 		response, sent, err = w.resend(request, response)
 	}
 	if err != nil {
@@ -174,6 +201,12 @@ func (w *web) RoundTrip(request *http.Request) (*http.Response, error) {
 // resend sends a refused request once more, in the place of its answer.
 func (w *web) resend(request *http.Request, refused *http.Response) (*http.Response, string, error) {
 	again := request.Clone(request.Context())
+	if request.GetBody == nil { // the GET of SSE has no body
+		if err := refused.Body.Close(); err != nil {
+			return nil, "", err
+		}
+		return w.send(again)
+	}
 	body, err := request.GetBody()
 	if err != nil {
 		return nil, "", errors.Join(err, refused.Body.Close())
@@ -244,7 +277,7 @@ func (w *web) send(request *http.Request) (*http.Response, string, error) {
 	if w.login != nil && out.Header.Get(authorization) == "" {
 		var err error
 		// Only a POST is worth a refresh. The end of a session takes the token that is there.
-		if out.Method == http.MethodPost {
+		if out.Method == http.MethodPost || w.only != nil {
 			sent, err = w.login.token(ctx)
 		} else {
 			sent = w.login.read().Access
@@ -263,6 +296,9 @@ func (w *web) send(request *http.Request) (*http.Response, string, error) {
 	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 		response.Body = &tap{ReadCloser: response.Body, events: true, report: w.progress}
 	}
+	if w.ended != nil && request.Method == http.MethodGet && response.StatusCode == http.StatusOK {
+		response.Body = &endOfStream{response.Body, w.ended}
+	}
 	response.Body = &released{response.Body, release}
 	return response, sent, nil
 }
@@ -276,6 +312,22 @@ type released struct {
 func (r *released) Close() error {
 	defer r.release()
 	return r.ReadCloser.Close()
+}
+
+var errElsewhere = errors.New("an address of another origin")
+
+// endOfStream reports when the stream of an SSE server ends, so that the next call gets a new connection.
+type endOfStream struct {
+	io.ReadCloser
+	ended func()
+}
+
+func (e *endOfStream) Read(p []byte) (int, error) {
+	n, err := e.ReadCloser.Read(p)
+	if err != nil {
+		e.ended()
+	}
+	return n, err
 }
 
 // redirect refuses a redirect to another origin, and one that changes the method, which loses the message.

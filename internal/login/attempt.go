@@ -38,6 +38,8 @@ type Config struct {
 	// Server is the filled-in URL of the server, and Headers go only to it. They have no Authorization.
 	Server  string
 	Headers http.Header
+	// Events means the older SSE transport, which is asked with a GET.
+	Events bool
 	// Scopes are asked instead of those that the server names, if there are any.
 	Scopes []string
 	// ClientID is empty when the login service has to register a client.
@@ -271,15 +273,23 @@ func (a *Attempt) login() (Login, error) {
 
 // probe asks the server without a login. Its answer says where the login is.
 func (a *Attempt) probe(ctx context.Context) (*http.Request, *http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, a.config.Server, strings.NewReader(initialize))
+	method, body := http.MethodPost, io.Reader(strings.NewReader(initialize))
+	if a.config.Events {
+		method, body = http.MethodGet, nil
+	}
+	request, err := http.NewRequestWithContext(ctx, method, a.config.Server, body)
 	if err != nil {
 		return nil, nil, errors.New("the URL of the server cannot be used")
 	}
 	for name, values := range a.config.Headers {
 		request.Header[name] = slices.Clone(values)
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json, text/event-stream")
+	if a.config.Events {
+		request.Header.Set("Accept", "text/event-stream")
+	} else {
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	response, err := client(a.ways).Do(request)
 	if err != nil {
 		if errors.Is(err, errRefused) {
@@ -475,7 +485,7 @@ func declaredPort(callback string) bool {
 }
 
 const (
-	pageRight   = "Beech has the answer. Close this page, and look at the terminal.\n"
+	pageRight   = "Beech has the answer. You can close this page.\n"
 	pageForeign = "This is not the answer that Beech waits for.\n"
 )
 

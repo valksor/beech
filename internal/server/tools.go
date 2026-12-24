@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -21,11 +20,6 @@ const (
 	callRead    = "call_read"
 	writePrefix = "write_"
 )
-
-var outsideClaude = regexp.MustCompile(`[^A-Za-z0-9_-]`)
-
-// replaced is a name as Claude writes it.
-func replaced(name string) string { return outsideClaude.ReplaceAllString(name, "_") }
 
 // toolName is the name that search gives a tool.
 func toolName(server catalog.Server, tool string) string { return server.Name + "__" + tool }
@@ -48,19 +42,11 @@ type target struct {
 	tool   string
 }
 
-// claudePrefix starts the name that Claude gives each tool of the server.
-func claudePrefix(s catalog.Server) string {
-	if s.Own() {
-		return "mcp__" + replaced(s.Name) + "__"
-	}
-	return "mcp__plugin_" + replaced(s.Package) + "_" + replaced(s.Declared) + "__"
-}
-
 // targets reads the name that Claude gives a tool of a server, or else "<server>__<tool>".
 func targets(servers []catalog.Server, name string) []target {
 	var found []target
 	for _, s := range servers {
-		if tool, ok := strings.CutPrefix(name, claudePrefix(s)); ok && tool != "" {
+		if tool, ok := strings.CutPrefix(name, s.ClaudePrefix()); ok && tool != "" {
 			found = append(found, target{s, tool})
 		}
 	}
@@ -100,7 +86,7 @@ func pick(tools []*mcp.Tool, names ...string) []*mcp.Tool {
 	for _, name := range names {
 		var found []*mcp.Tool
 		for _, tool := range tools {
-			if replaced(tool.Name) == replaced(name) {
+			if catalog.ClaudeWord(tool.Name) == catalog.ClaudeWord(name) {
 				found = append(found, tool)
 			}
 		}
@@ -146,9 +132,6 @@ func visible(view catalog.View, server catalog.Server, tools []*mcp.Tool, readOn
 
 // turnedOn are the tools that the session does not turn off.
 func turnedOn(view catalog.View, server catalog.Server, tools []*mcp.Tool) []*mcp.Tool {
-	if len(view.Session.Off) == 0 {
-		return tools
-	}
 	return slices.DeleteFunc(slices.Clone(tools), func(t *mcp.Tool) bool { return view.ToolOff(server, t.Name) })
 }
 
@@ -241,6 +224,7 @@ func answered(view catalog.View, result *mcp.CallToolResult, err error) *mcp.Cal
 	if err != nil {
 		failed := &mcp.CallToolResult{}
 		failed.SetError(withProblems(located(err, view), view))
+		markLogin(failed, err)
 		return failed
 	}
 	// The name of the server in the result would name the wrong one: the client talks to Beech.
@@ -249,6 +233,16 @@ func answered(view catalog.View, result *mcp.CallToolResult, err error) *mcp.Cal
 	return &mcp.CallToolResult{
 		Meta: meta, Content: result.Content, StructuredContent: result.StructuredContent, IsError: result.IsError,
 		InputRequests: result.InputRequests, RequestState: result.RequestState,
+	}
+}
+
+// markLogin tells a host which login a failed call needs.
+func markLogin(result *mcp.CallToolResult, err error) {
+	var failed *upstream.Error
+	if errors.As(err, &failed) && failed.Kind == upstream.LoginNeeded {
+		result.Meta = mcp.Meta{"beech/error": map[string]any{
+			"code": "login_needed", "server": failed.Server, "login": failed.Name,
+		}}
 	}
 }
 
@@ -262,6 +256,10 @@ func (s *session) readDispatch(request *mcp.CallToolRequest) (*invocation, error
 }
 
 func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx, request, refused := s.answeredAsk(ctx, request)
+	if refused != nil {
+		return refused, nil
+	}
 	// Before the look, which cancels the waiting calls of what is gone, so that the gates say why.
 	in, err := s.readDispatch(request)
 	view := s.look()
@@ -313,6 +311,7 @@ func (s *session) perform(ctx context.Context, view catalog.View, server catalog
 		if denied = in.guard(ctx, view, server, tool); denied != nil {
 			return errDenied
 		}
+		record(ctx, view, server.Ref()+"/"+tool.Name)
 		in.around.typed = view.Direct && outputSchema(tool) != nil
 		result, err = s.send(ctx, connection, server, tool.Name, in)
 		return err
@@ -334,6 +333,10 @@ func notReadOnly(view catalog.View, server catalog.Server, tool *mcp.Tool, name 
 }
 
 func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx, request, refused := s.answeredAsk(ctx, request)
+	if refused != nil {
+		return refused, nil
+	}
 	in, err := s.readDispatch(request)
 	view := s.look()
 	if err != nil {

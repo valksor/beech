@@ -34,9 +34,12 @@ const usage = `usage:
                                               profile, with --ask an "ask" of a hook goes to Claude Code
   beech disconnect <claude-code|codex> [--profile <path>]
                                               forget a profile, and say which entry to remove
-  beech source add <address> [--ref <ref>] [--name <name>]
+  beech source add <address> [--ref <ref>] [--name <name>] [--package <name>]...
                                               show a marketplace, ask, and add it, with --name the name of a
-                                              source that has only skills
+                                              source that has only skills, and with --package the packages of
+                                              other repositories to read
+  beech source choose <marketplace> [--add <name>]... [--remove <name>]...
+                                              change which packages of other repositories are read, as an update
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
   beech source update <marketplace>           show what changed, ask, and switch to it
@@ -53,6 +56,9 @@ const usage = `usage:
   beech run [--role <name>] [--project <directory>] [--session <handle>]
             <package> -- <command> [<argument>...]
                                               a program with the environment of a package
+  beech command <package>:<command> [--role <name>] [-- <argument>...]
+                                              start a command or a skill in a terminal, also one that only a
+                                              person may run, without a session
   beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <name> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <package> --scripts <VARIABLE> [--expires <YYYY-MM-DD>]
@@ -65,6 +71,12 @@ const usage = `usage:
   beech option set <package> <key>            store a value that a package asks for in "userConfig"
   beech option list [--json]                  those values, without the sensitive ones
   beech option remove <package> <key>
+  beech project set <directory> --hooks <on|off|pinned>
+                                              run the hooks of the project itself in clients other than
+                                              Claude Code, with pinned only those that you approved
+  beech project approve <directory>           show what changed, ask, and approve it
+  beech project list [--json]                 the projects whose hooks Beech runs
+  beech project remove <directory>            run them no longer
   beech server add <name> --url <url> [--header "<Name>: <value>"]...
   beech server add <name> [--env <NAME>=<value>]... -- <command> [<argument>...]
   beech server add <name> --json <declaration>
@@ -142,6 +154,8 @@ func run(ctx context.Context, args []string) error {
 			return runPackage(ctx, args[1:])
 		case "rule":
 			return runRule(ctx, args[1:])
+		case "project":
+			return runProject(ctx, args[1:])
 		case "grant":
 			return runGrant(ctx, args[1:])
 		case "hook":
@@ -156,6 +170,8 @@ func run(ctx context.Context, args []string) error {
 			return runShow(args[1:])
 		case "run":
 			return runProgram(ctx, args[1:])
+		case "command":
+			return runCommand(ctx, args[1:])
 		case "program":
 			return runPrograms(ctx, args[1:])
 		case "secret":

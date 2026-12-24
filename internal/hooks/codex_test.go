@@ -179,7 +179,7 @@ func TestAnswersForCodex(t *testing.T) {
 		t.Errorf("an allow without a change: %q", got.raw)
 	}
 	w.does("mapped", says(ask, "sure?"))
-	if got = codex("PreToolUse", applies(patch)); got.decided() != deny || got.why() != askText {
+	if got = codex("PreToolUse", applies(patch)); got.decided() != deny || got.why() != AskText {
 		t.Errorf("an ask: %q", got.raw)
 	}
 

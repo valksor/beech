@@ -629,3 +629,29 @@ func TestFetchFolder(t *testing.T) {
 		}
 	}
 }
+
+// A Claude-shaped folder has links, and the cleanup removes them and leaves what they lead to.
+func TestClaudeFoldersWithLinks(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	home := open(t)
+	project := filepath.Join(t.TempDir(), "project")
+	target := testrepo.Dir(t)
+	testrepo.Write(t, target, map[string]string{"kept": "x"})
+	testrepo.Write(t, beech, map[string]string{"claude/one/beech.json": `{"directory":"` + project + `","rules":[]}`})
+	links := filepath.Join(beech, "claude", "one", "plugins", "cache", "garden", "seeds")
+	if err := os.MkdirAll(links, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(links, "1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	clean(t, home)
+	later(t, 8*day)
+	clean(t, home)
+	if stored(t, beech, "claude", "one") {
+		t.Error("the folder of a project that is gone must go")
+	}
+	if got := testrepo.Read(t, filepath.Join(target, "kept")); got != "x" {
+		t.Errorf("the target stays: %q", got)
+	}
+}

@@ -47,6 +47,8 @@ type Config struct {
 	Grants map[string]Grant `json:"grants,omitzero"`
 	// Options are the userConfig values that are no secret, by "<package>@<marketplace>".
 	Options map[string]Options `json:"options,omitzero"`
+	// Projects are the choices about the hooks of projects themselves.
+	Projects []Project `json:"projects,omitzero"`
 }
 
 // Program is a program of a package that an agent can run without write access.
@@ -214,6 +216,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := checkOptions(c.Options); err != nil {
+		return err
+	}
+	if err := checkProjects(c.Projects); err != nil {
 		return err
 	}
 	if err := checkProfiles(c.Profiles); err != nil {

@@ -507,12 +507,10 @@ func TestToolsAndFilter(t *testing.T) {
 func TestRefusedBeforeAStart(t *testing.T) {
 	view := shed(t, declarations{
 		"almanac": map[string]any{"command": "absent", "args": []string{"${GARDEN_KEY}", "${HOME}"}},
-		"old":     map[string]any{"type": "sse", "url": "https://almanac.example.invalid/sse"},
 		"odd one": map[string]any{"command": "absent"},
 	}, nil)
 	_ = failure(t, view, "almanac", CredentialMissing, "GARDEN_KEY, HOME",
 		"beech secret set 'beds@shed:almanac' GARDEN_KEY", "Beech does not fill HOME")
-	_ = failure(t, view, "old", Failed, "SSE")
 	_ = failure(t, view, "odd_one", Failed, "broken")
 	keep(t, view, "almanac", "GARDEN_KEY", planted, "")
 	testrepo.Write(t, view.Home, map[string]string{"credentials.json": `{"version":1,"values":[{}]}`})

@@ -153,7 +153,13 @@ func TestHostileEntries(t *testing.T) {
 		"plugins/beds/skills/t/SKILL.md": bed("sub"), "plugins/out/skills/t/SKILL.md": bed("out"),
 		"file": "x",
 	})
-	if err := os.Symlink("../../secret.txt", filepath.Join(other, "plugins", "out", "leak")); err != nil {
+	if err := os.Symlink("../../secret.txt", filepath.Join(other, "plugins", "out", "kept")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(other, "plugins", "gone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../secret.txt", filepath.Join(other, "plugins", "gone", "leak")); err != nil {
 		t.Fatal(err)
 	}
 	testrepo.Git(t, other, "", "add", "--all")
@@ -170,7 +176,7 @@ func TestHostileEntries(t *testing.T) {
 		"nopath":    {folder(""), `has no "path"`},
 		"missing":   {folder("plugins/none"), `no folder "plugins/none"`},
 		"afile":     {folder("file"), `no folder "file"`},
-		"leak":      {folder("plugins/out"), "leaves the marketplace"},
+		"leak":      {folder("plugins/gone"), "leaves the repository"},
 		"option":    {byURL("--upload-pack=touch " + marker), `starts with "-"`},
 		"refoption": {byURL(other, `"ref": "--upload-pack=x"`), "is not a valid ref"},
 		"http":      {byURL("http://garden.invalid/x.git"), "is not supported"},
@@ -181,7 +187,9 @@ func TestHostileEntries(t *testing.T) {
 		"badrepo":   {`"source": "github", "repo": "-x/y"`, "owner/repo"},
 		"npm":       {`"source": "npm", "package": "x"`, `source kind "npm" is not supported yet`},
 	}
-	entries := []string{remoteEntry("module", folder("plugins/beds"))}
+	entries := []string{
+		remoteEntry("module", folder("plugins/beds")), remoteEntry("out", folder("plugins/out")),
+	}
 	for name, c := range refused {
 		entries = append(entries, remoteEntry(name, c.source))
 	}
@@ -192,6 +200,11 @@ func TestHostileEntries(t *testing.T) {
 			strings.Contains(got, "hidden") || strings.Contains(got, "\n") {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+	// A link that stays in the repository is a real copy.
+	kept := filepath.Join(PackageDir(snapshot.Dir, "m", "out", packageOf(t, snapshot, "out").Version), "kept")
+	if info, err := os.Lstat(kept); err != nil || !info.Mode().IsRegular() || testrepo.Read(t, kept) != "outside\n" {
+		t.Errorf("%v: %v", err, info)
 	}
 	module := packageOf(t, snapshot, "module")
 	want := []pkgformat.Component{{Kind: "submodule", Name: "module"}}

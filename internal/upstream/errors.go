@@ -40,6 +40,8 @@ type Error struct {
 	// Stderr is the end of standard error of a server that did not connect. It is for a person only.
 	Stderr  string
 	message string
+	// Server is the reference of the server, and Name its public name, which "beech server login" takes.
+	Server, Name string
 	// gone means that the server forgot the session and did not get the request.
 	gone bool
 }
@@ -53,8 +55,8 @@ func Gone(err error) bool {
 }
 
 func newError(server catalog.Server, kind Kind, format string, args ...any) *Error {
-	return &Error{Kind: kind, message: fmt.Sprintf("the MCP server %q %s ", server.Name, server.Of()) +
-		fmt.Sprintf(format, args...)}
+	return &Error{Kind: kind, Server: server.Ref(), Name: server.Name,
+		message: fmt.Sprintf("the MCP server %q %s ", server.Name, server.Of()) + fmt.Sprintf(format, args...)}
 }
 
 func (s *Session) fail(kind Kind, format string, args ...any) *Error {
@@ -202,6 +204,9 @@ func (s *Session) classify(limited context.Context, limit time.Duration, seen *p
 	closed := errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, mcp.ErrSessionMissing) || errors.Is(err, io.EOF)
 	var wire *jsonrpc.Error
 	switch {
+	case seen.namedElsewhere():
+		return s.fail(NotReachable, "names another origin than %s for its messages, and Beech sends nothing there",
+			servers.Origin(s.server.Definition.URL))
 	case loginErr != nil:
 		return s.loginFailed(loginErr)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:

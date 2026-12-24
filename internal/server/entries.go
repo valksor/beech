@@ -99,7 +99,7 @@ func toolList(view catalog.View, server catalog.Server, tools []*mcp.Tool, readO
 		entry := Entry{
 			Ref: server.Ref() + "/" + tool.Name, Name: toolName(server, tool.Name), Kind: kindTool,
 			Description: tool.Description, Package: server.PackageName(), Revision: view.Revision(server.PackageName()),
-			Server: server.Ref(), ClaudeName: claudePrefix(server) + replaced(tool.Name), ReadOnly: &only,
+			Server: server.Ref(), ClaudeName: server.ClaudePrefix() + catalog.ClaudeWord(tool.Name), ReadOnly: &only,
 			InputSchema: tool.InputSchema,
 		}
 		if form := forms[tool.Name]; form.left == "" {

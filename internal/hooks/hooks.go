@@ -31,6 +31,8 @@ type Request struct {
 	Clean func(string) string
 	// Ran, when set, gets the event and the last of the hooks that failed for it, or nil.
 	Ran func(event string, failed *Failure)
+	// Prompts, when set, reports whether a person can start the person-only commands in this client.
+	Prompts func() bool
 }
 
 // Failure is one hook that failed. It has no text that the hook printed.
@@ -42,6 +44,8 @@ type found struct {
 	// view is that of a directory that turns the hook on, and gives the values of its package.
 	view  catalog.View
 	needs []catalog.Requirement
+	// project is a hook of the project itself, which is in no package.
+	project bool
 }
 
 type runner struct {
@@ -60,10 +64,15 @@ type runner struct {
 	ending context.Context
 	// lastFailure is that of the last run that failed, in the order of the hooks.
 	lastFailure *Failure
+	// started is the package of a command that a person runs now, and canStart keeps the answer of the privacy check.
+	started  string
+	canStart *bool
 	// fixed, own and ownInput are those of a ToolEvent.
 	fixed    bool
 	own      string
 	ownInput jsontext.Value
+	// ownProjectHooks means that the client runs the hooks of the project itself.
+	ownProjectHooks bool
 }
 
 // Run returns what "beech hook" prints for the event. It is nothing when there is nothing to say.
@@ -87,7 +96,10 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, Limits(request.Client, event.name).Total)
 	defer cancel()
-	r := &runner{request: request, event: event, ending: ctx, home: value(request.Env, "HOME")}
+	r := &runner{
+		request: request, event: event, ending: ctx, home: value(request.Env, "HOME"),
+		ownProjectHooks: request.Client == ClaudeCode,
+	}
 	if err := r.load(); err != nil {
 		return nil, err
 	}
@@ -185,6 +197,11 @@ func (r *runner) merge(views []catalog.View) {
 			}
 		}
 	}
+	if !r.ownProjectHooks {
+		for _, hook := range projectHooks(r.project) {
+			r.hooks = append(r.hooks, &found{Hook: hook, view: r.project, project: true})
+		}
+	}
 	for _, hook := range r.hooks {
 		for _, requirement := range r.requirements {
 			if requirement.Fits(hook.Hook) {
@@ -194,21 +211,28 @@ func (r *runner) merge(views []catalog.View) {
 	}
 }
 
-// canStart reports whether a person can start an item that only a person may run, with the session in the client.
-// No client can before such items are built.
-func canStart(string, string) bool { return false }
+// personCanStart reports whether a person can start the person-only items with the session ID: the host has commands,
+// or the client offers them as prompts. It asks the client once.
+func (r *runner) personCanStart() bool {
+	if r.canStart == nil {
+		can := r.project.Session.Commands || r.request.Prompts != nil && r.request.Prompts()
+		r.canStart = &can
+	}
+	return *r.canStart
+}
 
 // allowed keeps what a package can send of a session to the hooks that guard it, when the session may hold text that
-// a person asked for.
+// a person asked for. The hooks of the package of a command that a person runs are what the person asked for.
 func (r *runner) allowed(h *found) bool {
-	if r.event.session != "" && (!h.Private || canStart(r.request.Client, r.event.session)) {
+	if h.Package == r.started || r.event.session != "" && (!h.Private || r.personCanStart()) {
 		return true
 	}
 	return len(h.needs) > 0 || Guards(h.Hook)
 }
 
-// Withheld reports whether the privacy rule keeps the hook from running in the clients.
-func Withheld(h catalog.Hook) bool { return h.Private && !canStart("", "") && !Guards(h) }
+// Withheld reports whether the privacy rule can keep the hook from running: it does where a person cannot start the
+// person-only commands of its package.
+func Withheld(h catalog.Hook) bool { return h.Private && !Guards(h) }
 
 // Guards reports whether the hook runs also when the privacy rule applies: a rule names it, or it can stop a call.
 func Guards(h catalog.Hook) bool { return h.Named || beforeTool(h.Event) && !h.Async }

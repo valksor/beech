@@ -9,10 +9,11 @@ import (
 	"os"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/term"
+
+	"github.com/valksor/beech/internal/catalog"
 )
 
 // requireTerminal is the one gate for each command that approves or changes something.
@@ -161,16 +162,4 @@ func escape(text string) string {
 }
 
 // escapeLines does the same and keeps line breaks, for encoded JSON and for error messages.
-func escapeLines(text string) string {
-	var result strings.Builder
-	for _, c := range text {
-		if c == '\n' || unicode.IsPrint(c) {
-			result.WriteRune(c)
-			continue
-		}
-		for _, unit := range utf16.Encode([]rune{c}) {
-			fmt.Fprintf(&result, `\u%04x`, unit)
-		}
-	}
-	return result.String()
-}
+func escapeLines(text string) string { return catalog.EscapeLines(text) }

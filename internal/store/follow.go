@@ -46,10 +46,16 @@ func (s *Source) record(kind, commit string) {
 type choice struct {
 	address, ref, active, previous string
 	follow, paused                 bool
+	chosen                         string
 }
 
 func (s Source) choice() choice {
-	return choice{s.Address, s.Ref, s.Active, s.Previous, s.Follow, s.Paused}
+	// The text also tells no choice from a choice of nothing.
+	chosen := ""
+	if s.Chosen != nil {
+		chosen = fmt.Sprintf("%q", s.Chosen)
+	}
+	return choice{s.Address, s.Ref, s.Active, s.Previous, s.Follow, s.Paused, chosen}
 }
 
 func (s Source) due() bool { return s.Follow && !s.Paused && now().Sub(s.LastCheck) >= checkEvery }
@@ -105,7 +111,8 @@ func (s Store) PrepareCheck(ctx context.Context, name string, seen Source) (*Can
 			known[commit.Source] = true
 		}
 	}
-	candidate, err := s.fetchCandidate(ctx, seen.Address, seen.Ref, known, s.keptName(name, seen))
+	candidate, err := s.fetchCandidate(ctx, seen.Address, seen.Ref,
+		&remotes{known: known, selection: selection{chosen: seen.Chosen, read: readBefore(old)}}, s.keptName(name, seen))
 	if err != nil {
 		return nil, err
 	}

@@ -127,9 +127,12 @@ func Refresh(
 	case stored.Access != stale.Access && !stored.Expired():
 		return stored, nil
 	case stored.Refresh == "":
-		return Login{}, fmt.Errorf("%w: it has no refresh token", ErrNeeded)
+		return Login{}, ended(kept, values, entry, fmt.Errorf("%w: it has no refresh token", ErrNeeded))
 	}
 	next, err := renew(kept, stored)
+	if errors.Is(err, ErrNeeded) {
+		err = ended(kept, values, entry, err)
+	}
 	if err != nil {
 		return Login{}, err
 	}
@@ -144,6 +147,14 @@ func Refresh(
 		return next, fmt.Errorf("%w: %w", ErrNotStored, err)
 	}
 	return next, nil
+}
+
+// ended records that only a person can bring the login back, so that "status" can say so. why is the error.
+func ended(ctx context.Context, values secrets.Store, entry secrets.Entry, why error) error {
+	if err := values.End(ctx, entry); err != nil {
+		return errors.Join(why, fmt.Errorf("record the end of the login: %w", err))
+	}
+	return why
 }
 
 // errorCode is the form of a code of a login service that is shown.
