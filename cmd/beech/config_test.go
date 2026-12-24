@@ -257,6 +257,20 @@ func TestShow(t *testing.T) {
       "reason": "BROKEN"
     }
   ],
+  "not_run": [
+    {
+      "marketplace": "garden",
+      "package": "seeds@garden",
+      "kind": "unknown-key",
+      "name": "gardenNotes",
+      "file": ".claude-plugin/plugin.json",
+      "digest": "96d7c756a936dbd2182b80c7f9ad53df0c2aea970dbfcfd4cf2b6e5260abacf6",
+      "declaration": {
+        "zone": 6
+      }
+    }
+  ],
+  "not_chosen": [],
   "servers": [
     {
       "name": "almanac",

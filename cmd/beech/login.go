@@ -140,7 +140,7 @@ func startLogin(
 ) (*login.Attempt, error) {
 	declared := server.Definition.OAuth
 	given := login.Config{
-		Server: target.URL, Headers: target.Headers, Hidden: target.Hidden, Scopes: options.scopes,
+		Server: target.URL, Headers: target.Headers, Events: target.Events, Hidden: target.Hidden, Scopes: options.scopes,
 		ClientID: declared.ClientID, ClientSecret: declared.ClientSecret,
 		Callback: declared.CallbackURL, Host: server.Definition.CallbackHost(), Port: declared.CallbackPort,
 	}

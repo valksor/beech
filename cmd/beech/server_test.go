@@ -137,7 +137,7 @@ func savedLists(t *testing.T, beech string) int {
 func TestServerListContactsNothing(t *testing.T) {
 	_, repo, site := orchard(t)
 	list := listOfServers(t)
-	if len(list.Servers) != 3 || list.Servers[0].Name != "almanac" || list.Servers[1].Problem != "SSE is not supported yet" {
+	if len(list.Servers) != 3 || list.Servers[0].Name != "almanac" || list.Servers[1].Transport != "sse" || list.Servers[1].Problem != "" {
 		t.Fatalf("%+v", list)
 	}
 	weather := list.Servers[2]
@@ -327,7 +327,7 @@ func TestShowAndSourceShowServers(t *testing.T) {
 		t.Fatalf("%v: %s", err, output)
 	}
 	contains(t, output, "weather (beds@shed:weather, http), missing WEATHER_TOKEN", "almanac (beds@shed:almanac, stdio)",
-		"old (beds@shed:old, sse), not offered: it uses SSE")
+		"old (beds@shed:old, sse)")
 	output, err = plain(t, "", "show", dir, "--json")
 	var parsed shown
 	if err != nil || json.Unmarshal([]byte(output), &parsed) != nil || len(parsed.Servers) != 3 ||
@@ -347,7 +347,7 @@ func TestShowAndSourceShowServers(t *testing.T) {
 		t.Fatalf("%v: %s", err, output)
 	}
 	contains(t, output, "can run: mcp-server weather", "can run: mcp-server almanac",
-		"can run, not supported yet: mcp-server old")
+		"can run: mcp-server old")
 	if site.requests.Load() != 0 {
 		t.Error("show contacted the server")
 	}

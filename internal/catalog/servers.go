@@ -16,8 +16,6 @@ import (
 	"github.com/valksor/beech/internal/store"
 )
 
-const sseReason = "it uses SSE, which is not supported yet"
-
 // Server is one installed MCP server or one that a person added, and what it is for one caller.
 type Server struct {
 	// Name is the public name, which no other server of this Beech has.
@@ -121,12 +119,7 @@ func (r *resolution) servers(order []string, home store.Store, project string,
 // judge takes the reason of the rules and the role.
 func (s Server) judge(reason string) Server {
 	s.Reason = reason
-	if reason == "" {
-		s.Allowed = true
-		if s.Definition.Transport == servers.SSE {
-			s.Reason = sseReason
-		}
-	}
+	s.Allowed = reason == ""
 	return s
 }
 

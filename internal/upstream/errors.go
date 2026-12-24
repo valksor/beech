@@ -202,6 +202,9 @@ func (s *Session) classify(limited context.Context, limit time.Duration, seen *p
 	closed := errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, mcp.ErrSessionMissing) || errors.Is(err, io.EOF)
 	var wire *jsonrpc.Error
 	switch {
+	case seen.namedElsewhere():
+		return s.fail(NotReachable, "names another origin than %s for its messages, and Beech sends nothing there",
+			servers.Origin(s.server.Definition.URL))
 	case loginErr != nil:
 		return s.loginFailed(loginErr)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:

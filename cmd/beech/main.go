@@ -32,9 +32,12 @@ const usage = `usage:
                                               profile, with --ask an "ask" of a hook goes to Claude Code
   beech disconnect <claude-code|codex> [--profile <path>]
                                               forget a profile, and say which entry to remove
-  beech source add <address> [--ref <ref>] [--name <name>]
+  beech source add <address> [--ref <ref>] [--name <name>] [--package <name>]...
                                               show a marketplace, ask, and add it, with --name the name of a
-                                              source that has only skills
+                                              source that has only skills, and with --package the packages of
+                                              other repositories to read
+  beech source choose <marketplace> [--add <name>]... [--remove <name>]...
+                                              change which packages of other repositories are read, as an update
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
   beech source update <marketplace>           show what changed, ask, and switch to it

@@ -72,7 +72,9 @@ func apply(
 	}
 	// Not the last valid copy: it can lack the newest rule.
 	settings, _, unread := config.Read(home.Dir())
-	if reasons := Reasons(old, candidate.Snapshot, settings, unread); len(reasons) > 0 {
+	reasons := append(Reasons(old, candidate.Snapshot, settings, unread),
+		choiceReasons(old, candidate.Snapshot, source.Chosen)...)
+	if len(reasons) > 0 {
 		return &store.Waiting{Commit: newCommit(old, candidate.Snapshot), Reasons: reasons}, nil
 	}
 	if err := home.Activate(ctx, candidate); err != nil {

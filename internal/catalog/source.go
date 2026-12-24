@@ -7,7 +7,6 @@ import (
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
-	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -58,8 +57,7 @@ func offers(entry installed, ref config.Ref) bool {
 			if c.Kind != pkgformat.KindServer || c.Name != ref.Name {
 				return false
 			}
-			found := server(entry, c)
-			return found.Broken == "" && found.Definition.Transport != servers.SSE
+			return server(entry, c).Broken == ""
 		})
 	}
 	return slices.ContainsFunc(entry.pkg.Items, func(i pkgformat.Item) bool {

@@ -61,7 +61,9 @@ type Package struct {
 	// Origin is set for a package that is in another repository.
 	Origin *Origin `json:"origin,omitzero"`
 	// Unavailable says why the package is not offered.
-	Unavailable  string       `json:"unavailable,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
+	// NotChosen means that the other repository of the package was not read, because a person did not choose it.
+	NotChosen    bool         `json:"not_chosen,omitzero"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`
 	Items        []Item       `json:"items,omitempty"`
 	// Components are declared by the package, but Beech does not run them yet.
@@ -126,7 +128,13 @@ func ValidName(name string) bool {
 
 // Parse reads the marketplace in dir. A name or version that is not safe fails the whole marketplace.
 // fetch gets the packages of other repositories. Without it, they are not available.
-func Parse(dir string, fetch Fetch) (Marketplace, error) {
+func Parse(dir string, fetch Fetch) (Marketplace, error) { return ParseCopied(dir, fetch, nil) }
+
+// Local gives the folder to read a package of the marketplace from, or nothing for the folder dir in place.
+type Local func(name, dir string) (folder string, err error)
+
+// ParseCopied is Parse for packages that have a copy outside the marketplace folder.
+func ParseCopied(dir string, fetch Fetch, local Local) (Marketplace, error) {
 	var market Marketplace
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -139,6 +147,7 @@ func Parse(dir string, fetch Fetch) (Marketplace, error) {
 		return market, err
 	}
 	market.Unsupported = unread
+	listed := &reader{fsys: root.FS()}
 	if market.Name, err = requiredName(top, "name"); err != nil {
 		return market, fmt.Errorf("%s: %w", file, err)
 	}
@@ -167,8 +176,7 @@ func Parse(dir string, fetch Fetch) (Marketplace, error) {
 		switch key {
 		case "name", "owner", "metadata", "plugins", "description", "version", "$schema", "interface":
 		default:
-			market.Unsupported = append(market.Unsupported,
-				Component{Kind: "unknown-key", Name: key, File: file, Declaration: compact(top[key])})
+			market.Unsupported = append(market.Unsupported, listed.component("unknown-key", key, file, top[key]))
 		}
 	}
 
@@ -183,7 +191,7 @@ func Parse(dir string, fetch Fetch) (Marketplace, error) {
 			return market, fmt.Errorf("%s: two packages have the name %q", file, name)
 		}
 		seen[strings.ToLower(name)] = true
-		pkg, err := parsePackage(root, dir, pluginRoot, market.Name, name, entry, fetch)
+		pkg, err := parsePackage(root, dir, pluginRoot, market.Name, name, entry, fetch, local)
 		if err != nil {
 			return market, fmt.Errorf("package %q: %w", name, err)
 		}
@@ -210,7 +218,8 @@ func readMarketplace(fsys fs.FS) (file string, top object, unread []Component, e
 	}
 	switch {
 	case codex && claude:
-		unread = []Component{{Kind: "unread-file", Name: codexMarketplaceFile, File: codexMarketplaceFile}}
+		listed := &reader{fsys: fsys}
+		unread = []Component{listed.component("unread-file", codexMarketplaceFile, codexMarketplaceFile, nil)}
 	case codex:
 		file = codexMarketplaceFile
 	}
@@ -226,7 +235,7 @@ func (e unsafeError) Error() string {
 }
 
 func parsePackage(
-	root *os.Root, dir, pluginRoot, market, name string, entry object, fetch Fetch,
+	root *os.Root, dir, pluginRoot, market, name string, entry object, fetch Fetch, local Local,
 ) (Package, error) {
 	pkg := Package{Name: name}
 	strict := true
@@ -254,7 +263,7 @@ func parsePackage(
 		pkg.Unavailable = `"strict": false is not supported yet`
 		return pkg, nil
 	}
-	sub, err := packageRoot(root, dir, pluginRoot, entry["source"], fetch, &pkg)
+	sub, err := packageRoot(root, dir, pluginRoot, entry["source"], fetch, local, &pkg)
 	if err != nil {
 		return pkg, err
 	}
@@ -276,9 +285,28 @@ func parsePackage(
 	return pkg, nil
 }
 
+// openOwn opens a package of the marketplace: its copy when it has one, and else its folder.
+func openOwn(root *os.Root, pkg *Package, local Local) (sub *os.Root, err error) {
+	var folder string
+	if local != nil {
+		if folder, err = local(pkg.Name, pkg.Dir); err != nil {
+			return nil, err
+		}
+	}
+	if folder != "" {
+		sub, err = os.OpenRoot(folder)
+	} else {
+		sub, err = root.OpenRoot(pkg.Dir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open package folder: %w", err)
+	}
+	return sub, nil
+}
+
 // packageRoot opens the folder of a package. It gives none, and no error, when the package is not available.
 func packageRoot(
-	root *os.Root, dir, pluginRoot string, source jsontext.Value, fetch Fetch, pkg *Package,
+	root *os.Root, dir, pluginRoot string, source jsontext.Value, fetch Fetch, local Local, pkg *Package,
 ) (_ *os.Root, err error) {
 	unavailable := func(why error) (*os.Root, error) {
 		// An answer of Git has more than one line.
@@ -292,11 +320,7 @@ func packageRoot(
 		if pkg.Dir, err = packageDir(dir, pluginRoot, source); err != nil {
 			return unavailable(err)
 		}
-		sub, err := root.OpenRoot(pkg.Dir)
-		if err != nil {
-			return nil, fmt.Errorf("open package folder: %w", err)
-		}
-		return sub, nil
+		return openOwn(root, pkg, local)
 	}
 	if fetch == nil {
 		return unavailable(errors.New("the package is in another repository, which was not read"))

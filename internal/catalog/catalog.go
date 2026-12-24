@@ -89,7 +89,8 @@ type View struct {
 	// RuntimeProblems are wrong runtime links, and versions below their minimum.
 	RuntimeProblems []string
 
-	packages map[string]installed
+	packages   map[string]installed
+	marketOnly map[string][]pkgformat.Component
 	// rules are the matching ones, so that a later one wins for a value.
 	rules              []config.Rule
 	roleGiven, runTool bool
@@ -167,7 +168,8 @@ func Resolve(caller Caller) View {
 	sources, kept, err := home.Installed()
 	problem(err)
 
-	packages, order := installedPackages(home, sources, problem)
+	packages, order, marketOnly := installedPackages(home, sources, problem)
+	view.marketOnly = marketOnly
 	readOptions(packages, settings, home, problem)
 	r := newResolution(packages)
 	r.programs = settings.Programs
@@ -478,6 +480,8 @@ func (r *resolution) notes(rules []config.Rule, role config.Role, own map[string
 		switch {
 		case !ok:
 			continue
+		case entry.pkg.NotChosen:
+			notes = append(notes, fmt.Sprintf("the package %s is %s", key, entry.pkg.Unavailable))
 		case entry.pkg.Unavailable != "":
 			notes = append(notes, fmt.Sprintf("the package %s is not available: %s", key, entry.pkg.Unavailable))
 		case r.broken(key) != "":

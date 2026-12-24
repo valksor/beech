@@ -17,7 +17,16 @@ import (
 	"github.com/valksor/beech/internal/store"
 )
 
-func updateSource(ctx context.Context, name string) (err error) {
+func updateSource(ctx context.Context, name string) error {
+	return switchSource(ctx, name, func(ctx context.Context, home store.Store) (*store.Candidate, error) {
+		return home.PrepareUpdate(ctx, name)
+	})
+}
+
+// switchSource shows what changes in a new candidate of an added marketplace, asks, and activates it.
+func switchSource(
+	ctx context.Context, name string, prepare func(context.Context, store.Store) (*store.Candidate, error),
+) (err error) {
 	if err := requireTerminal(); err != nil {
 		return err
 	}
@@ -29,7 +38,7 @@ func updateSource(ctx context.Context, name string) (err error) {
 	if err != nil {
 		return err
 	}
-	candidate, err := home.PrepareUpdate(ctx, name)
+	candidate, err := prepare(reading(ctx), home)
 	if err != nil {
 		// A new name is a reason that a check can find, and this command cannot show the commit of it.
 		printWaiting(os.Stdout, source)
@@ -38,7 +47,7 @@ func updateSource(ctx context.Context, name string) (err error) {
 	defer func() { err = errors.Join(err, candidate.Close()) }()
 
 	before := *candidate.Before
-	if candidate.Snapshot.ID == before.Active {
+	if candidate.SameChoice() {
 		line(os.Stdout, "The marketplace %s is up to date: commit %s.", name, candidate.Snapshot.Commits[0].Commit)
 		return nil
 	}
@@ -208,6 +217,7 @@ func summarize(out io.Writer, home store.Store, old, next store.Snapshot) error 
 		line(out, "")
 		printChange(out, market, change)
 	}
+	printUnchosenDependencies(out, next)
 	missing := func(ref config.Ref) bool { return ref.Marketplace == market && !has(next, ref) }
 	mentions := configured(out, home).Mentions(missing)
 	if len(mentions) > 0 {
@@ -238,8 +248,18 @@ func printChange(out io.Writer, market string, change store.PackageChange) {
 	case next == nil:
 		line(out, "Removed: package %s@%s", change.Name, market)
 		return
+	case next.NotChosen:
+		line(out, "Package %s@%s is no longer chosen, and is %s", change.Name, market, next.Unavailable)
+		return
+	case old.NotChosen && next.Unavailable != "":
+		line(out, "Package %s@%s is not available: %s", change.Name, market, next.Unavailable)
+		return
 	case next.Unavailable != "":
 		line(out, "Package %s@%s is no longer available: %s", change.Name, market, next.Unavailable)
+		return
+	case old.NotChosen:
+		line(out, "Chosen:")
+		describePackage(out, market, *next)
 		return
 	case old.Unavailable != "":
 		line(out, "Available again:")
