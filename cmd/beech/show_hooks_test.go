@@ -107,7 +107,7 @@ func TestShowHooks(t *testing.T) {
 		"bed@garden Stop:stop.sh":               "on",
 		"bed@garden gone.sh":                    "missing, so Beech blocks what it guards",
 		"shed@garden PreToolUse:check.sh":       "on",
-		"shed@garden UserPromptSubmit:note.sh":  "off by the privacy rule: its package has items that only a person may run",
+		"shed@garden UserPromptSubmit:note.sh":  "off by the privacy rule, unless a person can start the person-only commands of its package",
 		"bed@garden PostToolUseFailure:fail.sh": "on",
 	} {
 		if found[name].State != state {
@@ -338,7 +338,7 @@ func TestPreviewOfHooks(t *testing.T) {
 		"  not supported: hook Stop:command-", `(the type "prompt" is not supported)`,
 		`  not supported: hook SessionStart (hooks/hooks.json): {"hooks":[]}`,
 		"  Hooks and tools of this package can send data.\n",
-		"so these hooks do not run in clients, unless a rule names them: Stop:command-",
+		"or when a rule names them: Stop:command-",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q:\n%s", want, got)
@@ -351,7 +351,7 @@ func TestPreviewOfHooks(t *testing.T) {
 	}
 	// Without an item that only a person runs, the package has no such note.
 	pkg.Items[0].PersonOnly = false
-	if got := preview(); strings.Contains(got, sendsData) || strings.Contains(got, "do not run in clients") {
+	if got := preview(); strings.Contains(got, sendsData) || strings.Contains(got, "only where a person can start") {
 		t.Errorf("%s", got)
 	}
 }

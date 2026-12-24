@@ -142,10 +142,3 @@ func (r *resolution) requiredNotes(rule config.Rule) []string {
 	}
 	return notes
 }
-
-// Prompts are the items that a person can start by name.
-func (v View) Prompts() []Item {
-	return slices.DeleteFunc(slices.Clone(v.Items), func(item Item) bool {
-		return !item.Offered() || !item.Info.UserInvocable || item.Info.Kind == "agent"
-	})
-}

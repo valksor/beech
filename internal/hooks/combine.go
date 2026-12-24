@@ -10,8 +10,8 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 )
 
-// askText is all that the agent gets of an "ask" that is a deny.
-const askText = "Beech blocked this. A yes in the chat does not unblock it. A person must do it outside the agent."
+// AskText is all that the agent gets of an "ask" that is a deny.
+const AskText = "Beech blocked this. A yes in the chat does not unblock it. A person must do it outside the agent."
 
 // verdict is the one answer of all hooks of an event.
 type verdict struct {
@@ -201,6 +201,6 @@ func (r *runner) refuseAsk(result *verdict) {
 	if result.decision != ask || r.request.Ask {
 		return
 	}
-	result.decision, result.reasons = deny, []string{askText}
+	result.decision, result.reasons = deny, []string{AskText}
 	result.person = append(result.person, result.asked...)
 }

@@ -25,12 +25,12 @@ const (
 // directName is the name of a tool of a server as a tool of Beech. It depends only on the two names.
 func directName(server catalog.Server, tool string) string {
 	plain := toolName(server, tool)
-	if len(plain) <= maxDirectName && !outsideClaude.MatchString(plain) {
+	if len(plain) <= maxDirectName && catalog.ClaudeWord(plain) == plain {
 		return plain
 	}
 	sum := sha256.Sum256([]byte(tool))
 	end := "_" + hex.EncodeToString(sum[:])[:nameHash]
-	start := toolName(server, replaced(tool))
+	start := toolName(server, catalog.ClaudeWord(tool))
 	return start[:min(len(start), maxDirectName-len(end))] + end
 }
 
@@ -216,6 +216,10 @@ func (s *session) readDirect(request *mcp.CallToolRequest) (*invocation, error) 
 }
 
 func (s *session) callDirect(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx, request, refused := s.answeredAsk(ctx, request)
+	if refused != nil {
+		return refused, nil
+	}
 	name := request.Params.Name
 	// Before the look, as in callRead.
 	in, err := s.readDirect(request)

@@ -115,9 +115,6 @@ func (b *bearer) accepted() {
 
 func (b *bearer) renew(ctx context.Context) error {
 	found := b.read()
-	if found.Refresh == "" {
-		return errNoRefresh
-	}
 	next, err := login.Refresh(ctx, b.values, b.home, b.binding, found)
 	if next.Access == "" {
 		return err
@@ -132,8 +129,6 @@ func (b *bearer) renew(ctx context.Context) error {
 	}
 	return nil
 }
-
-var errNoRefresh = errors.Join(login.ErrNeeded, errors.New("it has no refresh token"))
 
 // loginCommand is the command that logs a person in to a server, with the scopes to ask for.
 func loginCommand(server catalog.Server, scopes ...string) string {
@@ -183,6 +178,38 @@ func LoginBinding(server catalog.Server) secrets.Binding {
 	binding := bindingOf(server)
 	binding.Login = true
 	return binding
+}
+
+// LoginConfig is what a login to the server needs, as its declaration says.
+func LoginConfig(server catalog.Server, target Target) login.Config {
+	declared := server.Definition.OAuth
+	return login.Config{
+		Server: target.URL, Headers: target.Headers, Hidden: target.Hidden, Scopes: declared.Scopes,
+		ClientID: declared.ClientID, ClientSecret: declared.ClientSecret,
+		Callback: declared.CallbackURL, Host: server.Definition.CallbackHost(), Port: declared.CallbackPort,
+	}
+}
+
+// LoginNotes are what a person has to know before the login. entries are the stored values.
+func LoginNotes(server catalog.Server, target Target, service string, entries []secrets.Entry) []string {
+	notes := []string{}
+	binding := LoginBinding(server)
+	if i := slices.IndexFunc(entries, func(e secrets.Entry) bool { return e.Binding == binding }); i >= 0 &&
+		entries[i].Service != service {
+		notes = append(notes, "at the last login, the login service was "+entries[i].Service)
+	}
+	if len(target.InAddress) > 0 {
+		notes = append(notes, "the login service gets the address of the server, with the stored values of: "+
+			strings.Join(target.InAddress, ", "))
+	}
+	if target.Overridden {
+		notes = append(notes, "its headersHelper prints an Authorization header, which wins: the server does not get "+
+			"this login")
+	}
+	if unread := server.Definition.Unread; len(unread) > 0 {
+		notes = append(notes, "Beech does not read these keys: "+strings.Join(unread, ", "))
+	}
+	return notes
 }
 
 // useLogin reads the stored login, which only this connection gets.

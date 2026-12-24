@@ -40,6 +40,10 @@ type Server struct {
 	Env, EnvFrom map[string]string
 	// Lacks says why the userConfig options of the declaration cannot be filled in, or is empty.
 	Lacks string
+	// only and denied are the tools that the agents of a child session give and take, as Claude writes them. A nil
+	// only means all, and byAgent that only an agent takes the server away.
+	only, denied []string
+	byAgent      bool
 }
 
 // Offered reports whether an agent gets the server.

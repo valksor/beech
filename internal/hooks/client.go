@@ -107,8 +107,8 @@ func (e *event) translate(view catalog.View) error {
 	if e.name != "UserPromptExpansion" || !found || e.fields.text("command_source") != "mcp" {
 		return nil
 	}
-	items := view.Prompts()
-	i := slices.IndexFunc(items, func(item catalog.Item) bool { return item.Name == name })
+	items := view.Items
+	i := slices.IndexFunc(items, func(item catalog.Item) bool { return item.Name == name && item.Invocable() })
 	if i < 0 {
 		return nil
 	}

@@ -229,6 +229,7 @@ func (s *session) loadTool(ctx context.Context, view catalog.View, modes upstrea
 	if tool.Description != "" {
 		fmt.Fprintf(&text, "\n%s\n", tool.Description)
 	}
+	record(ctx, view, server.Ref()+"/"+tool.Name)
 	return text.String(), nil
 }
 
@@ -286,5 +287,6 @@ func (s *session) loadServer(
 		}
 		fmt.Fprintf(&text, "- %s: %s\n", name, catalog.Short(tool.Description, loadedLine))
 	}
+	record(ctx, view, server.Ref())
 	return text.String(), nil
 }

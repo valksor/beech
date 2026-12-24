@@ -8,7 +8,10 @@ With `beech host`, your program can:
 
 - make a **session**: what one agent gets, for as long as you want;
 - list it (`catalog`);
-- run the hooks of your own events (`hook`).
+- run the hooks of your own events (`hook`);
+- run a command that a person typed (`command`);
+- give your helpers a smaller session, and hear when something changes;
+- show what a person has to do (`status`), and log in to a server (`login`).
 
 Parts that this page marks **not built yet** answer `not_supported`, or are not there.
 
@@ -102,15 +105,15 @@ Each request on a session needs `key`, unless the same `beech host` process made
 | `events` | no | the events that you can send (see the table below) |
 | `tools` | no | the tool names that you can send, in the client's form. `["*"]` is all tools |
 | `person` | no | `true` if you can ask a person. Default `false` |
-| `commands` | no | `true` if a person can type commands in your program. No effect yet |
-| `helper` | no | your sentence for "start your own helper". No effect yet |
+| `commands` | no | `true` if a person can type commands in your program. Only then `command` works |
+| `helper` | no | your sentence for "start your own helper". With it, `load` of an agent gives this sentence, not the text of the agent |
 | `off` | no | items that are off (see below) |
 | `hook_failure` | no | `"deny"`: each failure of a hook that can stop an action blocks it |
 | `sandbox` | no | `"required"` is **not built yet**: `sandbox_not_ready` |
 
 Without a `session_id`, your events have no ID. Then a hook runs only if it can block a tool call, or if a rule names it. For example, a hook at `SessionStart` does not run.
 
-Child sessions (`parent`, `parent_key`, `agent`, `read_only`) are **not built yet**.
+Some packages have commands that only a person may start. The hooks of such a package get your session ID only with `"commands": true`, or with a profile of Claude Code that has both entries of Beech. Else they run only if they can block a tool call, or if a rule names them.
 
 Name only those events and tools that you really control. For a tool, this means: the client waits for your answer before it runs the call, together with its own hooks, and does not run the call if you are gone. An approval step that comes after the hooks is not enough.
 
@@ -140,11 +143,44 @@ A rule can **require** a hook. If a required hook needs an event or a tool that 
 
 You cannot turn off a required hook: `required_hook`.
 
+### A child session
+
+Make one for a helper that you start. It never gets more than its parent.
+
+```json
+{"id": 4, "method": "session", "params": {"action": "new", "parent": "bs_...", "agent": "beds:gardener", "read_only": true}}
+```
+
+| Param | Needed | Meaning |
+|---|---|---|
+| `parent` | yes | the handle of the parent session |
+| `parent_key` | see above | the key of the parent |
+| `agent` | no | the agent of a package that the helper runs |
+| `read_only` | no | `true`: no tool that can change something, and no `run` and `beech run` |
+| `session_id` | no | the ID of the helper's conversation. Default: that of the parent |
+| `off` | no | further items that are off |
+
+A child has no other params. It gets all other values from its parent, at each use. So a later change of the parent counts for the child too, and the end of the parent ends the child. The strict options of the parent apply.
+
+With an `agent`, the result also has:
+
+| Field | Meaning |
+|---|---|
+| `brief` | the text to start the helper with, the same as `load` gives |
+| `model` | the model that the agent names, or `""` |
+| `client_tools.allowed` | the tools of your client that you must enforce. Not there if the agent names no tools |
+| `client_tools.disallowed` | the tools of your client that the helper must not get |
+| `unresolved` | names of MCP tools of the agent that fit no server, or more than one |
+
+Beech itself enforces what the agent says about the tools of Beech: skills and commands need `Skill`, agents need `Task` or `Agent`, programs need `Bash`, and each MCP tool must be listed. A restricted form, as `Bash(git *)`, does not allow programs, because Beech cannot enforce the restriction. An agent without `tools` gets all that the parent has, without its `disallowedTools`.
+
+A child can `change` only `session_id` and `off`.
+
 ### `change`
 
 Give `handle` and at least one of `session_id`, `off`, `person`, `events`, `tools`, `client_hooks`, `helper`, `role`. A value that you give replaces the old one. `"role": ""` removes the role.
 
-The result has `send`, `problems` and `removed`: the references of what the session got before this change and does not get now. Tell the agent if it may have loaded one of them. (A later version lists only the loaded ones.)
+The result has `send`, `problems` and `removed`: the references that the session loaded or called, got before this change, and does not get now. Tell the agent about them.
 
 Send a change of `session_id` when your conversation gets a new ID, for example after a cleared conversation. The next call uses it.
 
@@ -273,21 +309,59 @@ The entry also gets `context` for such a call. The agent may then see it twice.
 
 ## `command`
 
-**Not built yet.** For a command that a person typed.
+Call it only when a person typed a command or a skill. It also takes the ones that only a person may start. The session needs `"commands": true`, else `not_allowed`.
 
-Params: `handle`, `name`, `arguments`. The result is one of:
+`{"handle": "bs_...", "name": "beds:frost", "arguments": "north bed"}`
 
-- `{"status": "handled", "reply": "..."}`: show `reply` to the person. The agent gets nothing.
-- `{"status": "prompt", "text": "...", "context": "..."}`: give the agent `text`.
-- `{"status": "failed", "reason": "..."}`.
+Beech runs the `UserPromptExpansion` hooks. The result is one of:
+
+- `{"status": "handled", "reply": "..."}`: a hook did the work. Show `reply` to the person. The agent gets nothing.
+- `{"status": "prompt", "text": "...", "context": "..."}`: give the agent `text`, and `context` if it is there. `text` is the same as `load` gives.
+- `{"status": "failed", "reason": "..."}`: show `reason`. The agent gets nothing.
+
+Each can have `message`, a text for the person. Make each text of a hook safe before you print it. A name that is no command or skill of the session is `unknown_item`.
+
+A person can also run `beech command beds:frost -- north bed` in a terminal. That has no session.
 
 ## `status`
 
-**Not built yet.** Versions of sources, approvals that wait, logins and values that are missing, and hooks that do not run for the session.
+`{}` for all profiles, or `{"handle": "bs_..."}` for one session. It contacts nothing.
+
+| Field | Meaning |
+|---|---|
+| `sources` | `name`, `source`, `ref`, `commit`, `last_check`, `error` (of the last check) and `packages` with `name`, `version`, `revision` |
+| `approvals` | new versions that wait for a person: `source`, `commit`, `reasons`, `command` |
+| `logins` | `server`, `service`, `set`, and `ended`: `true` if the person has to log in again |
+| `missing` | `server`, `variable` and `command` of a value that is not stored, or `message` about an option |
+| `not_enforced` | hooks that do not run as the rules say: `client`, `profile`, `package`, `hook`, `event`, `reason` |
+| `problems` | texts for a person |
+
+A person runs each `command` in a terminal. You cannot run it for them.
 
 ## `login`
 
-**Not built yet.** `{"action": "start", "server"}` gives `attempt`, `address`, `expires` and `confirm`. `{"action": "finish", "attempt", "address"}` and `{"action": "cancel", "attempt"}` end it. A notice `{"method": "login", "params": {"attempt", "ok", "reason"}}` says when it ended.
+`action` is `start`, `finish` or `cancel`.
+
+`{"action": "start", "server": "beds:soil"}`, with `handle` and `key` if the login is for a session. `server` is the name that a tool error gives. The result:
+
+| Field | Meaning |
+|---|---|
+| `attempt` | the ID of this attempt |
+| `address` | open it in a browser |
+| `expires` | after this time the attempt has ended |
+| `confirm` | what the login is for: `server`, `address`, `login_service`, `scopes`, `notes`. Show it to the person before you open `address` |
+
+Beech waits for the browser on this computer. Then it sends a notice:
+
+```json
+{"method": "login", "params": {"attempt": "la_...", "ok": true, "reason": ""}}
+```
+
+If the browser is on another computer, the person copies the address that the browser ends at. Send it with `{"action": "finish", "attempt": "la_...", "address": "..."}`. The result is `{}`, or `login_failed`. An answer of another attempt is `login_failed`, and the attempt goes on.
+
+`{"action": "cancel", "attempt": "la_..."}` ends an attempt. All attempts end with the connection.
+
+A tool of `beech mcp` that needs a login fails with `_meta` `beech/error`: `{"code": "login_needed", "server": "...", "login": "..."}`. Give `login` to `start`.
 
 ## `open`
 
@@ -295,9 +369,16 @@ Params: `handle`, `name`, `arguments`. The result is one of:
 
 ## Notice `changed`
 
-**Not built yet.** A line without `id`, when a rule, role, package or login changed: `{"method": "changed", "params": {"sessions": [{"handle", "added", "removed", "loaded_and_removed", "send"}]}}`.
+A line without `id`. Beech looks for changes each second.
 
-Until then, `send` can get old. Read it again with `attach` after you know that the rules changed.
+```json
+{"method": "changed", "params": {"sessions": [{"handle": "bs_...", "added": [], "removed": ["..."], "loaded_and_removed": [], "send": {"events": [], "tools": []}}], "logins": [{"server": "soil", "ended": true}]}}
+```
+
+- `sessions` names only those sessions of this connection whose items or `send` changed. Use the new `send`. Tell the agent about `loaded_and_removed`.
+- `logins` names logins that came, or that ended.
+
+A change that you make with `session` is in its answer, and not told again. One change can come in two notices.
 
 ## Error codes
 
@@ -316,21 +397,24 @@ Until then, `send` can get old. Read it again with `attach` after you know that 
 | `not_covered` | a required hook would not run |
 | `required_hook` | `off` names a required hook |
 | `sandbox_not_ready` | `sandbox: "required"` does not work yet |
+| `unknown_item` | the name is no command, skill, agent or server of the session |
+| `not_allowed` | the session may not do this |
+| `login_failed` | the login did not work, or the attempt has ended |
 | `too_large` | the line or the `result` is too large |
 | `cancelled` | `cancel` stopped the request |
 | `not_supported` | the method or field is not built yet |
 | `internal` | Beech failed. Refuse the call |
 
-`needs_sandbox`, `unknown_item`, `not_allowed` and `login_failed` are for parts that are not built yet.
+`needs_sandbox` is for a part that is not built yet.
 
 ## A complete example
 
-The package `beds@garden` has a skill and two hooks: one adds a text at the start of a session, one blocks `rm -rf`. The host has no client entry, so it sends the events itself. `>` is the host, `<` is Beech. Your handle, key, path, revision and times differ.
+The package `beds@garden` has a skill and two hooks: one adds a text at the start of a session, one blocks `rm -rf`. The host has no client entry, so it sends the events itself. `>` is the host, `<` is Beech. Your handle, key, paths, revision and times differ.
 
 ```jsonl example
 > {"id":1,"method":"hello","params":{"version":1,"host":{"name":"sample","version":"1"}}}
-< {"id":1,"result":{"version":1,"beech":"0","methods":["hello","cancel","session","catalog","hook"],"limits":{"line_bytes":16777216,"result_bytes":8388608,"hook_seconds":600}}}
-> {"id":2,"method":"session","params":{"action":"new","directory":"/home/ann/garden","session_id":"spring-1","events":["SessionStart","PreToolUse","PostToolUse"],"tools":["*"]}}
+< {"id":1,"result":{"version":1,"beech":"0","methods":["hello","cancel","session","catalog","hook","command","status","login"],"limits":{"line_bytes":16777216,"result_bytes":8388608,"hook_seconds":600}}}
+> {"id":2,"method":"session","params":{"action":"new","directory":"/home/ann/garden","session_id":"spring-1","commands":true,"events":["SessionStart","PreToolUse","PostToolUse"],"tools":["*"]}}
 < {"id":2,"result":{"handle":"bs_HANDLE","key":"bk_KEY","send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"environment":{"BEECH_SESSION":"bs_HANDLE"},"problems":[]}}
 > {"id":3,"method":"catalog","params":{"handle":"bs_HANDLE"}}
 < {"id":3,"result":{"items":[{"ref":"beds@garden/skill/watering","name":"beds:watering","kind":"skill","description":"How to water the beds.","package":"beds@garden","revision":"REVISION","person_only":false}],"problems":[]}}
@@ -340,8 +424,10 @@ The package `beds@garden` has a skill and two hooks: one adds a text at the star
 < {"id":5,"result":{"decision":"none","end_turn":false,"continue":false,"hooks":[{"package":"beds@garden","revision":"REVISION","hook":"PreToolUse:guard.sh","result":"none","duration_ms":3,"decided":false}]}}
 > {"id":6,"method":"hook","params":{"handle":"bs_HANDLE","event":"PreToolUse","call_id":"call-2","tool":"Bash","input":{"command":"rm -rf beds"}}}
 < {"id":6,"result":{"decision":"deny","reason":"Do not delete the beds.","end_turn":false,"continue":false,"hooks":[{"package":"beds@garden","revision":"REVISION","hook":"PreToolUse:guard.sh","result":"deny","duration_ms":3,"decided":true}]}}
-> {"id":7,"method":"session","params":{"action":"change","handle":"bs_HANDLE","off":["beds@garden/skill/watering"]}}
-< {"id":7,"result":{"send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"removed":["beds@garden/skill/watering"],"problems":[]}}
-> {"id":8,"method":"session","params":{"action":"end","handle":"bs_HANDLE"}}
-< {"id":8,"result":{}}
+> {"id":7,"method":"command","params":{"handle":"bs_HANDLE","name":"beds:watering"}}
+< {"id":7,"result":{"status":"prompt","text":"Folder of this skill: FOLDER\nUse the Beech tools search and load to reach other skills, commands and agents.\n\nWater in the morning.\n"}}
+> {"id":8,"method":"session","params":{"action":"change","handle":"bs_HANDLE","off":["beds@garden/skill/watering"]}}
+< {"id":8,"result":{"send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"removed":["beds@garden/skill/watering"],"problems":[]}}
+> {"id":9,"method":"session","params":{"action":"end","handle":"bs_HANDLE"}}
+< {"id":9,"result":{}}
 ```

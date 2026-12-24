@@ -41,7 +41,8 @@ func (c *connection) hello(params jsontext.Value) (any, error) {
 	}
 	c.greeted = true
 	return greeting{
-		Version: version, Beech: "0", Methods: []string{"hello", "cancel", "session", "catalog", "hook"},
-		Limits: limits{LineBytes: lineLimit, ResultBytes: resultLimit, HookSeconds: hookSeconds},
+		Version: version, Beech: "0",
+		Methods: []string{"hello", "cancel", "session", "catalog", "hook", "command", "status", "login"},
+		Limits:  limits{LineBytes: lineLimit, ResultBytes: resultLimit, HookSeconds: hookSeconds},
 	}, nil
 }

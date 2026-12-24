@@ -12,6 +12,7 @@ import (
 
 	"github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/store"
 )
 
 // runHook answers one event of a client. It never ends with exit code 2, which the clients read as a block.
@@ -63,6 +64,15 @@ func runHook(ctx context.Context, args []string) (err error) {
 	}
 	request := hooks.Request{
 		Client: args[0], Ask: *ask, Caller: caller, Env: os.Environ(), Input: input, Clean: escapeLines,
+	}
+	// A person can start the person-only commands as prompts of the client, so its events keep the session ID.
+	request.Prompts = func() bool {
+		home, err := store.Open()
+		if err != nil || args[0] != hooks.ClaudeCode || *profile == "" {
+			return false
+		}
+		hooked, entry := connect.PersonPrompts(home.Dir(), *profile)
+		return hooked && entry
 	}
 	if *list {
 		return writeAnswer(hooks.Catalog(ctx, request))

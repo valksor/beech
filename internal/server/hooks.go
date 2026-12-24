@@ -26,6 +26,8 @@ type hookedCall struct {
 	replaced []mcp.Content
 	// typed means that the client expects structured content in each result that is no error.
 	typed bool
+	// of says for a person whose call this is: a package, or a server that they added.
+	of string
 }
 
 // aroundCall takes the session and the call ID that the client sends, and Beech never makes one.
@@ -46,7 +48,7 @@ func aroundItem(view catalog.View, request *mcp.CallToolRequest, item catalog.It
 	name := item.Package + ":" + item.Info.Name
 	if item.Info.Kind != "agent" {
 		h := aroundCall(view, request, "Skill", map[string]any{"skill": name, "args": arguments})
-		h.event.Fixed = true
+		h.event.Fixed, h.of = true, item.PackageName()
 		return h
 	}
 	task := func(agent string) map[string]any {
@@ -54,6 +56,7 @@ func aroundItem(view catalog.View, request *mcp.CallToolRequest, item catalog.It
 	}
 	h := aroundCall(view, request, "Task", task(name))
 	h.event.Fixed, h.event.Own, h.event.OwnInput = true, item.PackageName(), task(item.Info.Name)
+	h.of = item.PackageName()
 	return h
 }
 
@@ -63,7 +66,12 @@ func (s *session) loaded(ctx context.Context, view catalog.View, request *mcp.Ca
 	text string, item *catalog.Item, err error,
 ) *mcp.CallToolResult {
 	var around *hookedCall
-	if item != nil {
+	// A host that starts helpers itself gets its own sentence: the agent must not act on the brief here.
+	helper := item != nil && item.Info.Kind == "agent" && view.Session.Helper != ""
+	switch {
+	case helper:
+		text = view.Session.Helper
+	case item != nil:
 		around = aroundItem(view, request, *item, in.Arguments)
 		if _, denied := around.before(ctx); denied != nil {
 			return denied
@@ -75,8 +83,12 @@ func (s *session) loaded(ctx context.Context, view catalog.View, request *mcp.Ca
 		}
 	}
 	result := &mcp.CallToolResult{}
+	if err == nil && item != nil {
+		recordItem(ctx, view, *item)
+	}
 	if err != nil {
 		result.SetError(withProblems(err, view))
+		markLogin(result, err)
 	} else {
 		result.Content = []mcp.Content{&mcp.TextContent{Text: text}}
 	}
@@ -101,7 +113,7 @@ func aroundShell(view catalog.View, request *mcp.CallToolRequest, command []stri
 // of a waiting call ran at its start.
 func (in *invocation) guard(ctx context.Context, view catalog.View, server catalog.Server, tool *mcp.Tool,
 ) *mcp.CallToolResult {
-	name := claudePrefix(server) + replaced(tool.Name)
+	name := server.ClaudePrefix() + catalog.ClaudeWord(tool.Name)
 	if in.around != nil && (in.waiting != nil || in.around.event.Tool == name) {
 		// A call that runs keeps the session that it started with.
 		started := in.around.event.View.Session
@@ -110,6 +122,7 @@ func (in *invocation) guard(ctx context.Context, view catalog.View, server catal
 		return nil
 	}
 	in.around = aroundCall(view, in.request, name, in.arguments)
+	in.around.of = cmp.Or(server.PackageName(), "a server that you added")
 	changed, denied := in.around.before(ctx)
 	if changed != nil {
 		in.arguments, in.around.event.Input = changed, changed
@@ -148,6 +161,11 @@ func (in *invocation) ended(ctx context.Context, result *mcp.CallToolResult) *mc
 // must not start.
 func (h *hookedCall) before(ctx context.Context) (changed json.RawMessage, denied *mcp.CallToolResult) {
 	h.event.Name = "PreToolUse"
+	person, _ := ctx.Value(personKey{}).(*asking)
+	if person != nil && person.approved != nil {
+		return person.run(h)
+	}
+	h.event.Ask = person != nil && person.can(h.event.View)
 	answer, err := hooks.RunTool(ctx, h.event)
 	h.notes = answer.Notes
 	var reason string
@@ -158,6 +176,8 @@ func (h *hookedCall) before(ctx context.Context) (changed json.RawMessage, denie
 		reason = "Beech cannot run the hooks of this call, so it blocked it."
 	case answer.Denied != "":
 		reason = answer.Denied
+	case answer.Ask:
+		return nil, person.question(h, answer)
 	default:
 		return json.RawMessage(answer.Input), nil
 	}

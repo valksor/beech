@@ -63,6 +63,12 @@ type Session struct {
 	HookFailure string    `json:"hook_failure,omitzero"`
 	Created     time.Time `json:"created"`
 	Ended       time.Time `json:"ended,omitzero"`
+	// Parent is the name of the folder of the session of which this one is a child, so that no handle is stored.
+	Parent   string `json:"parent,omitzero"`
+	Agent    string `json:"agent,omitzero"`
+	ReadOnly bool   `json:"read_only,omitzero"`
+	// Agents are those of a child and of its parents, the first parent first, as Inherit gives them.
+	Agents []string `json:"-"`
 }
 
 func digest(text string) string {

@@ -14,9 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
@@ -88,12 +86,17 @@ type session struct {
 	shownWrite map[string]bool
 	// ending is done when the server ends, so that its programs get only a short time.
 	ending context.Context
-	// waits is for held, the waiting calls by their state.
+	// waits is for held and asks, the waiting calls and the questions of Beech by their state.
 	waits sync.Mutex
 	held  map[string]*held
+	asks  map[string]*approval
 }
 
-type prompt struct{ kind, description string }
+type prompt struct {
+	kind, description string
+	// personOnly is listed only for a client in which only a person can start it.
+	personOnly bool
+}
 
 // input tells when nothing more can be read, which means that the client is gone.
 type input struct {
@@ -115,8 +118,10 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	started := time.Now()
 	ending, end := context.WithCancel(ctx)
 	defer end()
-	s := &session{caller: caller, prompts: map[string]prompt{}, held: map[string]*held{}, ending: ending,
-		shownWrite: map[string]bool{}}
+	s := &session{
+		caller: caller, prompts: map[string]prompt{}, held: map[string]*held{}, asks: map[string]*approval{},
+		ending: ending, shownWrite: map[string]bool{},
+	}
 	// Read before the view, so that a change between the two is seen at the next look.
 	s.seen = watched(caller)
 	view := catalog.Resolve(caller)
@@ -141,6 +146,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	}, s.load)
 	s.register(view)
 	s.server.AddReceivingMiddleware(s.endCalls)
+	s.server.AddReceivingMiddleware(s.personPrompts)
 	if caller.Direct {
 		s.server.AddReceivingMiddleware(s.recordShown)
 	}
@@ -171,6 +177,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	end()
 	<-done
 	s.cancelHeld(func(*held) bool { return true })
+	s.dropAsks()
 	closing := s.pool.Close()
 	checking.Wait()
 	recording.Wait()
@@ -295,7 +302,7 @@ func (s *session) register(view catalog.View) {
 		directs = directTools(view)
 	}
 	s.registerCalls(view, directs)
-	if listed := s.caller.RunTool && view.Write; listed != s.runListed {
+	if listed := s.caller.RunTool && view.MayRun(); listed != s.runListed {
 		s.runListed = listed
 		if listed {
 			// No read-only mark, so that the client asks as for each tool that writes.
@@ -313,7 +320,7 @@ func (s *session) register(view catalog.View) {
 			Meta:        alwaysLoad(),
 		}, s.search)
 	}
-	next := prompts(view)
+	next := prompts(view, s.caller.Profile)
 	gone := slices.DeleteFunc(slices.Collect(maps.Keys(s.prompts)), func(name string) bool {
 		_, ok := next[name]
 		return ok
@@ -327,15 +334,6 @@ func (s *session) register(view catalog.View) {
 		}
 	}
 	s.prompts = next
-}
-
-// prompts are the items that a person can start by name.
-func prompts(view catalog.View) map[string]prompt {
-	result := map[string]prompt{}
-	for _, item := range view.Prompts() {
-		result[item.Name] = prompt{item.Info.Kind, item.Info.Description}
-	}
-	return result
 }
 
 // promptWords is how many typed words a prompt accepts. Claude Code splits what a person types into words,
@@ -352,7 +350,7 @@ func promptArguments() []*mcp.PromptArgument {
 	return result
 }
 
-// typedText joins the words again. A lone value stays as it is, because it can be the whole text.
+// typedText joins the words again.
 func typedText(values map[string]string) string {
 	var words []string
 	for _, argument := range promptArguments() {
@@ -360,41 +358,7 @@ func typedText(values map[string]string) string {
 			words = append(words, value)
 		}
 	}
-	if len(words) == 1 {
-		return words[0]
-	}
-	for i, word := range words {
-		switch {
-		case word != "" && !strings.ContainsFunc(word, unicode.IsSpace):
-		case !strings.Contains(word, `"`):
-			words[i] = `"` + word + `"`
-		case !strings.Contains(word, "'"):
-			words[i] = "'" + word + "'"
-		}
-	}
-	return strings.Join(words, " ")
-}
-
-func (s *session) addPrompt(name string, added prompt) {
-	s.server.AddPrompt(&mcp.Prompt{
-		Name:        name,
-		Description: added.description,
-		Arguments:   promptArguments(),
-	}, func(_ context.Context, request *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
-		view := catalog.Resolve(s.caller)
-		item, err := view.Find(name, added.kind)
-		var text string
-		if err == nil {
-			text, err = view.Text(item, typedText(request.Params.Arguments))
-		}
-		if err != nil {
-			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: withProblems(err, view).Error()}
-		}
-		return &mcp.GetPromptResult{
-			Description: added.description,
-			Messages:    []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: text}}},
-		}, nil
-	})
+	return catalog.JoinArguments(words)
 }
 
 func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInput) (
@@ -446,6 +410,10 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 }
 
 func (s *session) load(ctx context.Context, request *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
+	ctx, request, refused := s.answeredAsk(ctx, request)
+	if refused != nil {
+		return refused, nil, nil
+	}
 	view := s.look()
 	text, item, err := s.read(ctx, view, modesOf(request), in)
 	// The read can have saved the list of a server, and its tools are listed before the answer.
@@ -466,7 +434,7 @@ func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Mo
 	switch in.Kind {
 	case kindProgram:
 		if program, ok := view.Program(in.Name); ok {
-			text, err = loadProgram(view, program, in)
+			text, err = loadProgram(ctx, view, program, in)
 			return text, nil, err
 		}
 		return "", nil, view.Unavailable(in.Name)
@@ -499,7 +467,7 @@ func (s *session) readOther(
 		return s.loadServer(ctx, view, server, modes, in)
 	}
 	if program, ok := view.Program(in.Name); ok {
-		return loadProgram(view, program, in)
+		return loadProgram(ctx, view, program, in)
 	}
 	if len(targets(offered(view), in.Name)) > 0 {
 		return s.loadTool(ctx, view, modes, in)

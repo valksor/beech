@@ -22,7 +22,10 @@ type covered struct {
 
 // viewOf resolves what a session with these values gets, with the items of off turned off.
 func viewOf(content session.Session, off []string) catalog.View {
-	draft := catalog.Session{Given: true, ID: content.ID, Role: content.Role, Off: off}
+	draft := catalog.Session{
+		Given: true, ID: content.ID, Role: content.Role, Off: off, Helper: content.Helper,
+		Agents: content.Agents, ReadOnly: content.ReadOnly,
+	}
 	return catalog.Resolve(catalog.Caller{
 		Dir: content.Directory, Role: scope.DefaultRole, Session: func() catalog.Session { return draft },
 	})
@@ -41,13 +44,10 @@ func check(home store.Store, content session.Session) (covered, error) {
 			result.problems = append(result.problems, fmt.Sprintf("%q in \"off\" names nothing that is installed", text))
 		}
 	}
-	entry, problem := clientEntry(home, content)
+	send, gaps, problem := reach(home, content, view)
 	if problem != "" {
 		result.problems = append(result.problems, problem)
 	}
-	send, gaps := hooks.Cover(view, hooks.Reach{
-		Client: content.Client, Events: content.Events, Tools: content.Tools, Entry: entry,
-	})
 	if len(gaps) > 0 {
 		failed := refused(codeNotCovered, "a required hook would not run: neither your events and tools nor the entry "+
 			"of the client cover it")
@@ -56,6 +56,15 @@ func check(home store.Store, content session.Session) (covered, error) {
 	}
 	result.send = send
 	return result, nil
+}
+
+// reach says what the host of the session must send, what no side covers, and what is wrong with the entry.
+func reach(home store.Store, content session.Session, view catalog.View) (hooks.Send, []hooks.Gap, string) {
+	entry, problem := clientEntry(home, content)
+	send, gaps := hooks.Cover(view, hooks.Reach{
+		Client: content.Client, Events: content.Events, Tools: content.Tools, Entry: entry,
+	})
+	return send, gaps, problem
 }
 
 // requiredOff refuses an "off" that takes in a required hook, or something that one needs.

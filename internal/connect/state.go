@@ -107,6 +107,21 @@ type State struct {
 	LastHook *HookRun `json:"last_hook,omitempty"`
 }
 
+// PersonPrompts reports whether a person can start the person-only commands in the profile with the ID: it is one of
+// Claude Code, and its hook entry runs their hooks. entry reports the MCP entry too, which can come from a host.
+func PersonPrompts(home, id string) (hooked, entry bool) {
+	// reason: a broken file leaves the last valid copy, and without a profile there is nothing to offer
+	settings, _ := config.Load(home)
+	i := slices.IndexFunc(settings.Profiles, func(p config.Profile) bool { return p.ID() == id })
+	if i < 0 || settings.Profiles[i].Client != config.ClientClaude {
+		return false, false
+	}
+	// reason: what cannot be read does not count
+	state, _ := Inspect(home, settings.Profiles[i])
+	hooked = state.HookStatus != "" && state.NotEnforced("UserPromptExpansion") == ""
+	return hooked, state.Status == Present || state.Status == Host
+}
+
 // Inspect reads the files of the client, the last start and the last hook run. It changes nothing.
 // With an error, the state has all that could be read.
 func Inspect(home string, profile config.Profile) (State, error) {

@@ -38,22 +38,21 @@ func TestLinesThatAreRefused(t *testing.T) {
 		id   any
 		code string
 	}{
-		`{`:                                     {nil, codeBadRequest},
-		`[1]`:                                   {nil, codeBadRequest},
-		`null`:                                  {nil, codeBadRequest},
-		`{"method":"hello"}`:                    {nil, codeBadRequest},
-		`{"id":{},"method":"hello"}`:            {nil, codeBadRequest},
-		`{"id":1,"id":2,"method":"hello"}`:      {nil, codeBadRequest},
-		`{"id":1,"method":"hello","extra":1}`:   {1.0, codeBadRequest},
-		`{"id":"a","method":7}`:                 {"a", codeBadRequest},
-		`{"id":2,"method":"nothing"}`:           {2.0, codeUnknownMethod},
-		`{"id":3,"method":"command"}`:           {3.0, codeNotSupported},
-		`{"id":4,"method":"status"}`:            {4.0, codeNotSupported},
-		`{"id":5,"method":"login"}`:             {5.0, codeNotSupported},
-		`{"id":6,"method":"open"}`:              {6.0, codeNotSupported},
-		`{"id":7,"method":"hook","params":[]}`:  {7.0, codeBadRequest},
-		`{"id":8,"method":"cancel","params":1}`: {8.0, codeBadRequest},
-		`{"id":9,"method":"cancel"}`:            {9.0, codeBadRequest},
+		`{`:                                      {nil, codeBadRequest},
+		`[1]`:                                    {nil, codeBadRequest},
+		`null`:                                   {nil, codeBadRequest},
+		`{"method":"hello"}`:                     {nil, codeBadRequest},
+		`{"id":{},"method":"hello"}`:             {nil, codeBadRequest},
+		`{"id":1,"id":2,"method":"hello"}`:       {nil, codeBadRequest},
+		`{"id":1,"method":"hello","extra":1}`:    {1.0, codeBadRequest},
+		`{"id":"a","method":7}`:                  {"a", codeBadRequest},
+		`{"id":2,"method":"nothing"}`:            {2.0, codeUnknownMethod},
+		`{"id":4,"method":"status","params":[]}`: {4.0, codeBadRequest},
+		`{"id":5,"method":"login"}`:              {5.0, codeBadRequest},
+		`{"id":6,"method":"open"}`:               {6.0, codeNotSupported},
+		`{"id":7,"method":"hook","params":[]}`:   {7.0, codeBadRequest},
+		`{"id":8,"method":"cancel","params":1}`:  {8.0, codeBadRequest},
+		`{"id":9,"method":"cancel"}`:             {9.0, codeBadRequest},
 	} {
 		c.write(line)
 		got := c.read()

@@ -37,11 +37,11 @@ type sessionParams struct {
 	Off         *[]string `json:"off"`
 	HookFailure string    `json:"hook_failure"`
 	Sandbox     string    `json:"sandbox"`
-	// The four of a child session, which is not built yet.
-	Parent    jsontext.Value `json:"parent"`
-	ParentKey jsontext.Value `json:"parent_key"`
-	Agent     jsontext.Value `json:"agent"`
-	ReadOnly  jsontext.Value `json:"read_only"`
+	// The four of a child session.
+	Parent    string `json:"parent"`
+	ParentKey string `json:"parent_key"`
+	Agent     string `json:"agent"`
+	ReadOnly  bool   `json:"read_only"`
 }
 
 // actions are the params of each action of "session".
@@ -65,6 +65,7 @@ type identity struct {
 type answerOfSession struct {
 	*identity   `json:",embed"`
 	*stored     `json:",embed"`
+	*briefing   `json:",embed"`
 	Send        hooks.Send        `json:"send"`
 	Environment map[string]string `json:"environment,omitzero"`
 	Removed     *[]string         `json:"removed,omitzero"`
@@ -86,6 +87,8 @@ type stored struct {
 	Helper      string   `json:"helper"`
 	Off         []string `json:"off"`
 	HookFailure string   `json:"hook_failure"`
+	Agent       string   `json:"agent,omitzero"`
+	ReadOnly    bool     `json:"read_only,omitzero"`
 }
 
 func (c *connection) session(ctx context.Context, params jsontext.Value) (any, error) {
@@ -110,28 +113,33 @@ func (c *connection) session(ctx context.Context, params jsontext.Value) (any, e
 	if err != nil {
 		return nil, err
 	}
+	c.noticing.Lock()
+	defer c.noticing.Unlock()
 	switch in.Action {
 	case "new":
+		if in.Parent != "" {
+			return c.createChild(home, in, given)
+		}
 		return c.create(home, in)
 	case "change":
-		return c.change(ctx, home, in, changes(given))
+		return c.change(ctx, home, in, given)
 	case "attach":
 		return c.attach(home, in)
 	}
 	return c.finish(ctx, home, in)
 }
 
-// changes reports whether the params of "change" have a value to change.
-func changes(given map[string]jsontext.Value) bool {
-	return slices.ContainsFunc(slices.Collect(maps.Keys(given)), func(key string) bool {
-		return key != "action" && key != "handle" && key != "key"
+// changes are the params of "change" that have a value to change.
+func changes(given map[string]jsontext.Value) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(given)), func(key string) bool {
+		return key == "action" || key == "handle" || key == "key"
 	})
 }
 
 func (c *connection) create(home store.Store, in sessionParams) (any, error) {
 	switch {
-	case in.Parent != nil || in.ParentKey != nil || in.Agent != nil || in.ReadOnly != nil:
-		return nil, refused(codeNotSupported, "child sessions are not built yet")
+	case in.ParentKey != "" || in.Agent != "" || in.ReadOnly:
+		return nil, refused(codeBadRequest, `"parent_key", "agent" and "read_only" are for a child: give "parent"`)
 	case in.Sandbox == "required":
 		return nil, refused(codeSandboxNotReady, "Beech cannot force a sandbox yet")
 	case in.Sandbox != "":
@@ -169,6 +177,7 @@ func (c *connection) create(home store.Store, in sessionParams) (any, error) {
 		return nil, err
 	}
 	c.own(folder)
+	c.follow(home, handle, folder)
 	return answerOfSession{
 		identity: &identity{handle, key}, Send: covered.send, Problems: covered.problems,
 		Environment: map[string]string{session.Env: handle},
@@ -284,36 +293,68 @@ func (c *connection) named(home store.Store, handle, key string) (string, sessio
 	return folder, content, nil
 }
 
-// open is named for a session that must not have ended.
+// open is named for a session that must not have ended, and that no parent has ended. A child has the values of its
+// parents.
 func (c *connection) open(home store.Store, handle, key string) (string, session.Session, error) {
 	folder, content, err := c.named(home, handle, key)
-	if err == nil && content.Over(folder) != nil {
-		err = refused(codeEndedSession, "the session ended or was not used for 30 days")
+	if err != nil {
+		return folder, content, err
 	}
-	return folder, content, err
+	over := content.Over(folder)
+	if over == nil {
+		content, over = session.Inherit(home, content)
+	}
+	if over != nil {
+		return folder, content, refused(codeEndedSession, "the session or its parent ended or was not used for 30 days")
+	}
+	return folder, content, nil
 }
 
-func (c *connection) change(ctx context.Context, home store.Store, in sessionParams, given bool) (any, error) {
-	if !given {
+func (c *connection) change(
+	ctx context.Context, home store.Store, in sessionParams, given map[string]jsontext.Value,
+) (any, error) {
+	changed := changes(given)
+	if len(changed) == 0 {
 		return nil, refused(codeBadRequest, `"change" needs a value to change`)
 	}
-	folder, _, err := c.open(home, in.Handle, in.Key)
+	folder, current, err := c.open(home, in.Handle, in.Key)
 	if err != nil {
 		return nil, err
 	}
+	if current.Parent != "" && slices.ContainsFunc(changed, func(key string) bool {
+		return key != "session_id" && key != "off"
+	}) {
+		return nil, refused(codeBadRequest, `a child session can change only "session_id" and "off"`)
+	}
+	// What changed before is told first, and what this request changes is not told again.
+	c.look()
 	var answer answerOfSession
 	// Under the lock, so that two changes at the same time cannot each drop the other, and an error writes nothing.
 	err = session.Change(ctx, folder, func(content *session.Session) error {
-		before := refs(viewOf(*content, content.Off))
+		earlier, err := session.Inherit(home, *content)
+		if err != nil {
+			return err
+		}
+		before := refs(viewOf(earlier, earlier.Off))
 		if err := in.apply(home, content); err != nil {
 			return err
 		}
-		covered, err := check(home, *content)
+		next, err := session.Inherit(home, *content)
+		if err != nil {
+			return err
+		}
+		covered, err := check(home, next)
+		if err != nil {
+			return err
+		}
+		loaded, err := session.Loaded(folder)
 		if err != nil {
 			return err
 		}
 		after := refs(covered.view)
-		removed := slices.DeleteFunc(before, func(ref string) bool { return slices.Contains(after, ref) })
+		removed := slices.DeleteFunc(before, func(ref string) bool {
+			return slices.Contains(after, ref) || !slices.Contains(loaded, ref)
+		})
 		answer = answerOfSession{Send: covered.send, Removed: &removed, Problems: covered.problems}
 		return nil
 	})
@@ -321,6 +362,9 @@ func (c *connection) change(ctx context.Context, home store.Store, in sessionPar
 		return nil, err
 	}
 	session.Used(folder)
+	if _, known := c.followed[folder]; known {
+		c.follow(home, in.Handle, folder)
+	}
 	return answer, nil
 }
 
@@ -344,6 +388,8 @@ func (c *connection) attach(home store.Store, in sessionParams) (any, error) {
 		return nil, err
 	}
 	c.own(folder)
+	c.look()
+	c.follow(home, in.Handle, folder)
 	session.Used(folder)
 	// An empty list, and not null, so that a host can read it without a second form.
 	list := func(values []string) []string { return append([]string{}, values...) }
@@ -352,7 +398,7 @@ func (c *connection) attach(home store.Store, in sessionParams) (any, error) {
 			Directory: content.Directory, Role: content.Role, SessionID: content.ID, Client: content.Client,
 			Profile: content.Profile, ClientHooks: content.ClientHooks, Events: list(content.Events),
 			Tools: list(content.Tools), Person: content.Person, Commands: content.Commands, Helper: content.Helper,
-			Off: list(content.Off), HookFailure: content.HookFailure,
+			Off: list(content.Off), HookFailure: content.HookFailure, Agent: content.Agent, ReadOnly: content.ReadOnly,
 		},
 		Send: covered.send, Problems: covered.problems, Environment: map[string]string{session.Env: in.Handle},
 	}, nil
@@ -367,6 +413,7 @@ func (c *connection) finish(ctx context.Context, home store.Store, in sessionPar
 	if err := session.End(ctx, folder); err != nil {
 		return nil, err
 	}
+	delete(c.followed, folder)
 	// The stored answers have texts of hooks.
 	if err := os.RemoveAll(filepath.Join(folder, store.SessionCalls)); err != nil {
 		return nil, err

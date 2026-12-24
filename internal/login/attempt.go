@@ -475,7 +475,7 @@ func declaredPort(callback string) bool {
 }
 
 const (
-	pageRight   = "Beech has the answer. Close this page, and look at the terminal.\n"
+	pageRight   = "Beech has the answer. You can close this page.\n"
 	pageForeign = "This is not the answer that Beech waits for.\n"
 )
 

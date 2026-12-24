@@ -51,6 +51,9 @@ const usage = `usage:
   beech run [--role <name>] [--project <directory>] [--session <handle>]
             <package> -- <command> [<argument>...]
                                               a program with the environment of a package
+  beech command <package>:<command> [--role <name>] [-- <argument>...]
+                                              start a command or a skill in a terminal, also one that only a
+                                              person may run, without a session
   beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <name> <VARIABLE> [--expires <YYYY-MM-DD>]
   beech secret set <package> --scripts <VARIABLE> [--expires <YYYY-MM-DD>]
@@ -145,6 +148,8 @@ func run(ctx context.Context, args []string) error {
 			return runShow(args[1:])
 		case "run":
 			return runProgram(ctx, args[1:])
+		case "command":
+			return runCommand(ctx, args[1:])
 		case "program":
 			return runPrograms(ctx, args[1:])
 		case "secret":
