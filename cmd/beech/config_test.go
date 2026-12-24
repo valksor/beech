@@ -256,6 +256,15 @@ func TestShow(t *testing.T) {
       "reason": "BROKEN"
     }
   ],
+  "servers": [
+    {
+      "name": "almanac",
+      "package": "seeds@garden",
+      "server": "almanac",
+      "transport": "stdio",
+      "missing": []
+    }
+  ],
   "profiles": []
 }
 `, "DIR", dir)

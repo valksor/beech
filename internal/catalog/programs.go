@@ -30,10 +30,15 @@ func (v View) Package(name string) (Package, error) {
 	if !v.Write {
 		return Package{}, errors.New("the role may not run programs")
 	}
-	found := map[string]Item{}
+	found := map[string]Package{}
 	for _, item := range v.Items {
 		if item.Allowed && (name == item.Package || name == item.PackageName()) {
-			found[item.PackageName()] = item
+			found[item.PackageName()] = Package{Name: item.Package, Root: item.Root, Data: item.Data}
+		}
+	}
+	for _, s := range v.Servers {
+		if s.Allowed && (name == s.Package || name == s.PackageName()) {
+			found[s.PackageName()] = Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data}
 		}
 	}
 	keys := slices.Sorted(maps.Keys(found))
@@ -44,12 +49,18 @@ func (v View) Package(name string) (Package, error) {
 	default:
 		return Package{}, fmt.Errorf("%q fits more than one package: %s. Give the full name", name, strings.Join(keys, ", "))
 	}
+	return v.complete(keys[0], found[keys[0]]), nil
+}
 
-	result := Package{
-		Name: found[keys[0]].Package, Source: v.packages[keys[0]].source,
-		Root: found[keys[0]].Root, Data: found[keys[0]].Data,
-	}
-	seen := map[string]bool{keys[0]: true}
+// ServerPackage is the package of a server, with what its programs need. It checks nothing of the caller.
+func (v View) ServerPackage(s Server) Package {
+	return v.complete(s.PackageName(), Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data})
+}
+
+// complete adds the source, and the copies of the packages that this one needs.
+func (v View) complete(key string, result Package) Package {
+	result.Source = v.packages[key].source
+	keys, seen := []string{key}, map[string]bool{key: true}
 	// The list grows while it is read, so it also holds the indirect dependencies.
 	for i := 0; i < len(keys); i++ {
 		entry := v.packages[keys[i]]
@@ -67,7 +78,7 @@ func (v View) Package(name string) (Package, error) {
 			}
 		}
 	}
-	return result, nil
+	return result
 }
 
 // runLine is the shell command that runs a program of the package, or nothing when the caller cannot use one.

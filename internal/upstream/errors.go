@@ -1,0 +1,142 @@
+package upstream
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/secrets"
+	"github.com/valksor/beech/internal/servers"
+)
+
+// Kind says what a person or an agent can do about an error.
+type Kind string
+
+// The kinds of an error.
+const (
+	CredentialMissing Kind = "credential missing"
+	CredentialRefused Kind = "credential refused or expired"
+	LoginNeeded       Kind = "login needed"
+	NotReachable      Kind = "not reachable"
+	Ended             Kind = "ended"
+	Filtered          Kind = "refused by the filter"
+	// Failed is each other error, such as one that the server answered.
+	Failed Kind = "failed"
+)
+
+// Error is why a server did not do what was asked.
+type Error struct {
+	Kind Kind
+	// Stderr is the end of standard error of a server that did not connect. It is for a person only.
+	Stderr  string
+	message string
+}
+
+func (e *Error) Error() string { return string(e.Kind) + ": " + e.message }
+
+func (s *Session) fail(kind Kind, format string, args ...any) *Error {
+	return &Error{Kind: kind, message: fmt.Sprintf("the MCP server %q of %s ", s.server.Name, s.server.PackageName()) +
+		fmt.Sprintf(format, args...)}
+}
+
+// setCommand is the command that stores one value of this server.
+func (s *Session) setCommand(variable string) string {
+	return "beech secret set " + catalog.ShellWord(s.server.PackageName()+":"+s.server.Declared) + " " +
+		catalog.ShellWord(variable)
+}
+
+func (s *Session) missing(names []string) *Error {
+	var commands []string
+	for _, name := range names {
+		if secrets.CheckName(name) != nil {
+			commands = append(commands, fmt.Sprintf("Beech does not fill %s, and no value can be stored for it", name))
+			continue
+		}
+		commands = append(commands, "a person can set it in a terminal with: "+s.setCommand(name))
+	}
+	return s.fail(CredentialMissing, "has no value for %s: %s", strings.Join(names, ", "), strings.Join(commands, "; "))
+}
+
+// refused is the error for a 401 or a 403.
+func (s *Session) refused(status int, helper error) *Error {
+	sent := len(s.stored) > 0 || len(s.web.declared) > 0 || s.web.printedAny()
+	if status == http.StatusUnauthorized && !sent {
+		return s.fail(LoginNeeded, "answered 401 Unauthorized, and no stored value or header goes to it: "+
+			"logins are not supported yet")
+	}
+	var more strings.Builder
+	if helper != nil {
+		fmt.Fprintf(&more, ". Its headersHelper failed: %s", s.redact(helper.Error()))
+	}
+	for _, name := range s.storedNames() {
+		if date := s.expires[name]; date != "" {
+			verb := "expires"
+			if (secrets.Entry{Expires: date}).Expired() {
+				verb = "expired"
+			}
+			fmt.Fprintf(&more, ". The value of %s %s on %s", name, verb, date)
+		}
+	}
+	for _, name := range s.storedNames() {
+		fmt.Fprintf(&more, ". To set it again: %s", s.setCommand(name))
+	}
+	return s.fail(CredentialRefused, "refused the request (%d %s)%s", status, http.StatusText(status), more.String())
+}
+
+func (s *Session) storedNames() []string {
+	var names []string
+	for name := range s.stored {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// explain keeps no text of the SDK error, which can have the full URL and what was filled in.
+func (s *Session) explain(
+	parent, limited context.Context, limit time.Duration, seen *probe, err error,
+) *Error {
+	if parent.Err() != nil {
+		return nil
+	}
+	result := s.classify(limited, limit, seen, err)
+	if s.process != nil && result.Kind != Failed {
+		result.message += ". To see its standard error, run in a terminal: beech server check " + s.server.Name
+	}
+	return result
+}
+
+func (s *Session) classify(limited context.Context, limit time.Duration, seen *probe, err error) *Error {
+	status, unreached, redirected, helper := seen.read()
+	closed := errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, mcp.ErrSessionMissing) || errors.Is(err, io.EOF)
+	var wire *jsonrpc.Error
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return s.refused(status, helper)
+	case redirected:
+		return s.fail(NotReachable, "redirects out of the origin %s, or changes the request, and Beech does not follow that",
+			servers.Origin(s.server.Definition.URL))
+	case errors.Is(limited.Err(), context.DeadlineExceeded):
+		return s.fail(NotReachable, "did not answer in %g seconds", limit.Seconds())
+	case unreached:
+		return s.fail(NotReachable, "cannot be reached at %s", servers.Origin(s.server.Definition.URL))
+	case status >= http.StatusMultipleChoices:
+		return s.fail(NotReachable, "answered %d %s", status, http.StatusText(status))
+	// A program also ends because Beech closed its input after a wrong answer, so the two cannot be told apart.
+	case closed || errors.Is(err, syscall.EPIPE) || s.process != nil && s.process.Exited(0):
+		return s.fail(Ended, "ended, or sent something that is not MCP")
+	case errors.As(err, &wire):
+		return s.fail(Failed, "answered with an error: %s", s.redact(wire.Message))
+	}
+	return s.fail(NotReachable, "did not answer as an MCP server does")
+}

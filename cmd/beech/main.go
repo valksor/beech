@@ -42,6 +42,10 @@ const usage = `usage:
   beech secret list [--json]                  the stored and the missing values, without the values
   beech secret remove <package>:<server> <VARIABLE>
   beech secret remove <package> --scripts <VARIABLE>
+  beech server list [--json]                  the MCP servers of the packages, without contacting them
+  beech server check <server> [--role <name>]
+                                              connect to a server, and show and save its tools
+  beech server approve <server>               check it, and approve the read-only marks of its tools
   beech runtime list [--json]                 the runtimes, and their versions now
   beech runtime set <name> <path> [--minimum <version>]
   beech runtime remove <name>
@@ -54,7 +58,8 @@ const usage = `usage:
   beech show [<directory>] [--role <name>] [--json]
                                               what a caller gets there, and why not the rest
 
-<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent>/<name>, and <x> is <p> or <i>`
+<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server>/<name>, and <x> is <p> or <i>.
+<server> is the public name of a server, or <package>:<server>`
 
 func main() {
 	ctx, stop := context.Background(), context.CancelFunc(func() {})
@@ -88,6 +93,8 @@ func run(ctx context.Context, args []string) error {
 			return runProgram(ctx, args[1:])
 		case "secret":
 			return runSecret(ctx, args[1:])
+		case "server":
+			return runServer(ctx, args[1:])
 		case "runtime":
 			return runRuntime(ctx, args[1:])
 		case "connect":

@@ -25,6 +25,9 @@ var inherited = []string{"HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ
 
 var systemDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 
+// ErrNotOnPath says that no folder of PATH has the program.
+var ErrNotOnPath = errors.New("not on PATH")
+
 // Paths are the folders of one package program.
 type Paths struct {
 	// Runtimes is the folder of the runtime links, Root the package and Requires the packages that it needs.
@@ -94,7 +97,7 @@ func Find(name, path string) (string, error) {
 			return found, nil
 		}
 	}
-	return "", fmt.Errorf("%q is not on PATH", name)
+	return "", fmt.Errorf("%q is %w", name, ErrNotOnPath)
 }
 
 // Command is one program of a package that is ready to start.
@@ -103,6 +106,8 @@ type Command struct {
 	Args, Env []string
 	// Snapshots are the snapshot folders that the program uses.
 	Snapshots []string
+	// Dir is the working folder of a program that PrepareServer prepared.
+	Dir string
 	// Warnings are for standard error, because standard output belongs to the program.
 	Warnings []string
 }
@@ -125,24 +130,15 @@ func Prepare(ctx context.Context, view catalog.View, name string, command, clien
 		// The values go only to what was checked, and it looks programs up where the project cannot put one.
 		command, client = checked, trustedPath(client, view.Directory, view.MainDirectory)
 	}
-	project := claudeProject{Directory: view.Directory, Rules: slices.Sorted(slices.Values(view.Rules))}
-	identity, err := json.Marshal(project, json.Deterministic(true))
-	if err != nil {
-		return Command{}, fmt.Errorf("encode the project of the Claude folder: %w", err)
-	}
-	sum := sha256.Sum256(identity)
-	paths := Paths{
-		Runtimes: config.RuntimeDir(view.Home), Root: pkg.Root, Requires: pkg.Requires,
-		Data: pkg.Data, Project: view.Directory, Config: filepath.Join(view.Home, "claude", hex.EncodeToString(sum[:16])),
-	}
 	result := Command{
 		Path: command[0], Args: command, Snapshots: pkg.Snapshots,
 		Warnings: slices.Concat(view.Problems, view.RuntimeProblems),
 	}
-	if result.Env, err = Environment(client, paths); err != nil {
+	env, paths, identity, err := environment(view, pkg, client)
+	if err != nil {
 		return Command{}, err
 	}
-	result.Env = withValues(result.Env, values)
+	result.Env = withValues(env, values)
 	if !strings.Contains(command[0], "/") {
 		for _, entry := range result.Env {
 			if path, ok := strings.CutPrefix(entry, "PATH="); ok {
@@ -152,11 +148,32 @@ func Prepare(ctx context.Context, view catalog.View, name string, command, clien
 			}
 		}
 	}
-	if err := makeFolders(paths, append(identity, '\n')); err != nil {
-		result.Warnings = append(result.Warnings, "cannot make the folders of the package, so it may fail to write there: "+
+	result.makeFolders(paths, identity)
+	return result, nil
+}
+
+// environment is shared, so that each program of a package gets the same variables.
+func environment(view catalog.View, pkg catalog.Package, client []string) ([]string, Paths, []byte, error) {
+	project := claudeProject{Directory: view.Directory, Rules: slices.Sorted(slices.Values(view.Rules))}
+	identity, err := json.Marshal(project, json.Deterministic(true))
+	if err != nil {
+		return nil, Paths{}, nil, fmt.Errorf("encode the project of the Claude folder: %w", err)
+	}
+	sum := sha256.Sum256(identity)
+	paths := Paths{
+		Runtimes: config.RuntimeDir(view.Home), Root: pkg.Root, Requires: pkg.Requires,
+		Data: pkg.Data, Project: view.Directory, Config: filepath.Join(view.Home, "claude", hex.EncodeToString(sum[:16])),
+	}
+	env, err := Environment(client, paths)
+	return env, paths, append(identity, '\n'), err
+}
+
+// makeFolders adds a warning when the folders cannot be made, because the program can work without them.
+func (c *Command) makeFolders(paths Paths, identity []byte) {
+	if err := makeFolders(paths, identity); err != nil {
+		c.Warnings = append(c.Warnings, "cannot make the folders of the package, so it may fail to write there: "+
 			strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
-	return result, nil
 }
 
 // claudeProject says what a Claude-shaped folder belongs to, so that it can be removed later.

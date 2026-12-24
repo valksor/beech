@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,6 +50,8 @@ type Source struct {
 type state struct {
 	Version      int               `json:"version"`
 	Marketplaces map[string]Source `json:"marketplaces"`
+	// Servers keeps the public names, also those of removed servers, so that no other server gets one.
+	Servers map[string]ServerName `json:"servers,omitempty"`
 }
 
 // Store is the Beech home folder. Reading takes no lock and writes nothing.
@@ -77,6 +80,16 @@ func (s Store) Dir() string { return s.dir }
 func (s Store) Sources() (map[string]Source, error) {
 	current, err := s.state()
 	return current.Marketplaces, err
+}
+
+// Installed returns the marketplaces and the kept names of one read of state.json.
+func (s Store) Installed() (map[string]Source, map[string]ServerName, error) {
+	current, err := s.state()
+	names := maps.Clone(current.Servers)
+	if names == nil {
+		names = map[string]ServerName{}
+	}
+	return current.Marketplaces, names, err
 }
 
 // Source returns one added marketplace.
@@ -181,6 +194,10 @@ func (s Store) state() (state, error) {
 		seen[strings.ToLower(name)] = true
 		current.Marketplaces[name] = source
 	}
+	if err := checkNames(read.Servers); err != nil {
+		return current, fmt.Errorf("%s: %w", file, err)
+	}
+	current.Servers = read.Servers
 	return current, nil
 }
 
@@ -347,6 +364,7 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 		}
 	}
 	next.record(kind, approved.Commits[0].Commit)
+	s.keepNames(&current, name, approved)
 	current.Marketplaces[name] = next
 	return WriteJSON(s.stateFile(), current)
 }

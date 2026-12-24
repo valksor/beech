@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/valksor/beech/internal/config"
-	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -18,7 +17,7 @@ func Needing(home store.Store, rules []config.Rule, target string) ([]string, er
 		return nil, err
 	}
 	var failed []error
-	packages := installedPackages(home, sources, func(err error) { failed = append(failed, err) })
+	packages, _ := installedPackages(home, sources, func(err error) { failed = append(failed, err) })
 	if len(failed) > 0 {
 		return nil, errors.Join(failed...)
 	}
@@ -58,9 +57,11 @@ func newResolution(packages map[string]installed) resolution {
 	}
 }
 
-// installedPackages reads each source. problem gets the sources that cannot be read.
-func installedPackages(home store.Store, sources map[string]store.Source, problem func(error)) map[string]installed {
-	packages := map[string]installed{}
+// installedPackages keeps the order too, because the server names depend on it.
+func installedPackages(
+	home store.Store, sources map[string]store.Source, problem func(error),
+) (packages map[string]installed, order []string) {
+	packages = map[string]installed{}
 	for _, market := range slices.Sorted(maps.Keys(sources)) {
 		snapshot, err := home.Snapshot(market, sources[market])
 		if err != nil {
@@ -68,15 +69,13 @@ func installedPackages(home store.Store, sources map[string]store.Source, proble
 			continue
 		}
 		for _, pkg := range snapshot.Marketplace.Packages {
-			packages[pkg.Name+"@"+market] = installed{market, snapshot.Dir, pkg, sources[market].Address}
+			key := pkg.Name + "@" + market
+			packages[key] = installed{market, snapshot.Dir, pkg, sources[market].Address}
+			order = append(order, key)
 		}
 	}
-	return packages
+	return packages, order
 }
 
-// has reports whether the item of the reference is installed.
-func (r *resolution) has(ref config.Ref) bool {
-	return slices.ContainsFunc(r.packages[ref.PackageRef()].pkg.Items, func(i pkgformat.Item) bool {
-		return i.Kind == ref.Kind && i.Name == ref.Name
-	})
-}
+// has reports whether what the reference names in its package is installed.
+func (r *resolution) has(ref config.Ref) bool { return Has(r.packages[ref.PackageRef()].pkg, ref) }

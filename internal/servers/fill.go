@@ -132,9 +132,6 @@ func (d Definition) substitute(lookup func(string) (string, bool)) (Definition, 
 	}
 
 	d.Command, d.URL = expand(d.Command), expand(d.URL)
-	if d.Dir == "${CLAUDE_PROJECT_DIR}" {
-		d.Dir = "" // reason: the project is what a missing folder means
-	}
 	// Only what Beech gives, because an error names this folder, and it must not have a value of a person.
 	for _, name := range []string{"CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "PLUGIN_DATA"} {
 		if mark := "${" + name + "}"; strings.Contains(d.Dir, mark) {
@@ -246,12 +243,16 @@ func Origin(address string) string {
 	return address
 }
 
-// workingDir keeps a declared folder inside the package or its data folder, with links resolved.
+// workingDir keeps a declared folder inside the package or its data folder, with links resolved. It is empty when
+// the start of the program has to choose the folder.
 func (d Definition) workingDir(declared string, folders Folders) (string, error) {
-	if declared == "" {
-		if d.layout == pkgformat.LayoutAgentPlugins {
-			return folders.Root, nil
-		}
+	portable := d.layout == pkgformat.LayoutAgentPlugins
+	switch {
+	case declared == "" && portable:
+		return folders.Root, nil
+	case declared == "":
+		return "", nil
+	case declared == "${CLAUDE_PROJECT_DIR}" && !portable:
 		return folders.Project, nil
 	}
 	path := declared

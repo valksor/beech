@@ -23,6 +23,8 @@ type shown struct {
 	Problems      []string    `json:"problems"`
 	Offered       []shownItem `json:"offered"`
 	NotOffered    []shownItem `json:"not_offered"`
+	// Servers are the offered MCP servers, and those that a matching rule names.
+	Servers []shownServer `json:"servers"`
 	// Profiles are the connected client profiles. They do not depend on the directory.
 	Profiles []connect.State `json:"profiles"`
 }
@@ -33,6 +35,15 @@ type shownItem struct {
 	Package     string `json:"package"`
 	Description string `json:"description"`
 	Reason      string `json:"reason,omitempty"`
+}
+
+type shownServer struct {
+	Name      string   `json:"name"`
+	Package   string   `json:"package"`
+	Server    string   `json:"server"`
+	Transport string   `json:"transport,omitempty"`
+	Missing   []string `json:"missing"`
+	Reason    string   `json:"reason,omitempty"`
 }
 
 // runShow needs no terminal, because it changes no configuration.
@@ -68,6 +79,7 @@ func runShow(args []string) error {
 
 	view := catalog.Resolve(caller)
 	out := shownFrom(view)
+	addServers(&out, view)
 	addProfiles(&out, view.Home)
 	if *asJSON {
 		return printJSON(os.Stdout, out)
@@ -81,7 +93,7 @@ func shownFrom(view catalog.View) shown {
 		Directory: view.Directory, MainDirectory: view.MainDirectory, Role: view.Role,
 		Rules:    append([]string{}, view.Rules...),
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
-		Offered:  []shownItem{}, NotOffered: []shownItem{}, Profiles: []connect.State{},
+		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Profiles: []connect.State{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -93,6 +105,21 @@ func shownFrom(view catalog.View) shown {
 		}
 	}
 	return out
+}
+
+func addServers(out *shown, view catalog.View) {
+	entries, err := storedEntries(view.Home)
+	if err != nil {
+		out.Problems = append(out.Problems, err.Error())
+	}
+	for _, server := range view.Servers {
+		if server.Offered() || server.Matched {
+			out.Servers = append(out.Servers, shownServer{
+				Name: server.Name, Package: server.PackageName(), Server: server.Declared,
+				Transport: server.Definition.Transport, Missing: missingOf(server, entries), Reason: server.Reason,
+			})
+		}
+	}
 }
 
 func addProfiles(out *shown, home string) {
@@ -107,6 +134,24 @@ func addProfiles(out *shown, home string) {
 			out.Problems = append(out.Problems, err.Error())
 		}
 		out.Profiles = append(out.Profiles, state)
+	}
+}
+
+func printShownServers(out io.Writer, servers []shownServer) {
+	line(out, "servers:")
+	for _, server := range servers {
+		text := fmt.Sprintf("  %s (%s:%s", server.Name, server.Package, server.Server)
+		if server.Transport != "" {
+			text += ", " + server.Transport
+		}
+		text += ")"
+		if len(server.Missing) > 0 {
+			text += ", missing " + strings.Join(server.Missing, ", ")
+		}
+		if server.Reason != "" {
+			text += ", not offered: " + server.Reason
+		}
+		line(out, "%s", text)
 	}
 }
 
@@ -132,6 +177,7 @@ func printShown(out io.Writer, view shown) {
 	for _, item := range view.NotOffered {
 		line(out, "  %s %s (%s): %s", item.Kind, item.Name, item.Package, item.Reason)
 	}
+	printShownServers(out, view.Servers)
 	line(out, "profiles:")
 	for _, profile := range view.Profiles {
 		status := profile.Status

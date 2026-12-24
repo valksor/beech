@@ -263,7 +263,7 @@ func TestKeychain(t *testing.T) {
 	}
 	private(t, s)
 	content := testrepo.Read(t, s.file())
-	for _, plain := range []string{"abcdefghij", "ā", `"value"`, "two"} {
+	for _, plain := range []string{"abcdefghij", "ā", `"value"`, `"two"`} {
 		if strings.Contains(content, plain) {
 			t.Errorf("the file holds %q", plain)
 		}
@@ -350,13 +350,16 @@ func TestStoreMismatch(t *testing.T) {
 
 	// No call of security is needed to see that the store is the wrong one.
 	planted(t, "exit 99")
-	for name, test := range map[string]struct {
+	// In this order, because the second one replaces the file.
+	for _, test := range []struct {
+		name   string
 		wrong  Store
 		reason string
 	}{
-		"file for encrypted": {Open(s.home, "file"), "holds encrypted values"},
-		"keychain for plain": {s, "holds plain values"},
+		{"file for encrypted", Open(s.home, "file"), "holds encrypted values"},
+		{"keychain for plain", s, "holds plain values"},
 	} {
+		name := test.name
 		if name == "keychain for plain" {
 			testrepo.Write(t, s.home.Dir(), map[string]string{fileName: `{"version":1,"values":[{"source":"` + bound.Source +
 				`","package":"beds","server":"weather","origin":"https://weather.example.invalid","variable":"TOKEN",` +

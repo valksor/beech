@@ -7,6 +7,7 @@ import (
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -41,9 +42,25 @@ func Offers(market pkgformat.Marketplace) func(config.Ref) bool {
 	return func(ref config.Ref) bool {
 		key := ref.Package + "@" + market.Name
 		entry, ok := r.packages[key]
-		return ok && entry.pkg.Unavailable == "" && r.broken(key) == "" &&
-			(ref.Kind == "" || slices.ContainsFunc(entry.pkg.Items, func(i pkgformat.Item) bool {
-				return i.Kind == ref.Kind && i.Name == ref.Name && i.Broken == ""
-			}))
+		return ok && entry.pkg.Unavailable == "" && r.broken(key) == "" && offers(entry, ref)
 	}
+}
+
+// offers reports whether what the reference names in the package can be used.
+func offers(entry installed, ref config.Ref) bool {
+	switch ref.Kind {
+	case "":
+		return true
+	case config.KindServer:
+		return slices.ContainsFunc(entry.pkg.Components, func(c pkgformat.Component) bool {
+			if c.Kind != pkgformat.KindServer || c.Name != ref.Name {
+				return false
+			}
+			found := server(entry, c)
+			return found.Broken == "" && found.Definition.Transport != servers.SSE
+		})
+	}
+	return slices.ContainsFunc(entry.pkg.Items, func(i pkgformat.Item) bool {
+		return i.Kind == ref.Kind && i.Name == ref.Name && i.Broken == ""
+	})
 }

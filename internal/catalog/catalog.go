@@ -64,6 +64,8 @@ type View struct {
 	// Notes are for the person who configures. They can name what the role hides.
 	Notes []string
 	Items []Item
+	// Servers are the MCP servers of each installed package, by public name.
+	Servers []Server
 	// Write means that the role lets the caller run programs.
 	Write bool
 	// Home is the Beech home folder.
@@ -122,10 +124,11 @@ func Resolve(caller Caller) View {
 	settings, err := config.Load(home.Dir())
 	problem(err)
 	view.RuntimeProblems = settings.RuntimeProblems(home.Dir())
-	sources, err := home.Sources()
+	sources, kept, err := home.Installed()
 	problem(err)
 
-	r := newResolution(installedPackages(home, sources, problem))
+	packages, order := installedPackages(home, sources, problem)
+	r := newResolution(packages)
 
 	role, known := settings.Roles[view.Role]
 	if !known && view.Role == scope.DefaultRole {
@@ -153,6 +156,20 @@ func Resolve(caller Caller) View {
 		view.Notes = append(view.Notes, SourceNotes(market, sources[market])...)
 	}
 
+	// refusal says why the caller does not get what the reference names in the package, or nothing.
+	refusal := func(key, ref, broken string) string {
+		switch {
+		case broken != "":
+			return "it is broken: " + broken
+		case blocked:
+			return "the caller gets nothing"
+		}
+		reason := r.byRules(key, ref)
+		if reason == "" && !role.All && !slices.Contains(role.Packages, key) && !slices.Contains(role.Items, ref) {
+			reason = fmt.Sprintf("the role %q does not allow it", view.Role)
+		}
+		return reason
+	}
 	for _, key := range slices.Sorted(maps.Keys(r.packages)) {
 		entry := r.packages[key]
 		if entry.pkg.Unavailable != "" {
@@ -166,18 +183,7 @@ func Resolve(caller Caller) View {
 				Data:    filepath.Join(home.Dir(), "data", entry.market, entry.pkg.Name),
 				Matched: r.named[key],
 			}
-			ref := key + "/" + info.Kind + "/" + info.Name
-			switch {
-			case info.Broken != "":
-				item.Reason = "it is broken: " + info.Broken
-			case blocked:
-				item.Reason = "the caller gets nothing"
-			default:
-				item.Reason = r.byRules(key, ref)
-			}
-			if item.Reason == "" && !role.All && !slices.Contains(role.Packages, key) && !slices.Contains(role.Items, ref) {
-				item.Reason = fmt.Sprintf("the role %q does not allow it", view.Role)
-			}
+			item.Reason = refusal(key, key+"/"+info.Kind+"/"+info.Name, info.Broken)
 			if item.Reason == "" {
 				item.Allowed = true
 				if info.PersonOnly {
@@ -187,6 +193,8 @@ func Resolve(caller Caller) View {
 			view.Items = append(view.Items, item)
 		}
 	}
+	view.Servers = r.servers(order, home, view.Directory, refusal)
+	nameServers(view.Servers, kept)
 	qualify(view.Items)
 	slices.SortFunc(view.Items, func(a, b Item) int {
 		if byName := strings.Compare(a.Name, b.Name); byName != 0 {
@@ -365,9 +373,7 @@ func (r *resolution) notes(rules []config.Rule, role config.Role) []string {
 				continue // reason: the configuration was validated
 			}
 			pkg, ok := r.packages[ref.PackageRef()]
-			if ok && (ref.Kind == "" || slices.ContainsFunc(pkg.pkg.Items, func(i pkgformat.Item) bool {
-				return i.Kind == ref.Kind && i.Name == ref.Name
-			})) {
+			if ok && Has(pkg.pkg, ref) {
 				continue
 			}
 			notes = append(notes, fmt.Sprintf("%s names %s, which is not installed", where, text))

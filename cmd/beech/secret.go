@@ -21,8 +21,6 @@ import (
 	"github.com/valksor/beech/internal/store"
 )
 
-const serverKind = "mcp-server"
-
 // variableForm is the form of a name that no definition gives.
 var variableForm = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -134,7 +132,7 @@ func findPackage(home store.Store, name string) (installedPackage, error) {
 func definitionOf(found installedPackage, server string) (servers.Definition, error) {
 	var names []string
 	for _, component := range found.pkg.Components {
-		if component.Kind != serverKind {
+		if component.Kind != pkgformat.KindServer {
 			continue
 		}
 		if component.Name == server {
@@ -481,7 +479,7 @@ func missingValues(packages []installedPackage, entries []secrets.Entry) (missin
 	}
 	for _, p := range packages {
 		for _, component := range p.pkg.Components {
-			if component.Kind != serverKind {
+			if component.Kind != pkgformat.KindServer {
 				continue
 			}
 			definition, err := servers.Read(component, p.pkg.Layout)

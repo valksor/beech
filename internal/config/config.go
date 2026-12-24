@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/valksor/beech/internal/pkgformat"
@@ -33,6 +35,16 @@ type Config struct {
 	Profiles []Profile `json:"profiles,omitzero"`
 	// SecretStore is "file" for plain values in credentials.json, also on a system with a keychain.
 	SecretStore string `json:"secret_store,omitzero"`
+	// Servers holds what a person approved about an MCP server, by its reference.
+	Servers map[string]Server `json:"servers,omitzero"`
+}
+
+// Server is what a person approved about one MCP server.
+type Server struct {
+	// Source is the address of the marketplace. Another source with the same name gets nothing of this.
+	Source string `json:"source"`
+	// ReadOnly are the tools whose read-only mark counts, while the server still sets it.
+	ReadOnly []string `json:"read_only,omitzero"`
 }
 
 // Rule turns packages and items on in a directory tree, or everywhere.
@@ -53,7 +65,10 @@ type Role struct {
 	Write    bool     `json:"write"`
 }
 
-// Ref names a package, "<package>@<marketplace>", or one item of it, ".../<kind>/<name>".
+// KindServer is the kind of a reference to an MCP server of a package.
+const KindServer = "server"
+
+// Ref names a package, "<package>@<marketplace>", or one item or server of it, ".../<kind>/<name>".
 type Ref struct{ Package, Marketplace, Kind, Name string }
 
 // PackageRef is the reference without the item.
@@ -68,9 +83,15 @@ func ParseRef(text string) (Ref, error) {
 	valid := found && pkgformat.ValidName(ref.Package) && pkgformat.ValidName(ref.Marketplace)
 	if isItem {
 		ref.Kind, ref.Name, _ = strings.Cut(rest, "/")
-		valid = valid && (ref.Kind == "skill" || ref.Kind == "command" || ref.Kind == "agent")
-		for part := range strings.SplitSeq(ref.Name, ":") {
-			valid = valid && pkgformat.ValidName(part)
+		switch ref.Kind {
+		case "skill", "command", "agent":
+			for part := range strings.SplitSeq(ref.Name, ":") {
+				valid = valid && pkgformat.ValidName(part)
+			}
+		case KindServer:
+			valid = valid && pkgformat.ValidName(ref.Name)
+		default:
+			valid = false
 		}
 	}
 	if !valid {
@@ -122,10 +143,41 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
+	if err := checkServers(c.Servers); err != nil {
+		return err
+	}
 	if err := checkProfiles(c.Profiles); err != nil {
 		return err
 	}
 	return checkRuntimes(c.Runtimes)
+}
+
+// Approved are the tools of a server of that source whose read-only mark counts.
+func (c Config) Approved(ref, source string) []string {
+	if found := c.Servers[ref]; found.Source == source {
+		return found.ReadOnly
+	}
+	return nil
+}
+
+func checkServers(servers map[string]Server) error {
+	for _, text := range slices.Sorted(maps.Keys(servers)) {
+		key := "servers." + text
+		if ref, err := ParseRef(text); err != nil || ref.Kind != KindServer {
+			return fmt.Errorf("%q: %q is not <package>@<marketplace>/server/<name>", key, text)
+		}
+		if servers[text].Source == "" {
+			return fmt.Errorf("%q is missing", key+".source")
+		}
+		seen := map[string]bool{}
+		for _, tool := range servers[text].ReadOnly {
+			if tool == "" || seen[tool] {
+				return fmt.Errorf("%q: %q is not a unique tool name", key+".read_only", tool)
+			}
+			seen[tool] = true
+		}
+	}
+	return nil
 }
 
 func checkRefs(key string, refs []string, items, packages bool) error {

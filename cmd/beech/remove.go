@@ -15,6 +15,7 @@ import (
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/secrets"
 	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/upstream"
 )
 
 func removeSource(ctx context.Context, name string) error {
@@ -52,6 +53,8 @@ func removeSource(ctx context.Context, name string) error {
 		line(os.Stdout, "problem: its stored values cannot be listed, and they stay: %v", err)
 	}
 	printValues(os.Stdout, values)
+	lists := savedFiles(os.Stdout, home, func(ref config.Ref) bool { return ref.Marketplace == name })
+	printLists(os.Stdout, lists)
 	for _, mention := range configured(os.Stdout, home).Mentions(func(ref config.Ref) bool { return ref.Marketplace == name }) {
 		line(os.Stdout, "  %s names %s", mention.Where(), strings.Join(mention.Refs, ", "))
 	}
@@ -73,6 +76,11 @@ func removeSource(ctx context.Context, name string) error {
 		}
 	}
 	line(os.Stdout, "The rules and roles stay. They apply again if a marketplace with the name %s is added.", name)
+	if approved := approvedServers(configured(io.Discard, home), func(ref config.Ref) bool {
+		return ref.Marketplace == name
+	}); len(approved) > 0 {
+		line(os.Stdout, "The approved read-only marks of its servers stay too, and count only for the source %s.", source.Address)
+	}
 	question := "Type yes to remove the marketplace, its snapshots and its data: "
 	if len(values) > 0 {
 		question = "Type yes to remove the marketplace, its snapshots, its data and its stored values: "
@@ -81,7 +89,7 @@ func removeSource(ctx context.Context, name string) error {
 		return err
 	}
 	err = home.RemoveSource(ctx, name, source)
-	err = errors.Join(err, dropValues(ctx, home, name, values))
+	err = errors.Join(err, dropValues(ctx, home, name, values, lists))
 	// Also after a failure, because it removes only what state.json does not name.
 	cleanup(ctx, home)
 	if err != nil {
@@ -91,14 +99,37 @@ func removeSource(ctx context.Context, name string) error {
 	return nil
 }
 
-// dropValues removes the values of a marketplace that is gone, also when a later step of its removal failed.
-func dropValues(ctx context.Context, home store.Store, name string, values []secrets.Entry) error {
+// savedFiles finds the saved tool lists of the servers that fit, by file.
+func savedFiles(out io.Writer, home store.Store, fits func(config.Ref) bool) map[string]string {
+	files, err := upstream.SavedFiles(home.Dir(), func(server string) bool {
+		ref, err := config.ParseRef(server)
+		return err == nil && fits(ref)
+	})
+	if err != nil {
+		line(out, "problem: %v", err)
+	}
+	return files
+}
+
+func printLists(out io.Writer, lists map[string]string) {
+	for _, server := range slices.Sorted(maps.Values(lists)) {
+		line(out, "  saved tool list of %s", server)
+	}
+}
+
+// dropValues also runs after a later step failed, because a gone source must leave no value and no tool list.
+func dropValues(
+	ctx context.Context, home store.Store, name string, values []secrets.Entry, lists map[string]string,
+) error {
 	left, err := home.Sources()
 	if err != nil {
 		return err
 	}
 	if _, kept := left[name]; kept {
 		return nil
+	}
+	if err := upstream.RemoveFiles(lists); err != nil {
+		return fmt.Errorf("the marketplace is removed, but its saved tool lists are not: %w", err)
 	}
 	if err := removeValues(ctx, home, values); err != nil {
 		return fmt.Errorf("the marketplace is removed, but its stored values are not: %w", err)
@@ -117,6 +148,23 @@ func runPackage(ctx context.Context, args []string) error {
 		return err
 	}
 	return removePackage(ctx, values[0])
+}
+
+// approvedServers is the references of the servers that have approved marks and that fit.
+func approvedServers(settings config.Config, fits func(config.Ref) bool) []string {
+	var found []string
+	for _, server := range slices.Sorted(maps.Keys(settings.Servers)) {
+		if ref, err := config.ParseRef(server); err == nil && fits(ref) {
+			found = append(found, server)
+		}
+	}
+	return found
+}
+
+func printApproved(out io.Writer, servers []string) {
+	for _, server := range servers {
+		line(out, "  the approved read-only marks of %s", server)
+	}
 }
 
 // removePackage takes a package out of each rule and role and removes its data. It stays in the snapshot.
@@ -155,7 +203,9 @@ func removePackage(ctx context.Context, key string) error {
 	if err != nil {
 		line(os.Stdout, "problem: its stored values cannot be listed, and they stay: %v", err)
 	}
-	if len(mentions)+len(data)+len(values) == 0 {
+	approved := approvedServers(settings, fits)
+	lists := savedFiles(os.Stdout, home, fits)
+	if len(mentions)+len(data)+len(values)+len(approved)+len(lists) == 0 {
 		if !installed {
 			return fmt.Errorf("no package %q is installed, and no rule, role, data folder or stored value has it", key)
 		}
@@ -176,8 +226,10 @@ func removePackage(ctx context.Context, key string) error {
 	for _, mention := range mentions {
 		line(os.Stdout, "  %s loses %s", mention.Where(), strings.Join(mention.Refs, ", "))
 	}
+	printApproved(os.Stdout, approved)
 	printData(os.Stdout, data)
 	printValues(os.Stdout, values)
+	printLists(os.Stdout, lists)
 	if installed {
 		line(os.Stdout, "The package stays in the snapshot, because a source updates as a whole.")
 	}
@@ -188,7 +240,7 @@ func removePackage(ctx context.Context, key string) error {
 	if err := confirm(ctx, question); err != nil {
 		return err
 	}
-	if len(mentions) > 0 {
+	if len(mentions)+len(approved) > 0 {
 		if err := config.Write(ctx, home, before, next); err != nil {
 			return err
 		}
@@ -198,6 +250,9 @@ func removePackage(ctx context.Context, key string) error {
 		removal = home.RemoveData(ctx, ref.Marketplace, ref.Package)
 	}
 	cleanup(ctx, home)
+	if err := upstream.RemoveFiles(lists); err != nil {
+		return fmt.Errorf("the rules and roles are changed, but the saved tool lists are not removed: %w", err)
+	}
 	if removal != nil {
 		return fmt.Errorf("the rules and roles are changed, but the data is not removed: %w", removal)
 	}

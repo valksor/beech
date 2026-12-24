@@ -185,8 +185,23 @@ func TestReasons(t *testing.T) {
 			want:     []string{`the role "limited" names tools@garden/skill/pruning`},
 		},
 		"a removed item that no rule names": {new: withoutPruning, settings: rules("seeds@garden/skill/sow")},
-		"an item that no snapshot has":      {new: withoutPruning, settings: rules("tools@garden/skill/never")},
-		"an item of another marketplace":    {new: withoutPruning, settings: rules("tools@other/skill/pruning")},
+		"a removed server that a rule names": {
+			old: files{serversFile: declaredServers(stdio)}, settings: rules("tools@garden/server/almanac"),
+			want: []string{`the rule "beds" names tools@garden/server/almanac, which the new snapshot does not have or offer`},
+		},
+		"a server that a rule names and that uses SSE now": {
+			old:      files{serversFile: declaredServers(remote)},
+			new:      files{serversFile: declaredServers(`{"type":"sse","url":"https://almanac.example.invalid/v1"}`)},
+			settings: rules("tools@garden/server/almanac"),
+			want:     []string{"names tools@garden/server/almanac"},
+		},
+		"a server that a rule names and that stays": {
+			old:      files{serversFile: declaredServers(stdio)},
+			new:      files{serversFile: declaredServers(stdio)},
+			settings: rules("tools@garden/server/almanac"),
+		},
+		"an item that no snapshot has":   {new: withoutPruning, settings: rules("tools@garden/skill/never")},
+		"an item of another marketplace": {new: withoutPruning, settings: rules("tools@other/skill/pruning")},
 		"an item that is broken now": {
 			new: files{pruning: "---\n- a list\n---\nText.\n"}, settings: rules(named),
 			want: []string{"names tools@garden/skill/pruning"},

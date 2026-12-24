@@ -315,8 +315,8 @@ func TestWorkingDir(t *testing.T) {
 		return filled.Dir, err
 	}
 	for _, test := range []struct{ layout, cwd, want string }{
-		{claude, "", dirs.Project},
-		{codex, "", dirs.Project},
+		{claude, "", ""},
+		{codex, "", ""},
 		{agent, "", dirs.Root},
 		{claude, ".", dirs.Root},
 		{claude, "sub", filepath.Join(dirs.Root, "sub")},

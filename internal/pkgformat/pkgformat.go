@@ -22,6 +22,9 @@ const (
 	codexManifest        = ".codex-plugin/plugin.json"
 )
 
+// KindServer is the kind of a component that declares an MCP server.
+const KindServer = "mcp-server"
+
 // The layouts of a package. Claude is empty, so that a stored snapshot does not change.
 const (
 	layoutClaude = ""

@@ -16,6 +16,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -284,7 +285,7 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	}
 	for _, component := range pkg.Components {
 		if slices.Contains(runnable, component.Kind) {
-			line(out, "  %s", componentText(component))
+			line(out, "  %s", componentText(component, pkg.Layout))
 		}
 	}
 	for _, item := range pkg.Items {
@@ -302,7 +303,7 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 	}
 	for _, component := range pkg.Components {
 		if !slices.Contains(runnable, component.Kind) {
-			line(out, "  %s", componentText(component))
+			line(out, "  %s", componentText(component, pkg.Layout))
 		}
 	}
 }
@@ -319,9 +320,9 @@ func dependencyText(dependency pkgformat.Dependency) string {
 	return text
 }
 
-func componentText(component pkgformat.Component) string {
+func componentText(component pkgformat.Component, layout string) string {
 	if slices.Contains(runnable, component.Kind) {
-		return "can run" + support(component.Kind) + ": " + describeComponent(component)
+		return "can run" + support(component, layout) + ": " + describeComponent(component)
 	}
 	return "not supported: " + describeComponent(component)
 }
@@ -351,9 +352,15 @@ func itemText(pkg string, item pkgformat.Item) string {
 	return fmt.Sprintf("%s %s:%s%s: %s", item.Kind, pkg, item.Name, marks, item.Description)
 }
 
-func support(kind string) string {
-	if kind == "program" {
+func support(component pkgformat.Component, layout string) string {
+	switch component.Kind {
+	case "program":
 		return "" // reason: "beech run" starts it
+	case pkgformat.KindServer:
+		definition, err := servers.Read(component, layout)
+		if err == nil && definition.Transport != servers.SSE {
+			return ""
+		}
 	}
 	return ", not supported yet"
 }

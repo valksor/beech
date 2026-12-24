@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
@@ -223,10 +224,7 @@ func summarize(out io.Writer, home store.Store, old, next store.Snapshot) error 
 // has reports whether a snapshot has the package or the item of a reference.
 func has(snapshot store.Snapshot, ref config.Ref) bool {
 	return slices.ContainsFunc(snapshot.Marketplace.Packages, func(pkg pkgformat.Package) bool {
-		return pkg.Name == ref.Package && pkg.Unavailable == "" &&
-			(ref.Kind == "" || slices.ContainsFunc(pkg.Items, func(item pkgformat.Item) bool {
-				return item.Kind == ref.Kind && item.Name == ref.Name
-			}))
+		return pkg.Name == ref.Package && pkg.Unavailable == "" && catalog.Has(pkg, ref)
 	})
 }
 
@@ -259,7 +257,9 @@ func printChange(out io.Writer, market string, change store.PackageChange) {
 		line(out, "  license: %s to %s", declared(old.License), declared(next.License))
 	}
 	printDelta(out, change.Dependencies, dependencyText)
-	printDelta(out, change.Components, componentText)
+	printDelta(out, change.Components, func(component pkgformat.Component) string {
+		return componentText(component, next.Layout)
+	})
 	printDelta(out, change.InlineShell, func(item pkgformat.Item) string { return inlineText(change.Name, item) })
 	printDelta(out, change.Programs, func(p store.Program) string {
 		return executableText(change.Name, p.Item, p.File)
