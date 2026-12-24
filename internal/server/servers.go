@@ -36,7 +36,7 @@ func savedTools(view catalog.View, server catalog.Server) (tools []*mcp.Tool, re
 		return nil, nil, false, err
 	}
 	readOnly = marked(view, server, list.Tools)
-	return visible(view, list.Tools, readOnly), readOnly, true, nil
+	return visible(view, server, list.Tools, readOnly), readOnly, true, nil
 }
 
 // found is what search has of the tools and the servers. It contacts nothing.
@@ -250,7 +250,7 @@ func (s *session) listed(ctx context.Context, view catalog.View, server catalog.
 			return err
 		}
 		readOnly = marked(view, server, all)
-		tools = visible(view, all, readOnly)
+		tools = visible(view, server, all, readOnly)
 		return nil
 	})
 	return tools, readOnly, located(err, view)

@@ -134,12 +134,22 @@ func marked(view catalog.View, server catalog.Server, tools []*mcp.Tool) []strin
 	return counted
 }
 
-// visible are the tools that the caller can know about: a role that may not write sees only the read-only ones.
-func visible(view catalog.View, tools []*mcp.Tool, readOnly []string) []*mcp.Tool {
+// visible are the tools that the caller can know about: a role that may not write sees only the read-only ones, and a
+// session can turn off each one.
+func visible(view catalog.View, server catalog.Server, tools []*mcp.Tool, readOnly []string) []*mcp.Tool {
+	tools = turnedOn(view, server, tools)
 	if view.Write {
 		return tools
 	}
 	return slices.DeleteFunc(slices.Clone(tools), func(t *mcp.Tool) bool { return !slices.Contains(readOnly, t.Name) })
+}
+
+// turnedOn are the tools that the session does not turn off.
+func turnedOn(view catalog.View, server catalog.Server, tools []*mcp.Tool) []*mcp.Tool {
+	if len(view.Session.Off) == 0 {
+		return tools
+	}
+	return slices.DeleteFunc(slices.Clone(tools), func(t *mcp.Tool) bool { return view.ToolOff(server, t.Name) })
 }
 
 // callWith is the Beech tool that calls the tool.
@@ -270,7 +280,7 @@ func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*
 	listed := func(connection *upstream.Session) ([]*mcp.Tool, error) { return in.tools(ctx, connection) }
 	return s.perform(ctx, view, found.server, in, listed, func(tools []*mcp.Tool) (*mcp.Tool, error) {
 		readOnly := marked(view, found.server, tools)
-		tool, err := one(view, found.server, pick(visible(view, tools, readOnly), found.tool), in.name)
+		tool, err := one(view, found.server, pick(visible(view, found.server, tools, readOnly), found.tool), in.name)
 		if err != nil {
 			return nil, err
 		}
@@ -347,7 +357,7 @@ func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp
 		return in.tools(ctx, connection)
 	}
 	return s.perform(ctx, view, server, in, listed, func(tools []*mcp.Tool) (*mcp.Tool, error) {
-		return one(view, server, pick(tools, names...), in.name)
+		return one(view, server, pick(turnedOn(view, server, tools), names...), in.name)
 	}), nil
 }
 

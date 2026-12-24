@@ -28,7 +28,8 @@ const (
 // now is the time of the cleanup, of a check and of a recorded change. A test sets it.
 var now = time.Now
 
-// Cleanup removes unused snapshots and the Claude folders of projects that are gone. It keeps what a program holds.
+// Cleanup removes unused snapshots, the Claude folders of projects that are gone and old sessions. It keeps what a
+// program holds.
 func (s Store) Cleanup(ctx context.Context) (err error) {
 	unlock, err := s.Lock(ctx)
 	if err != nil {
@@ -40,7 +41,7 @@ func (s Store) Cleanup(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	return errors.Join(s.cleanStore(current), s.cleanClaude(), s.cleanFetches(), s.cleanQueues(ctx))
+	return errors.Join(s.cleanStore(current), s.cleanClaude(), s.cleanFetches(), s.cleanQueues(ctx), s.cleanSessions())
 }
 
 // cleanFetches removes what a crash left. A newer folder can still wait for the answer of a person.

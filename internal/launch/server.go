@@ -85,7 +85,7 @@ func PrepareServer(view catalog.View, client []string, program ServerProgram) (C
 	for _, name := range ownVariables {
 		delete(declared, name)
 	}
-	result.Env = withValues(withValues(env, program.Values), declared)
+	result.Env = withSession(withValues(withValues(env, program.Values), declared), program.Package)
 	result.makeFolders(paths, identity)
 	return result, nil
 }

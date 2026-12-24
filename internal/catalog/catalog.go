@@ -29,6 +29,10 @@ type Caller struct {
 	Direct bool
 	// Profile is the ID of the client profile in the entry, or nothing. It changes nothing that the caller gets.
 	Profile string
+	// Session reads the session of a host. It is nil for a caller without a handle.
+	Session func() Session
+	// SessionFile is the file that Session reads, so that a change of it can be seen.
+	SessionFile string
 }
 
 const personOnly = "only a person may run it"
@@ -75,6 +79,8 @@ type View struct {
 	Write bool
 	// Direct is that of the caller.
 	Direct bool
+	// Session is what the session of a host gives the caller.
+	Session Session
 	// Home is the Beech home folder.
 	Home string
 	// RuntimeProblems are wrong runtime links, and versions below their minimum.
@@ -92,8 +98,8 @@ type View struct {
 type installed struct {
 	market, dir string
 	pkg         pkgformat.Package
-	// source is the address of the marketplace.
-	source string
+	// source is the address of the marketplace, and revision its commit.
+	source, revision string
 }
 
 type resolution struct {
@@ -112,8 +118,13 @@ type resolution struct {
 
 // Resolve reads the files again on each call, so a change applies at once.
 func Resolve(caller Caller) View {
+	var session Session
+	if caller.Session != nil {
+		session = caller.Session()
+		caller = session.limit(caller)
+	}
 	view := View{
-		Directory: caller.Dir, Role: caller.Role, Direct: caller.Direct,
+		Directory: caller.Dir, Role: caller.Role, Direct: caller.Direct, Session: session,
 		roleGiven: caller.RoleGiven, runTool: caller.RunTool,
 	}
 	problem := func(err error) {
@@ -123,6 +134,7 @@ func Resolve(caller Caller) View {
 	}
 	problem(caller.DirErr)
 	problem(caller.RoleErr)
+	problem(session.Err)
 	var location scope.Location
 	if caller.DirErr == nil {
 		var err error
@@ -132,7 +144,7 @@ func Resolve(caller Caller) View {
 			view.Directory, view.MainDirectory = location.Dir, location.MainDir
 		}
 	}
-	blocked := caller.RoleErr != nil || location.Dir == ""
+	blocked := caller.RoleErr != nil || location.Dir == "" || session.Err != nil
 
 	home, err := store.Open()
 	if err != nil {
@@ -154,7 +166,7 @@ func Resolve(caller Caller) View {
 	if !known && view.Role == scope.DefaultRole {
 		role, known = config.Role{All: true, Write: true}, true
 	}
-	view.Write = role.Write && caller.RoleErr == nil
+	view.Write = role.Write && caller.RoleErr == nil && session.Err == nil
 	view.packages = r.packages
 	if caller.RoleErr == nil && known {
 		view.role = &role
@@ -173,6 +185,10 @@ func Resolve(caller Caller) View {
 				view.Rules = append(view.Rules, rule.Name)
 			}
 		}
+	}
+	// Before the rules turn anything on, so that what needs it is off too.
+	for _, ref := range session.Off {
+		r.off[ref] = bySession
 	}
 	r.apply(matching)
 	view.rules = byDepth(matching)
@@ -241,9 +257,9 @@ func Resolve(caller Caller) View {
 func (r *resolution) byRules(key, ref string) string {
 	switch {
 	case r.off[key] != "":
-		return fmt.Sprintf("the rule %q turns its package off", r.off[key])
+		return offBy(r.off[key]) + " turns its package off"
 	case r.off[ref] != "":
-		return fmt.Sprintf("the rule %q turns it off", r.off[ref])
+		return offBy(r.off[ref]) + " turns it off"
 	case !r.on[key] && !r.items[ref]:
 		return "no matching rule turns it on"
 	case r.broken(key) != "":

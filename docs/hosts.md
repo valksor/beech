@@ -1,0 +1,347 @@
+# Connect a host to Beech
+
+This page is for a program that starts agents. We call it the **host**.
+
+Beech keeps skills, commands, agents, MCP servers and hooks. A person installs them once. Rules and roles say what an agent gets in which directory. A **hook** is a program of a package that runs at an event, for example before a tool call. It can block the call.
+
+With `beech host`, your program can:
+
+- make a **session**: what one agent gets, for as long as you want;
+- list it (`catalog`);
+- run the hooks of your own events (`hook`).
+
+Parts that this page marks **not built yet** answer `not_supported`, or are not there.
+
+## The one rule
+
+**Refuse the tool call if Beech does not give a valid answer.** That is:
+
+- `beech host` is not there, or it ends;
+- the answer is an error;
+- the answer is not one JSON object per line, or has another `id`;
+- no answer came after `hook_seconds` seconds (see `hello`);
+- `hello` did not give `"version": 1`.
+
+Never run a call because Beech is silent.
+
+## Connection
+
+Start `beech host` without arguments. It is not a service: one process per host, and you stop it. All state is on disk. If you start it again, send `hello` and then `attach` for each session.
+
+It takes its environment from you. Hooks get `HOME`, `PATH` and a few more values from it. Set `BEECH_HOME` if the store of Beech is not in `~/.beech`.
+
+Write one JSON object per line to its standard input. Read one JSON object per line from its standard output. A line is at most 16 MB.
+
+A request:
+
+```json
+{"id": 7, "method": "catalog", "params": {"handle": "bs_..."}}
+```
+
+An answer:
+
+```json
+{"id": 7, "result": {}}
+{"id": 7, "error": {"code": "unknown_session", "message": "..."}}
+```
+
+- `id` is a text or a number. You choose it. Do not use it again while its request runs.
+- An error for a line that Beech cannot read has `"id": null`.
+- Requests run at the same time. Answers can come in another order. If one request depends on another, wait for the first answer.
+- A wrong or unknown key in `params` is `bad_request`.
+- When you close standard input, or send `SIGTERM`, Beech stops each running request and its programs, and ends. Keep standard input open until you have your answers.
+
+## `hello`
+
+Send it first. Each other method before it is `no_hello`.
+
+```json
+{"id": 1, "method": "hello", "params": {"version": 1, "host": {"name": "my-host", "version": "2.3"}}}
+```
+
+`host` is optional.
+
+The result:
+
+| Field | Meaning |
+|---|---|
+| `version` | `1` |
+| `beech` | the version of Beech |
+| `methods` | the methods that this Beech has |
+| `limits.line_bytes` | longest line |
+| `limits.result_bytes` | largest `result` of a `hook` request |
+| `limits.hook_seconds` | after this time, treat a `hook` request as failed |
+
+Another version is `unsupported_version`. Its `data.supported` lists the versions.
+
+## `cancel`
+
+`{"id": 9, "method": "cancel", "params": {"id": 7}}` stops the request `7`. That request answers `cancelled`, and its programs end. The result of `cancel` is `{"cancelled": true}`, or `false` if no such request runs. A cancelled `session` request can have taken effect already.
+
+## `session`
+
+A session has a **handle** and a **key**.
+
+- The handle (`bs_...`) goes to the agent's client, in the environment value `BEECH_SESSION`.
+- The key (`bk_...`) stays with you. Never give it to the agent. Never write it to a place that the agent can read.
+
+Each request on a session needs `key`, unless the same `beech host` process made or attached the session. A wrong key is `wrong_key`.
+
+`action` is `new`, `change`, `attach` or `end`.
+
+### `new`
+
+| Param | Needed | Meaning |
+|---|---|---|
+| `directory` | yes | absolute path of the project |
+| `role` | no | a role of Beech. Without it, the client's own choice applies |
+| `session_id` | no | your ID of this conversation. Hooks and package programs get it in place of the client's ID. Give it: see below |
+| `client` | no | `claude-code` or `codex`. Without it, you use the tool names of Claude Code |
+| `profile` | no | the folder of the client profile, or its ID from `beech show`. Needed for `client_hooks` |
+| `client_hooks` | no | `true` if the client also runs the hook entry of Beech |
+| `events` | no | the events that you can send (see the table below) |
+| `tools` | no | the tool names that you can send, in the client's form. `["*"]` is all tools |
+| `person` | no | `true` if you can ask a person. Default `false` |
+| `commands` | no | `true` if a person can type commands in your program. No effect yet |
+| `helper` | no | your sentence for "start your own helper". No effect yet |
+| `off` | no | items that are off (see below) |
+| `hook_failure` | no | `"deny"`: each failure of a hook that can stop an action blocks it |
+| `sandbox` | no | `"required"` is **not built yet**: `sandbox_not_ready` |
+
+Without a `session_id`, your events have no ID. Then a hook runs only if it can block a tool call, or if a rule names it. For example, a hook at `SessionStart` does not run.
+
+Child sessions (`parent`, `parent_key`, `agent`, `read_only`) are **not built yet**.
+
+Name only those events and tools that you really control. For a tool, this means: the client waits for your answer before it runs the call, together with its own hooks, and does not run the call if you are gone. An approval step that comes after the hooks is not enough.
+
+The result:
+
+| Field | Meaning |
+|---|---|
+| `handle`, `key` | see above |
+| `send.events` | the events that you must send |
+| `send.tools` | the tools whose tool events you must send |
+| `environment` | set these values for the whole client process: `BEECH_SESSION` |
+| `problems` | texts for a person. The session works |
+
+A rule can **require** a hook. If a required hook needs an event or a tool that you do not name, and the client's entry does not run it, the request fails with `not_covered`. `data.missing` lists `hook`, `event` and `tool`. `UserPromptExpansion` is not an event of `hook`, so only the client's entry can cover it today.
+
+### Items that are off
+
+`off` is a list of references. It can only remove.
+
+| Reference | What is off |
+|---|---|
+| `beds@garden` | a package |
+| `beds@garden/skill/watering` | an item: `skill`, `command`, `agent`, `program` or `server` |
+| `server/weather` | a server that a person added |
+| `beds@garden/server/soil/drain` | one tool of a server |
+| `beds@garden/hook/PreToolUse:guard.sh` | a hook. Without `PreToolUse:` it means each event |
+
+You cannot turn off a required hook: `required_hook`.
+
+### `change`
+
+Give `handle` and at least one of `session_id`, `off`, `person`, `events`, `tools`, `client_hooks`, `helper`, `role`. A value that you give replaces the old one. `"role": ""` removes the role.
+
+The result has `send`, `problems` and `removed`: the references of what the session got before this change and does not get now. Tell the agent if it may have loaded one of them. (A later version lists only the loaded ones.)
+
+Send a change of `session_id` when your conversation gets a new ID, for example after a cleared conversation. The next call uses it.
+
+### `attach`
+
+After a restart of `beech host`: `{"action": "attach", "handle", "key"}`. The result has the stored values, `send`, `environment` and `problems`. It fails with `not_covered` if a required hook is now not covered. Then use `change` with `key`.
+
+### `end`
+
+`{"action": "end", "handle", "key"}` ends the session. The result is `{}`, also for a session that has ended. A session also ends 30 days after its last use.
+
+### What the handle does
+
+- It works in the project directory, below it, and in its Git worktrees.
+- With a handle that is unknown, ended, expired, or used in another directory, the client gets **no items**. Hooks still run, but without a session ID, so hooks that may send data of a session do not run.
+- An ended session keeps `hook_failure`.
+- `BEECH_SESSION=none` means "no session".
+- If your program has its own MCP client, start `beech mcp` yourself with the values of `environment`, in the project directory. Its tools are then those of the session.
+- You can also write `--session <handle>` in the client's MCP entry. If it differs from `BEECH_SESSION`, the client gets nothing.
+- Codex does not pass its environment to MCP servers. `beech connect codex` prints the `env_vars` line that passes `BEECH_SESSION` on.
+
+## `catalog`
+
+`{"handle": "bs_..."}` lists all that the session gets. The result is `items` and `problems`.
+
+Each item has:
+
+| Field | Items | Meaning |
+|---|---|---|
+| `ref` | all | stable reference, as in `off` |
+| `name` | all | the name that the agent uses with the Beech tools |
+| `kind` | all | `skill`, `command`, `agent`, `tool`, `server` or `program` |
+| `description` | most | |
+| `package` | of a package | `<package>@<marketplace>` |
+| `revision` | of a package | the commit that the package is from |
+| `argument_hint`, `argument_names` | skill, command | |
+| `allowed_tools`, `disallowed_tools` | skill, command, agent | names of the client's tools. Enforce them yourself |
+| `person_only` | skill, command | `true`: only a person may start it. Never start it for the agent |
+| `model` | agent | |
+| `server` | tool, server | the server |
+| `claude_name` | tool | the name that hooks and texts use, `mcp__...` |
+| `direct_name` | tool | the name with `--tools direct` |
+| `read_only` | tool | a person approved that it only reads |
+| `input_schema` | tool, program | |
+| `tools_listed` | server | `false`: Beech has no saved tool list of it yet |
+| `note` | server, tool | a server: what a person or an agent must do before it works. A tool: why it has no `direct_name` |
+
+`beech show <directory> --json` has the same list in `catalog`, for a terminal.
+
+## `hook`
+
+One request is one event.
+
+| Param | Meaning |
+|---|---|
+| `handle`, `key` | the session |
+| `event` | the name |
+| `cwd` | the current directory, absolute. Default: the project directory |
+
+and the fields of the event:
+
+| Event | Fields | What the answer can do |
+|---|---|---|
+| `PreToolUse` | `tool`, `input`, `call_id` | allow, deny, ask, change the input |
+| `PostToolUse` | `tool`, `input`, `call_id`, `result` or `truncated` | text for the agent, replace the result |
+| `PostToolUseFailure` | `tool`, `input`, `call_id`, `error` | text |
+| `PermissionRequest` | `tool`, `input` | allow, deny, none |
+| `UserPromptSubmit` | `prompt` | deny, text |
+| `SessionStart` | `source`: `startup`, `resume`, `clear`, `compact` or `fork` | text |
+| `Stop` | `message`, `agent`, `continued` | continue the work |
+| `SubagentStop` | `message`, `agent`, `continued` | continue the work |
+| `SubagentStart` | `agent` | text for that agent only |
+| `PreCompact` | `trigger`: `manual` or `auto`, `instructions` | deny, text |
+| `PostModelSwitch` | `from`, `to` | text |
+| `Notification` | `type`, `message` | none |
+| `SessionEnd` | `reason` | none |
+| `CwdChanged` | `directory`: the one before. `cwd` is the new one | none |
+| `DirectoryAdded` | `directory`, `source` | none |
+
+- `tool` and `input` are in the form of the client (`client` of the session). `input` is an object. The four tool events need both.
+- `message` is the last message of the agent. `agent` is its type. `continued` is `true` if a `Stop` hook already made the agent work on.
+- `call_id` is the ID that the client gives the call. Give it if you have it.
+- `result` is the result of the call, at most `result_bytes`. For a larger one, send `"truncated": true` in its place. The hook runs, and knows that it got no result.
+
+Send the event **before** you do what it is about, and wait for the answer. Send `PostToolUse` before the agent reads the result.
+
+### The answer
+
+| Field | Meaning |
+|---|---|
+| `decision` | `allow`, `deny`, `ask` or `none` |
+| `reason` | text for the agent |
+| `message` | text for the person. Make it safe before you print it |
+| `context` | text to add to what the agent reads |
+| `input` | the input that you must run, if a hook changed it, or with `ask` |
+| `result` | the result that the agent gets in place of the old one |
+| `end_turn` | `true`: stop the agent's turn |
+| `continue` | `true`: for `Stop` and `SubagentStop`, do not stop. Give the agent `reason` |
+| `hooks` | the hooks that ran: `package`, `revision`, `hook`, `result`, `duration_ms`, `decided` |
+
+`result` of a hook in `hooks` is `allow`, `deny`, `ask`, `none`, `failed`, `queued` (it runs later) or `missing` (a required hook that is not there).
+
+- `none` means: no hook has an opinion. Your own permission rules apply. They also apply with `allow`.
+- `deny`: do not do it. Give the agent `reason`. For `UserPromptSubmit`, show `reason` to the person, and do not send the prompt to the agent.
+- A block **after** a call (`PostToolUse`, `PostToolUseFailure`) cannot undo it. Its text is in `context`, and `decision` is `none`.
+- `ask`: ask a person, with the tool name and `input`. Show `message`. On yes, run exactly `input`. On no, give the agent `reason`. You get `ask` only if `person` is `true`. Else it is a `deny`.
+- `Stop` and `SubagentStop` never give `deny`.
+- Calls to the tools of Beech itself (`mcp__beech__...`) give `none` and an empty list. Beech runs those hooks on its own. You need not send them.
+
+A hook that fails has `"result": "failed"`. It blocks only if a rule requires it, if it says so itself, or with `hook_failure: "deny"`.
+
+### Who sends which event
+
+The client can run the hook entry of Beech (`client_hooks`). Send only what `send` names:
+
+- `PreToolUse` for your tools, because only you can ask a person;
+- the other events only if the client's entry does not run them.
+
+You can send other events too. They run.
+
+If you and the client's entry send the same tool call (`PreToolUse`, `PostToolUse`, `PostToolUseFailure` with `call_id`), the hooks run **once**. The second sender gets the same answer. "The same" means: same `call_id`, `tool`, `input`, `cwd` and project. Anything else runs the hooks again.
+
+On `ask`, the entry of the client gives no decision, and you ask the person. It waits at most 10 seconds for you to send the same call. If you do not, the entry blocks the call. So send each `PreToolUse` at once.
+
+The entry also gets `context` for such a call. The agent may then see it twice.
+
+## `command`
+
+**Not built yet.** For a command that a person typed.
+
+Params: `handle`, `name`, `arguments`. The result is one of:
+
+- `{"status": "handled", "reply": "..."}`: show `reply` to the person. The agent gets nothing.
+- `{"status": "prompt", "text": "...", "context": "..."}`: give the agent `text`.
+- `{"status": "failed", "reason": "..."}`.
+
+## `status`
+
+**Not built yet.** Versions of sources, approvals that wait, logins and values that are missing, and hooks that do not run for the session.
+
+## `login`
+
+**Not built yet.** `{"action": "start", "server"}` gives `attempt`, `address`, `expires` and `confirm`. `{"action": "finish", "attempt", "address"}` and `{"action": "cancel", "attempt"}` end it. A notice `{"method": "login", "params": {"attempt", "ok", "reason"}}` says when it ended.
+
+## `open`
+
+**Not built yet.** Opens one page of Beech in the browser of this computer.
+
+## Notice `changed`
+
+**Not built yet.** A line without `id`, when a rule, role, package or login changed: `{"method": "changed", "params": {"sessions": [{"handle", "added", "removed", "loaded_and_removed", "send"}]}}`.
+
+Until then, `send` can get old. Read it again with `attach` after you know that the rules changed.
+
+## Error codes
+
+| Code | Meaning |
+|---|---|
+| `unsupported_version` | `hello` named another version |
+| `no_hello` | send `hello` first |
+| `bad_request` | the line or a param is wrong |
+| `unknown_method` | no method has this name |
+| `unknown_event` | no event has this name |
+| `unknown_tool_shape` | Beech cannot read the tool or its input |
+| `unknown_session` | no session has this handle |
+| `wrong_key` | the key is wrong or missing |
+| `ended_session` | the session ended or expired |
+| `unknown_role` | no role has this name |
+| `not_covered` | a required hook would not run |
+| `required_hook` | `off` names a required hook |
+| `sandbox_not_ready` | `sandbox: "required"` does not work yet |
+| `too_large` | the line or the `result` is too large |
+| `cancelled` | `cancel` stopped the request |
+| `not_supported` | the method or field is not built yet |
+| `internal` | Beech failed. Refuse the call |
+
+`needs_sandbox`, `unknown_item`, `not_allowed` and `login_failed` are for parts that are not built yet.
+
+## A complete example
+
+The package `beds@garden` has a skill and two hooks: one adds a text at the start of a session, one blocks `rm -rf`. The host has no client entry, so it sends the events itself. `>` is the host, `<` is Beech. Your handle, key, path, revision and times differ.
+
+```jsonl example
+> {"id":1,"method":"hello","params":{"version":1,"host":{"name":"sample","version":"1"}}}
+< {"id":1,"result":{"version":1,"beech":"0","methods":["hello","cancel","session","catalog","hook"],"limits":{"line_bytes":16777216,"result_bytes":8388608,"hook_seconds":600}}}
+> {"id":2,"method":"session","params":{"action":"new","directory":"/home/ann/garden","session_id":"spring-1","events":["SessionStart","PreToolUse","PostToolUse"],"tools":["*"]}}
+< {"id":2,"result":{"handle":"bs_HANDLE","key":"bk_KEY","send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"environment":{"BEECH_SESSION":"bs_HANDLE"},"problems":[]}}
+> {"id":3,"method":"catalog","params":{"handle":"bs_HANDLE"}}
+< {"id":3,"result":{"items":[{"ref":"beds@garden/skill/watering","name":"beds:watering","kind":"skill","description":"How to water the beds.","package":"beds@garden","revision":"REVISION","person_only":false}],"problems":[]}}
+> {"id":4,"method":"hook","params":{"handle":"bs_HANDLE","event":"SessionStart","source":"startup"}}
+< {"id":4,"result":{"decision":"none","context":"The beds are dry.","end_turn":false,"continue":false,"hooks":[{"package":"beds@garden","revision":"REVISION","hook":"SessionStart:soil.sh","result":"none","duration_ms":4,"decided":false}]}}
+> {"id":5,"method":"hook","params":{"handle":"bs_HANDLE","event":"PreToolUse","call_id":"call-1","tool":"Bash","input":{"command":"ls beds"}}}
+< {"id":5,"result":{"decision":"none","end_turn":false,"continue":false,"hooks":[{"package":"beds@garden","revision":"REVISION","hook":"PreToolUse:guard.sh","result":"none","duration_ms":3,"decided":false}]}}
+> {"id":6,"method":"hook","params":{"handle":"bs_HANDLE","event":"PreToolUse","call_id":"call-2","tool":"Bash","input":{"command":"rm -rf beds"}}}
+< {"id":6,"result":{"decision":"deny","reason":"Do not delete the beds.","end_turn":false,"continue":false,"hooks":[{"package":"beds@garden","revision":"REVISION","hook":"PreToolUse:guard.sh","result":"deny","duration_ms":3,"decided":true}]}}
+> {"id":7,"method":"session","params":{"action":"change","handle":"bs_HANDLE","off":["beds@garden/skill/watering"]}}
+< {"id":7,"result":{"send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"removed":["beds@garden/skill/watering"],"problems":[]}}
+> {"id":8,"method":"session","params":{"action":"end","handle":"bs_HANDLE"}}
+< {"id":8,"result":{}}
+```

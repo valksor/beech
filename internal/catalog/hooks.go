@@ -80,7 +80,7 @@ func (r *resolution) hook(key string, handler pkgformat.Handler) (named bool, re
 	}
 	for _, ref := range append([]string{key}, refs...) {
 		if rule := r.off[ref]; rule != "" {
-			return named, fmt.Sprintf("the rule %q turns it off", rule)
+			return named, offBy(rule) + " turns it off"
 		}
 	}
 	if !r.on[key] && !named {
@@ -130,8 +130,8 @@ func (r *resolution) requiredNotes(rule config.Rule) []string {
 		}
 		for _, off := range slices.Sorted(maps.Keys(r.off)) {
 			if ref, err := config.ParseRef(off); err == nil && ref.Takes(hook) {
-				notes = append(notes, fmt.Sprintf("the rule %q requires %s, so it runs although the rule %q turns %s off",
-					rule.Name, text, r.off[off], off))
+				notes = append(notes, fmt.Sprintf("the rule %q requires %s, so it runs although %s turns %s off",
+					rule.Name, text, offBy(r.off[off]), off))
 			}
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -26,6 +27,8 @@ type Package struct {
 	Snapshots []string
 	// Env are the values that rules give its programs, and EnvFrom names the rule of each.
 	Env, EnvFrom map[string]string
+	// SessionID is that of a host, which the programs of the package get.
+	SessionID string
 }
 
 // Package returns the one package that the name means, if the caller may run its programs.
@@ -68,12 +71,17 @@ func (v View) ServerPackage(s Server) Package {
 	if s.Own() {
 		return Package{Data: s.Folders.Data}
 	}
-	return v.complete(s.PackageName(), Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data})
+	result := v.complete(s.PackageName(), Package{Name: s.Package, Root: s.Folders.Root, Data: s.Folders.Data})
+	// A server that starts no program gets no ID, so that a new one does not end its connection.
+	if s.Definition.Transport != servers.Stdio && s.Definition.HeadersHelper == "" {
+		result.SessionID = ""
+	}
+	return result
 }
 
 // complete adds the source, and the copies of the packages that this one needs.
 func (v View) complete(key string, result Package) Package {
-	result.Source = v.packages[key].source
+	result.Source, result.SessionID = v.packages[key].source, v.Session.ID
 	keys, seen := []string{key}, map[string]bool{key: true}
 	// The list grows while it is read, so it also holds the indirect dependencies.
 	for i := 0; i < len(keys); i++ {

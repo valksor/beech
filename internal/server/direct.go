@@ -237,7 +237,7 @@ func (s *session) callDirect(ctx context.Context, request *mcp.CallToolRequest) 
 	all := func(connection *upstream.Session) ([]*mcp.Tool, error) { return in.tools(ctx, connection) }
 	result := s.perform(ctx, view, server, in, all, func(tools []*mcp.Tool) (*mcp.Tool, error) {
 		readOnly := marked(view, server, tools)
-		known := visible(view, tools, readOnly)
+		known := visible(view, server, tools, readOnly)
 		j := slices.IndexFunc(known, func(tool *mcp.Tool) bool { return tool.Name == direct.tool })
 		if j < 0 {
 			return nil, view.Unavailable(name)

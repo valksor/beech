@@ -38,7 +38,7 @@ func PrepareHook(ctx context.Context, view catalog.View, client []string, hook H
 	if err != nil {
 		return Command{}, err
 	}
-	result := Command{Env: withValues(env, values), Snapshots: hook.Package.Snapshots}
+	result := Command{Env: withSession(withValues(env, values), hook.Package), Snapshots: hook.Package.Snapshots}
 	if hook.EnvFile {
 		if i := slices.IndexFunc(client, func(e string) bool { return strings.HasPrefix(e, envFile+"=") }); i >= 0 {
 			result.Env = append(result.Env, client[i])

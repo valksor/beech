@@ -168,7 +168,7 @@ func prepare(ctx context.Context, view catalog.View, pkg catalog.Package, comman
 	if err != nil {
 		return Command{}, err
 	}
-	result.Env = withValues(env, values)
+	result.Env = withSession(withValues(env, values), pkg)
 	if !strings.Contains(command[0], "/") {
 		for _, entry := range result.Env {
 			if path, ok := strings.CutPrefix(entry, "PATH="); ok {
@@ -180,6 +180,14 @@ func prepare(ctx context.Context, view catalog.View, pkg catalog.Package, comman
 	}
 	result.makeFolders(paths, identity)
 	return result, nil
+}
+
+// withSession gives a program the session ID of a host, which no value of a rule or a package replaces.
+func withSession(env []string, pkg catalog.Package) []string {
+	if pkg.SessionID == "" {
+		return env
+	}
+	return withValues(env, map[string]string{"CLAUDE_CODE_SESSION_ID": pkg.SessionID})
 }
 
 // environment is shared, so that each program of a package gets the same variables.

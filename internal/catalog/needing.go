@@ -72,7 +72,11 @@ func installedPackages(
 		}
 		for _, pkg := range snapshot.Marketplace.Packages {
 			key := pkg.Name + "@" + market
-			packages[key] = installed{market, snapshot.Dir, pkg, sources[market].Address}
+			var revision string
+			if len(snapshot.Commits) > 0 {
+				revision = snapshot.Commits[0].Commit
+			}
+			packages[key] = installed{market, snapshot.Dir, pkg, sources[market].Address, revision}
 			order = append(order, key)
 		}
 	}

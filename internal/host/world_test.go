@@ -1,0 +1,281 @@
+package host
+
+import (
+	"bufio"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/testrepo"
+)
+
+// hostWord makes the test binary act as "beech host", for the sample host.
+const hostWord = "host-of-the-test"
+
+// TestMain makes the test binary act as "beech host", or as the worker that a hook starts.
+func TestMain(m *testing.M) {
+	switch {
+	case len(os.Args) == 3 && os.Args[1] == hooks.WorkerCommand:
+		if err := hooks.Work(context.Background(), os.Args[2]); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case len(os.Args) == 2 && os.Args[1] == hostWord:
+		if err := Run(context.Background(), os.Environ(), clean, os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func clean(text string) string { return strings.ReplaceAll(text, "\x1b", "?") }
+
+// files are those of the marketplace "garden": the package "beds" of the documentation, "seeds" with a command for a
+// person only and an MCP server, and "notes" whose hooks keep their input.
+func files() map[string]string {
+	hook := func(name string) string { return `"command":"sh \"${CLAUDE_PLUGIN_ROOT}/h/` + name + `\""` }
+	return map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"garden","plugins":[{"name":"beds","source":"./beds"},
+			{"name":"seeds","source":"./seeds"},{"name":"notes","source":"./notes"}]}`,
+		"notes/hooks/hooks.json": `{"hooks":{
+			"PostToolUse":[{"hooks":[{"type":"command",` + hook("keep.sh") + `}]}],
+			"Stop":[{"hooks":[{"type":"command",` + hook("keep.sh") + `}]}],
+			"CwdChanged":[{"hooks":[{"type":"command",` + hook("keep.sh") + `}]}]}}`,
+		"notes/h/keep.sh":               `cat >"$HOME/kept"`,
+		"beds/skills/watering/SKILL.md": "---\ndescription: How to water the beds.\n---\nWater in the morning.\n",
+		"beds/hooks/hooks.json": `{"hooks":{
+			"SessionStart":[{"hooks":[{"type":"command",` + hook("soil.sh") + `}]}],
+			"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command",` + hook("guard.sh") + `}]}]}}`,
+		"beds/h/soil.sh": `cat >/dev/null
+if [ -f "$HOME/soil" ]; then . "$HOME/soil"; fi
+echo "The beds are dry."
+`,
+		"beds/h/guard.sh": `input=$(cat)
+printf '%s' "$input" >"$HOME/guard.input"
+echo x >>"$HOME/guard.count"
+if [ -f "$HOME/guard" ]; then . "$HOME/guard"; fi
+case "$input" in *"rm -rf"*)
+	printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",' \
+		'"permissionDecisionReason":"Do not delete the beds."}}' ;;
+esac
+`,
+		"seeds/commands/frost.md": "---\ndescription: Turn frost warnings on.\ndisable-model-invocation: true\n" +
+			"argument-hint: <bed>\n---\nWarn.\n",
+		"seeds/commands/sow.md": "---\ndescription: Sow one bed.\n---\nSow.\n",
+		"seeds/.mcp.json":       `{"mcpServers":{"almanac":{"command":"almanac","args":["${BED_SOIL}"]}}}`,
+	}
+}
+
+// world is an installed marketplace and a project directory.
+type world struct {
+	t                *testing.T
+	beech, home, dir string
+}
+
+// beds is the rule that turns "beds" on in the project.
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	beech := testrepo.Isolate(t)
+	w := &world{t: t, beech: beech, home: os.Getenv("HOME"), dir: testrepo.Dir(t)}
+	home, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := home.Prepare(context.Background(), testrepo.New(t, files()), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(home.Activate(context.Background(), found), found.Close()); err != nil {
+		t.Fatal(err)
+	}
+	w.configure(`"rules":[{"name":"beds","directory":"` + w.dir + `","packages":["beds@garden"]}]`)
+	return w
+}
+
+// configure writes config.json with the members.
+func (w *world) configure(members string) {
+	w.t.Helper()
+	testrepo.Write(w.t, w.beech, map[string]string{"config.json": `{"version":1,"secret_store":"file",` + members + `}`})
+}
+
+// wait returns when the file in the home of the world has a line.
+func (w *world) wait(name string) string {
+	w.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		if text := testrepo.Read(w.t, filepath.Join(w.home, name)); strings.HasSuffix(text, "\n") {
+			return strings.TrimSpace(text)
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("no %s", name)
+		}
+	}
+}
+
+// does sets what a hook does before its own answer.
+func (w *world) does(name, snippet string) {
+	w.t.Helper()
+	testrepo.Write(w.t, w.home, map[string]string{name: snippet})
+}
+
+// talk is a connection to Run in this process.
+type talk struct {
+	t       *testing.T
+	in      *io.PipeWriter
+	answers chan string
+	ended   chan error
+	next    int
+}
+
+// silent starts a connection that no "hello" has greeted.
+func silent(t *testing.T) *talk {
+	t.Helper()
+	inRead, inWrite := io.Pipe()
+	outRead, outWrite := io.Pipe()
+	c := &talk{t: t, in: inWrite, answers: make(chan string, 100), ended: make(chan error, 1), next: 100}
+	go func() {
+		c.ended <- Run(context.Background(), os.Environ(), clean, inRead, outWrite)
+		_ = outWrite.Close() // reason: a pipe never fails to close
+	}()
+	go func() {
+		defer close(c.answers)
+		lines := bufio.NewReader(outRead)
+		for {
+			text, err := lines.ReadString('\n')
+			if err != nil {
+				return
+			}
+			c.answers <- strings.TrimSuffix(text, "\n")
+		}
+	}()
+	t.Cleanup(c.close)
+	return c
+}
+
+// dial starts a greeted connection.
+func dial(t *testing.T) *talk {
+	t.Helper()
+	c := silent(t)
+	c.call("hello", `{"version":1}`)
+	return c
+}
+
+// close ends the input, and waits for the end of Run.
+func (c *talk) close() {
+	c.t.Helper()
+	_ = c.in.Close() // reason: a pipe never fails to close
+	for range c.answers {
+	}
+	if err, open := <-c.ended, c.ended; err != nil {
+		c.t.Errorf("run: %v %v", err, open)
+	}
+	c.ended <- nil // a second close finds it
+}
+
+func (c *talk) write(line string) {
+	c.t.Helper()
+	if _, err := io.WriteString(c.in, line+"\n"); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+type answered struct {
+	ID     any            `json:"id"`
+	Result map[string]any `json:"result"`
+	Error  *struct {
+		Code    string         `json:"code"`
+		Message string         `json:"message"`
+		Data    map[string]any `json:"data"`
+	} `json:"error"`
+	raw string
+}
+
+func (a answered) code() string {
+	if a.Error == nil {
+		return ""
+	}
+	return a.Error.Code
+}
+
+func (c *talk) read() answered {
+	c.t.Helper()
+	select {
+	case text := <-c.answers:
+		result := answered{raw: text}
+		if err := json.Unmarshal([]byte(text), &result); err != nil {
+			c.t.Fatalf("%q: %v", text, err)
+		}
+		return result
+	case <-time.After(60 * time.Second):
+		c.t.Fatal("no answer")
+		return answered{}
+	}
+}
+
+// send writes a request, and returns its ID.
+func (c *talk) send(method, params string) int {
+	c.t.Helper()
+	c.next++
+	data, err := json.Marshal(map[string]any{"id": c.next, "method": method})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	line := string(data)
+	if params != "" {
+		line = strings.TrimSuffix(line, "}") + `,"params":` + params + "}"
+	}
+	c.write(line)
+	return c.next
+}
+
+// ask sends a request and reads its answer, with no other request running.
+func (c *talk) ask(method, params string) answered {
+	c.t.Helper()
+	id := c.send(method, params)
+	got := c.read()
+	if got.ID != float64(id) {
+		c.t.Fatalf("another answer: %s", got.raw)
+	}
+	return got
+}
+
+// call is ask for a request that must work.
+func (c *talk) call(method, params string) map[string]any {
+	c.t.Helper()
+	got := c.ask(method, params)
+	if got.Error != nil || got.Result == nil {
+		c.t.Fatalf("%s %s: %s", method, params, got.raw)
+	}
+	return got.Result
+}
+
+// quoted is a text as JSON.
+func quoted(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value, json.Deterministic(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// held is a session that a connection made.
+type made struct{ handle, key string }
+
+// session makes a session of the project with the further params.
+func (w *world) session(c *talk, more string) made {
+	w.t.Helper()
+	got := c.call("session", `{"action":"new","directory":`+quoted(w.t, w.dir)+more+`}`)
+	return made{got["handle"].(string), got["key"].(string)}
+}
+
+// of starts the params of a request on the session.
+func (s made) of(more string) string { return `{"handle":"` + s.handle + `"` + more + `}` }
