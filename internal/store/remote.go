@@ -60,6 +60,13 @@ func (r *remotes) prefetch(ctx context.Context, entries []entryOrigin, local boo
 	for _, entry := range entries {
 		origin := entry.origin
 		key := repository{origin.Address, origin.Ref, origin.SHA}
+		if r.pins != nil {
+			if r.pins[entry.name] == "" {
+				continue
+			}
+			// Only the fetch gets the commit of the export: the snapshot keeps what the entry says.
+			origin.SHA = r.pins[entry.name]
+		}
 		if _, done := r.clones[key]; !done && r.read[entry.name] && (r.known == nil || r.known[origin.Address]) {
 			wanted[key] = origin
 		}

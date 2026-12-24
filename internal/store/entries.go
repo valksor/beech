@@ -30,6 +30,9 @@ type remotes struct {
 	read   map[string]bool
 	chosen []string
 	clones map[repository]clone
+	// pins are the commits of an export by package name, and that of the source itself has the empty one. With them,
+	// only these commits are read. It is nil else.
+	pins map[string]string
 	// failed and submodules are of the last build, by package name.
 	failed     map[string]error
 	submodules map[string][]string
@@ -48,6 +51,10 @@ func (r *remotes) reader(ctx context.Context, root *os.Root, dest string, copies
 	return func(name string, origin *pkgformat.Origin) (_ string, err error) {
 		if !r.read[name] {
 			return "", errors.New("not chosen")
+		}
+		if r.pins != nil && r.pins[name] == "" {
+			return "", errors.New("the export has no commit of this package, because it could not be read there: " +
+				"run \"beech source update\"")
 		}
 		if r.known != nil && !r.known[origin.Address] {
 			return "", errors.New("the repository has a new address, so a check did not read it: run \"beech source update\"")

@@ -95,21 +95,27 @@ func addProgram(ctx context.Context, args []string) error {
 		if old, ok := settings.Programs[name]; ok {
 			result.old = old
 		}
-		result.notes = []string{
-			"It starts: " + catalog.ShellLine(found),
-			"An agent can run it without a question, outside the sandbox of its client, also with a role that may not write.",
-			"An update of the package can change what it does.",
-			"It gets the values that you store for the scripts of the package, and its output can show them to an agent.",
-		}
-		if declared.Arguments {
-			result.notes = append(result.notes, "An agent can add any argument, also one that makes the program write.")
-		}
+		result.notes = programNotes(found, declared.Arguments)
 		if settings.Programs == nil {
 			settings.Programs = map[string]config.Program{}
 		}
 		settings.Programs[name] = declared
 		return result, nil
 	}, nil)
+}
+
+// programNotes say what a person approves with a declared program.
+func programNotes(command []string, arguments bool) []string {
+	notes := []string{
+		"It starts: " + catalog.ShellLine(command),
+		"An agent can run it without a question, outside the sandbox of its client, also with a role that may not write.",
+		"An update of the package can change what it does.",
+		"It gets the values that you store for the scripts of the package, and its output can show them to an agent.",
+	}
+	if arguments {
+		notes = append(notes, "An agent can add any argument, also one that makes the program write.")
+	}
+	return notes
 }
 
 // removeProgram takes a declared program out of config.json and of the rules and roles that name it.

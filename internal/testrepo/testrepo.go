@@ -56,6 +56,8 @@ func Git(t *testing.T, dir, input string, args ...string) string {
 	command := exec.Command("git", append([]string{
 		"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
 		"-c", "init.defaultBranch=main", "-c", "core.autocrlf=false",
+		// A repository of a test needs no upkeep and need not outlive a power cut. Both take most of the time.
+		"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.fsync=none",
 	}, args...)...)
 	for _, value := range os.Environ() {
 		if !strings.HasPrefix(value, "GIT_") {

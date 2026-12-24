@@ -114,6 +114,9 @@ const usage = `usage:
   beech role remove <name>
   beech show [<directory>] [--role <name>] [--json]
                                               what a caller gets there, and why not the rest
+  beech export [<file>]                       your choices for another computer, without secrets and
+                                              logins, see docs/second-computer.md
+  beech import <file>                         show what a file of "beech export" gives, ask, and apply it
 
 <p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program|hook>/<name> or server/<name> for a
 server that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
@@ -165,6 +168,10 @@ func run(ctx context.Context, args []string) error {
 			return runRole(ctx, args[1:])
 		case "show":
 			return runShow(args[1:])
+		case "export":
+			return runExport(ctx, args[1:])
+		case "import":
+			return runImport(ctx, args[1:])
 		case "run":
 			return runProgram(ctx, args[1:])
 		case "program":
