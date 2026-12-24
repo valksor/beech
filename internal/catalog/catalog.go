@@ -25,6 +25,8 @@ type Caller struct {
 	RoleGiven bool
 	// RunTool means that the caller has the tool that runs programs.
 	RunTool bool
+	// Direct means that each tool of a server is a tool of the caller.
+	Direct bool
 	// Profile is the ID of the client profile in the entry, or nothing. It changes nothing that the caller gets.
 	Profile string
 }
@@ -69,6 +71,8 @@ type View struct {
 	Servers []Server
 	// Write means that the role lets the caller run programs.
 	Write bool
+	// Direct is that of the caller.
+	Direct bool
 	// Home is the Beech home folder.
 	Home string
 	// RuntimeProblems are wrong runtime links, and versions below their minimum.
@@ -99,7 +103,10 @@ type resolution struct {
 
 // Resolve reads the files again on each call, so a change applies at once.
 func Resolve(caller Caller) View {
-	view := View{Directory: caller.Dir, Role: caller.Role, roleGiven: caller.RoleGiven, runTool: caller.RunTool}
+	view := View{
+		Directory: caller.Dir, Role: caller.Role, Direct: caller.Direct,
+		roleGiven: caller.RoleGiven, runTool: caller.RunTool,
+	}
 	problem := func(err error) {
 		if err != nil {
 			view.Problems = append(view.Problems, err.Error())

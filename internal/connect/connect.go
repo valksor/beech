@@ -87,6 +87,21 @@ type Setup struct {
 	Add, Remove string
 }
 
+// arguments are those of the entry of a profile.
+func arguments(profile config.Profile) []string {
+	args := []string{"mcp", "--profile", profile.ID()}
+	if profile.Role != "" {
+		args = append(args, "--role", profile.Role)
+	}
+	if profile.RunTool {
+		args = append(args, "--run-tool")
+	}
+	if profile.Tools != "" {
+		args = append(args, "--tools", profile.Tools)
+	}
+	return args
+}
+
 // Prepare builds the entry of a profile.
 func Prepare(profile config.Profile) (Setup, error) {
 	var setup Setup
@@ -94,15 +109,9 @@ func Prepare(profile config.Profile) (Setup, error) {
 	if setup.File, err = file(profile); err != nil {
 		return Setup{}, err
 	}
-	next := entry{Args: []string{"mcp", "--profile", profile.ID()}}
+	next := entry{Args: arguments(profile)}
 	if next.Command, err = program(); err != nil {
 		return Setup{}, err
-	}
-	if profile.Role != "" {
-		next.Args = append(next.Args, "--role", profile.Role)
-	}
-	if profile.RunTool {
-		next.Args = append(next.Args, "--run-tool")
 	}
 	var home string
 	if _, ok := os.LookupEnv(store.HomeEnv); ok {
@@ -271,6 +280,7 @@ func differences(server map[string]any, profile config.Profile, own string) []st
 	flags.SetOutput(io.Discard)
 	id := flags.String("profile", "", "")
 	runTool := flags.Bool("run-tool", false, "")
+	tools := config.ToolsFlag(flags)
 	var role *string
 	flags.Func("role", "", func(value string) error {
 		role = &value
@@ -296,6 +306,9 @@ func differences(server map[string]any, profile config.Profile, own string) []st
 	}
 	if *runTool != profile.RunTool {
 		differs = append(differs, "the run-tool option")
+	}
+	if *tools != profile.Tools {
+		differs = append(differs, "the tools option")
 	}
 	return differs
 }

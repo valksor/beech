@@ -34,6 +34,10 @@ func (v View) serverNames() string {
 	if slices.ContainsFunc(v.Servers, func(s Server) bool { return s.Own() && s.Offered() }) {
 		names += " and mcp__<server>__..."
 	}
+	if v.Direct {
+		return "The tools that this text names " + names + " are Beech tools named <server>__<tool>. " +
+			"load takes such a name, and says the name to call.\n"
+	}
 	return "The Beech tools call_read and write_<server> take the names " + names + " of this text.\n"
 }
 

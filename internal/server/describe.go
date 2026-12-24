@@ -16,6 +16,9 @@ const (
 	maxFirstLine = 250
 	basicIntro   = "Find skills, commands, agents and tools. " +
 		"Call search at the start of each task, then call load for each one that fits."
+	// directNote says how a name of Claude in a text maps to a direct tool.
+	directNote = "The tools of MCP servers are Beech tools named <server>__<tool>. For a tool that a text names " +
+		"mcp__plugin_<package>_<server>__<tool> or mcp__<server>__<tool>, load that name to get the name to call."
 )
 
 // entry is one line of the catalog and the number of items that it stands for.
@@ -98,6 +101,9 @@ func describeWith(view catalog.View, servers []entry, width int) (string, int) {
 	}
 
 	intro := firstLine(labels)
+	if view.Direct && len(servers) > 0 {
+		intro += "\n" + directNote
+	}
 	var entries []entry
 	if len(skills) > 0 {
 		entries = append(append(entries, entry{line: "Skills:"}), skills...)

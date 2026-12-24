@@ -12,15 +12,18 @@ import (
 	"syscall"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/server"
 )
 
 const usage = `usage:
-  beech mcp [--role <name>] [--run-tool] [--profile <id>]
+  beech mcp [--role <name>] [--run-tool] [--tools <search|direct>] [--profile <id>]
                                               MCP server on standard input and output, with --run-tool
-                                              also a tool that runs programs outside the client's sandbox
-  beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--mcp-from-host]
+                                              also a tool that runs programs outside the client's sandbox,
+                                              with --tools direct each tool of an MCP server as its own tool
+  beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--tools <search|direct>]
+                [--mcp-from-host]
                                               the entry for a client profile, and remember the profile
   beech disconnect <claude-code|codex> [--profile <path>]
                                               forget a profile, and say which entry to remove
@@ -121,6 +124,7 @@ func run(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	role := flags.String("role", "", "")
 	runTool := flags.Bool("run-tool", false, "")
+	tools := config.ToolsFlag(flags)
 	profile := flags.String("profile", "", "")
 	if err := flags.Parse(args[1:]); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
@@ -135,7 +139,7 @@ func run(ctx context.Context, args []string) error {
 		}
 	})
 	caller := callerFrom(given)
-	caller.RunTool, caller.Profile = *runTool, *profile
+	caller.RunTool, caller.Direct, caller.Profile = *runTool, *tools == config.ToolsDirect, *profile
 	// A write to a client that is gone must fail and not end Beech, which has programs to end.
 	broken := make(chan os.Signal, 1)
 	signal.Notify(broken, syscall.SIGPIPE)

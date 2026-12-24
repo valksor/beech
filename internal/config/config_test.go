@@ -74,6 +74,10 @@ func TestBrokenFile(t *testing.T) {
 			`"mcp_from_host":true}]}`, "profiles[0]"},
 		"a bad profile role": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","role":"a b"}]}`,
 			"profiles[0].role"},
+		"an unknown form of tools": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","tools":"search"}]}`,
+			"profiles[0].tools"},
+		"tools of a host": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","tools":"direct",` +
+			`"mcp_from_host":true}]}`, "profiles[0]"},
 		"an unknown profile key": {`{"version":1,"profiles":[{"client":"codex","directory":"/p","hook":true}]}`,
 			"hook"},
 		"a bad name of an own server": {`{"version":1,"own_servers":{"a.b":{"command":"x"}}}`, "own_servers.a.b"},
@@ -244,7 +248,7 @@ func TestRuntimes(t *testing.T) {
 func TestProfilesThatDiffer(t *testing.T) {
 	_, beech := open(t)
 	testrepo.Write(t, beech, map[string]string{"config.json": `{"version":1,"profiles":[` +
-		`{"client":"claude-code","directory":"/p","role":"r","run_tool":true},` +
+		`{"client":"claude-code","directory":"/p","role":"r","run_tool":true,"tools":"direct"},` +
 		`{"client":"codex","directory":"/p","mcp_from_host":true},{"client":"codex","directory":"/q"}]}`})
 	got, err := Load(beech)
 	if err != nil || len(got.Profiles) != 3 {

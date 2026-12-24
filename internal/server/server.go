@@ -81,6 +81,11 @@ type session struct {
 	// reading means that call_read is listed, and writers has the description of each write_<server> tool.
 	reading bool
 	writers map[string]string
+	// directs are the tools of servers that are listed as tools of Beech, by their names. lock is for it.
+	directs map[string]directTool
+	// shown is for shownWrite: whether the client got a tool as a write in its last answer that had it.
+	shown      sync.Mutex
+	shownWrite map[string]bool
 	// ending is done when the server ends, so that its programs get only a short time.
 	ending context.Context
 	// waits is for held, the waiting calls by their state.
@@ -110,7 +115,8 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	started := time.Now()
 	ending, end := context.WithCancel(ctx)
 	defer end()
-	s := &session{caller: caller, prompts: map[string]prompt{}, held: map[string]*held{}, ending: ending}
+	s := &session{caller: caller, prompts: map[string]prompt{}, held: map[string]*held{}, ending: ending,
+		shownWrite: map[string]bool{}}
 	// Read before the view, so that a change between the two is seen at the next look.
 	s.seen = watched(caller)
 	view := catalog.Resolve(caller)
@@ -133,6 +139,9 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	}, s.load)
 	s.register(view)
 	s.server.AddReceivingMiddleware(s.endCalls)
+	if caller.Direct {
+		s.server.AddReceivingMiddleware(s.recordShown)
+	}
 	var recording sync.WaitGroup
 	if caller.Profile != "" {
 		s.server.AddReceivingMiddleware(recordStart(caller.Profile, started, &recording))
@@ -235,6 +244,8 @@ func alwaysLoad() mcp.Meta { return mcp.Meta{"anthropic/alwaysLoad": true} }
 type files struct {
 	location        scope.Location
 	config, sources string
+	// lists is when a tool list was saved, which changes what is listed only for a caller with direct tools.
+	lists time.Time
 }
 
 // watched is what can change the catalog: the two files, and the worktree link of the directory.
@@ -256,12 +267,24 @@ func watched(caller catalog.Caller) files {
 		return string(data)
 	}
 	result.config, result.sources = read("config.json"), read("state.json")
+	if caller.Direct {
+		// reason: without the folder no list is saved
+		if info, err := os.Stat(upstream.ListFolder(home.Dir())); err == nil {
+			result.lists = info.ModTime()
+		}
+	}
 	return result
 }
 
 // register changes the tools and the prompts only when they differ, because each change tells the client.
 func (s *session) register(view catalog.View) {
-	s.registerCalls(view)
+	// Both are made before the first change, so that the client gets one notification for all of them.
+	description := describe(view)
+	var directs map[string]directTool
+	if view.Direct {
+		directs = directTools(view)
+	}
+	s.registerCalls(view, directs)
 	if listed := s.caller.RunTool && view.Write; listed != s.runListed {
 		s.runListed = listed
 		if listed {
@@ -271,7 +294,7 @@ func (s *session) register(view catalog.View) {
 			s.server.RemoveTools("run")
 		}
 	}
-	if description := describe(view); description != s.description {
+	if description != s.description {
 		s.description = description
 		mcp.AddTool(s.server, &mcp.Tool{
 			Name:        "search",
@@ -413,6 +436,10 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 func (s *session) load(ctx context.Context, request *mcp.CallToolRequest, in loadInput) (*mcp.CallToolResult, any, error) {
 	view := s.look()
 	text, err := s.read(ctx, view, modesOf(request), in)
+	// The read can have saved the list of a server, and its tools are listed before the answer.
+	if view.Direct {
+		s.look()
+	}
 	if err != nil {
 		return nil, nil, withProblems(err, view)
 	}

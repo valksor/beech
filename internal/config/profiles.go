@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"flag"
 	"fmt"
 	"path/filepath"
 
@@ -15,12 +16,38 @@ const (
 	ClientCodex  = "codex"
 )
 
+// The ways in which a client reaches the tools of MCP servers: through search and a few tools of Beech, which is the
+// default, or with each one as a tool of Beech.
+const (
+	ToolsSearch = "search"
+	ToolsDirect = "direct"
+)
+
+// ToolsFlag adds "--tools" to the flags. The result is ToolsDirect, or empty for the default.
+func ToolsFlag(flags *flag.FlagSet) *string {
+	tools := new(string)
+	flags.Func("tools", "", func(value string) error {
+		switch value {
+		case ToolsSearch:
+			*tools = ""
+		case ToolsDirect:
+			*tools = ToolsDirect
+		default:
+			return fmt.Errorf("use %s or %s", ToolsSearch, ToolsDirect)
+		}
+		return nil
+	})
+	return tools
+}
+
 // Profile is one configuration folder of a client that was connected.
 type Profile struct {
 	Client    string `json:"client"`
 	Directory string `json:"directory"`
 	Role      string `json:"role,omitzero"`
 	RunTool   bool   `json:"run_tool,omitzero"`
+	// Tools is ToolsDirect, or empty for the default.
+	Tools string `json:"tools,omitzero"`
 	// MCPFromHost means that a host gives the profile its MCP entry.
 	MCPFromHost bool `json:"mcp_from_host,omitzero"`
 }
@@ -42,8 +69,10 @@ func checkProfiles(profiles []Profile) error {
 			return fmt.Errorf("%q: %q is not an absolute path", key+".directory", profile.Directory)
 		case seen[profile.ID()]:
 			return fmt.Errorf("%q: the profile %q of %s is there twice", key, profile.Directory, profile.Client)
-		case profile.MCPFromHost && (profile.Role != "" || profile.RunTool):
-			return fmt.Errorf("%q: a profile with \"mcp_from_host\" has no \"role\" and no \"run_tool\"", key)
+		case profile.Tools != "" && profile.Tools != ToolsDirect:
+			return fmt.Errorf("%q: %q is not %s", key+".tools", profile.Tools, ToolsDirect)
+		case profile.MCPFromHost && (profile.Role != "" || profile.RunTool || profile.Tools != ""):
+			return fmt.Errorf("%q: a profile with \"mcp_from_host\" has no \"role\", \"run_tool\" or \"tools\"", key)
 		}
 		if profile.Role != "" {
 			if _, err := scope.Role(&profile.Role, nil); err != nil {

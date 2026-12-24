@@ -30,6 +30,9 @@ type List struct {
 	Tools       []*mcp.Tool `json:"tools"`
 }
 
+// ListFolder is where the lists are saved. Each file is replaced as a whole, so its time shows each new list.
+func ListFolder(home string) string { return filepath.Join(home, toolsFolder) }
+
 func listFile(home string, server catalog.Server) string {
 	sum := sha256.Sum256([]byte(server.Ref() + "\n" + server.Source))
 	return filepath.Join(home, toolsFolder, hex.EncodeToString(sum[:16])+".json")

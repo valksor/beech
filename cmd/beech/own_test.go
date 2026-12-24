@@ -302,6 +302,24 @@ func TestAnAddedServerIsCalled(t *testing.T) {
 	hidden(t, added, web, whole, checked, shown, text)
 }
 
+func TestDirectToolsOfTheProgram(t *testing.T) {
+	_, dir := bare(t)
+	addStandIn(t, testrepo.Dir(t), "garden")
+	yes(t, "rule", "set", "r", "--global", "--item", "server/garden")
+	yes(t, "server", "check", "garden")
+	direct := connectAgent(t, dir, "--tools", "direct")
+	if names, _ := direct.tools(); !slices.Contains(names, "garden__report") || slices.Contains(names, "call_read") {
+		t.Errorf("%v", names)
+	}
+	direct.gets("garden__report", "bed", "north", "garden ran report")
+	for _, args := range [][]string{nil, {"--tools", "search"}} {
+		if names, _ := connectAgent(t, dir, args...).tools(); !slices.Equal(names,
+			[]string{"call_read", "load", "search", "write_garden"}) {
+			t.Errorf("%q: %v", args, names)
+		}
+	}
+}
+
 // plot is a marketplace "shed" with the package beds, whose servers have these names.
 func plot(t *testing.T, names ...string) (repo string) {
 	t.Helper()

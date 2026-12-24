@@ -159,6 +159,11 @@ func gardenServer(folder, name, key string) *mcp.Server {
 			return nil, ctx.Err()
 		}
 	})
+	// A test gives a server more tools: one name in each line of "more-<name>".
+	for tool := range strings.Lines(fileOrNothing(filepath.Join(folder, "more-"+name))) {
+		tool = strings.TrimSuffix(tool, "\n")
+		add(tool, "One more", false, object, echo(tool))
+	}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
 			result, err := next(ctx, method, request)
@@ -167,6 +172,16 @@ func gardenServer(folder, name, key string) *mcp.Server {
 				return result, err
 			}
 			note(folder, "list %s", name)
+			// Tools that only the list has can be such that the SDK of this server would not serve.
+			if odd := fileOrNothing(filepath.Join(folder, "odd-"+name)); odd != "" {
+				var tools []*mcp.Tool
+				if err := json.Unmarshal([]byte(odd), &tools); err != nil {
+					return nil, err
+				}
+				grown := *list
+				grown.Tools = append(slices.Clone(list.Tools), tools...)
+				list, result = &grown, &grown
+			}
 			if !exists(filepath.Join(folder, "unmarked")) {
 				return result, nil
 			}
@@ -181,6 +196,14 @@ func gardenServer(folder, name, key string) *mcp.Server {
 		}
 	})
 	return server
+}
+
+func fileOrNothing(file string) string {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "" // reason: most tests give a server no such file
+	}
+	return string(data)
 }
 
 // lab is an installed package "beds" with test servers, and the folder where they note what they got.

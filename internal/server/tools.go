@@ -192,6 +192,10 @@ var callSchema = map[string]any{
 	"additionalProperties": false,
 }
 
+var errNoObject = errors.New(`"arguments" must be an object`)
+
+func isObject(arguments json.RawMessage) bool { return len(arguments) > 0 && arguments[0] == '{' }
+
 // readCall keeps the arguments of the tool as they came.
 func readCall(raw json.RawMessage) (tool string, arguments json.RawMessage, err error) {
 	var fields map[string]json.RawMessage
@@ -207,8 +211,8 @@ func readCall(raw json.RawMessage) (tool string, arguments json.RawMessage, err 
 	switch {
 	case !given:
 		arguments = json.RawMessage("{}")
-	case len(arguments) == 0 || arguments[0] != '{':
-		return "", nil, errors.New(`"arguments" must be an object`)
+	case !isObject(arguments):
+		return "", nil, errNoObject
 	}
 	delete(fields, "tool")
 	delete(fields, "arguments")
@@ -234,9 +238,18 @@ func answered(view catalog.View, result *mcp.CallToolResult, err error) *mcp.Cal
 	}
 }
 
+// readDispatch reads a call of call_read or write_<server>, which names the tool in its input.
+func (s *session) readDispatch(request *mcp.CallToolRequest) (*invocation, error) {
+	name, arguments, err := readCall(request.Params.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	return s.readInvocation(request, name, arguments)
+}
+
 func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	// Before the look, which cancels the waiting calls of what is gone, so that the gates say why.
-	in, err := s.readInvocation(request)
+	in, err := s.readDispatch(request)
 	view := s.look()
 	if err != nil {
 		return answered(view, nil, err), nil
@@ -246,24 +259,37 @@ func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*
 	if err != nil {
 		return answered(view, nil, err), nil
 	}
-	var result *mcp.CallToolResult
-	err = s.on(ctx, view, found.server, modesOf(request), func(connection *upstream.Session) error {
+	return s.perform(ctx, view, found.server, in, func(connection *upstream.Session) (*mcp.Tool, error) {
 		tools, err := in.tools(ctx, connection)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		readOnly := marked(view, found.server, tools)
 		tool, err := one(view, found.server, pick(visible(view, tools, readOnly), found.tool), in.name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !slices.Contains(readOnly, tool.Name) {
-			return notReadOnly(view, found.server, tool, in.name)
+			return nil, notReadOnly(view, found.server, tool, in.name)
 		}
-		result, err = s.send(ctx, connection, found.server, tool.Name, in)
+		return tool, nil
+	}), nil
+}
+
+// perform sends the call to the tool that choose picks on the connection, as each form of a call does.
+func (s *session) perform(ctx context.Context, view catalog.View, server catalog.Server, in *invocation,
+	choose func(*upstream.Session) (*mcp.Tool, error),
+) *mcp.CallToolResult {
+	var result *mcp.CallToolResult
+	err := s.on(ctx, view, server, modesOf(in.request), func(connection *upstream.Session) error {
+		tool, err := choose(connection)
+		if err != nil {
+			return err
+		}
+		result, err = s.send(ctx, connection, server, tool.Name, in)
 		return err
 	})
-	return answered(view, result, err), nil
+	return answered(view, result, err)
 }
 
 func notReadOnly(view catalog.View, server catalog.Server, tool *mcp.Tool, name string) error {
@@ -277,7 +303,7 @@ func notReadOnly(view catalog.View, server catalog.Server, tool *mcp.Tool, name 
 }
 
 func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	in, err := s.readInvocation(request)
+	in, err := s.readDispatch(request)
 	view := s.look()
 	if err != nil {
 		return answered(view, nil, err), nil
@@ -292,23 +318,16 @@ func (s *session) write(ctx context.Context, request *mcp.CallToolRequest) (*mcp
 		names = append(names, t.tool)
 	}
 	names = append(names, in.name) // the bare name
-	var result *mcp.CallToolResult
-	err = s.on(ctx, view, server, modesOf(request), func(connection *upstream.Session) error {
+	return s.perform(ctx, view, server, in, func(connection *upstream.Session) (*mcp.Tool, error) {
 		tools := connection.Tools()
 		if !slices.ContainsFunc(tools, func(t *mcp.Tool) bool { return t.Name == names[0] }) {
 			var err error
 			if tools, err = in.tools(ctx, connection); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		tool, err := one(view, server, pick(tools, names...), in.name)
-		if err != nil {
-			return err
-		}
-		result, err = s.send(ctx, connection, server, tool.Name, in)
-		return err
-	})
-	return answered(view, result, err), nil
+		return one(view, server, pick(tools, names...), in.name)
+	}), nil
 }
 
 // writeDescription is the description of the tool that writes with a server.
@@ -321,8 +340,9 @@ func writeDescription(server catalog.Server) string {
 		server.Name, from)
 }
 
-// registerCalls lists call_read and one write_<server> tool for each server that the caller can call.
-func (s *session) registerCalls(view catalog.View) {
+// registerCalls lists the tools that call those of servers: the direct ones, or else call_read and one write_<server>
+// tool for each server that the caller can call.
+func (s *session) registerCalls(view catalog.View, directs map[string]directTool) {
 	var refs []string
 	writers := map[string]string{}
 	for _, server := range offered(view) {
@@ -332,6 +352,10 @@ func (s *session) registerCalls(view catalog.View) {
 		}
 	}
 	s.pool.Keep(refs)
+	if view.Direct {
+		s.registerDirect(directs)
+		return
+	}
 	s.cancelHeld(func(waiting *held) bool {
 		_, writes := writers[waiting.via]
 		return !slices.Contains(refs, waiting.target.Server) || waiting.via != callRead && !writes

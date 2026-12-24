@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -79,11 +80,14 @@ func searchServers(view catalog.View, kind string, contains func(texts ...string
 		tools, readOnly, saved, err := savedTools(view, server)
 		result.problem(err)
 		if kind != kindServer {
+			forms := formsIn(view, server, tools)
 			for _, tool := range tools {
-				next := result.toolMatch(server, tool, readOnly)
+				next := result.toolMatch(server, tool, readOnly, forms)
+				// A short form does not have the whole name of its tool.
+				full := toolName(server, tool.Name)
 				switch {
-				case !contains(next.Name, next.Package, tool.Description):
-				case contains(next.Name):
+				case !contains(next.Name, full, next.Package, tool.Description):
+				case contains(next.Name) || contains(full):
 					byName = append(byName, next)
 				default:
 					others = append(others, next)
@@ -99,9 +103,33 @@ func searchServers(view catalog.View, kind string, contains func(texts ...string
 	return result
 }
 
+// formsIn are the forms of the tools for a caller with direct tools, and else nil.
+func formsIn(view catalog.View, server catalog.Server, tools []*mcp.Tool) map[string]directForm {
+	if !view.Direct {
+		return nil
+	}
+	return directForms(server, tools)
+}
+
+// reach is how the caller gets a tool: its name, the tool of Beech that calls it, and why it has none. forms is nil
+// for a caller without direct tools.
+func reach(server catalog.Server, tool string, readOnly []string, forms map[string]directForm) (name, with, left string) {
+	form, direct := forms[tool]
+	switch {
+	case !direct:
+		return toolName(server, tool), callWith(server, tool, readOnly), ""
+	case form.left != "":
+		return form.name, "", form.left
+	}
+	return form.name, form.name, ""
+}
+
 // toolMatch keeps the schema aside, because only the first matches show it.
-func (f *found) toolMatch(server catalog.Server, tool *mcp.Tool, readOnly []string) match {
-	name := toolName(server, tool.Name)
+func (f *found) toolMatch(server catalog.Server, tool *mcp.Tool, readOnly []string, forms map[string]directForm) match {
+	name, call, note := reach(server, tool.Name, readOnly, forms)
+	if note != "" {
+		note = "not a tool of Beech: " + note
+	}
 	schema, err := json.Marshal(tool.InputSchema)
 	if err != nil {
 		f.problem(fmt.Errorf("write the schema of %s: %w", name, err))
@@ -110,7 +138,7 @@ func (f *found) toolMatch(server catalog.Server, tool *mcp.Tool, readOnly []stri
 	}
 	return match{
 		Name: name, Kind: kindTool, Description: short(tool.Description, maxToolDescription),
-		Package: server.PackageName(), CallWith: callWith(server, tool.Name, readOnly),
+		Package: server.PackageName(), CallWith: call, Note: note,
 	}
 }
 
@@ -170,15 +198,21 @@ func (s *session) loadTool(ctx context.Context, view catalog.View, modes upstrea
 			return "", err
 		}
 	}
-	tool, err := one(view, server, pick(tools, wanted.tool), in.Name)
+	forms := formsIn(view, server, tools)
+	tool, err := one(view, server, asked(tools, forms, in.Name, wanted.tool), in.Name)
 	if err != nil {
 		return "", err
 	}
-	name := toolName(server, tool.Name)
+	name, with, left := reach(server, tool.Name, readOnly, forms)
+	call := fmt.Sprintf("Call it with %s: {\"tool\": %q, \"arguments\": {...}}", with, name)
+	switch {
+	case left != "":
+		call = "It is not a tool of Beech: " + left + "."
+	case view.Direct:
+		call = "Call it by its name, with the arguments of its input schema."
+	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "Tool %s of the MCP server %q %s.\n", name, server.Name, server.Of())
-	fmt.Fprintf(&text, "Call it with %s: {\"tool\": %q, \"arguments\": {...}}\n",
-		callWith(server, tool.Name, readOnly), name)
+	fmt.Fprintf(&text, "Tool %s of the MCP server %q %s.\n%s\n", name, server.Name, server.Of(), call)
 	for _, part := range []struct {
 		title string
 		value any
@@ -196,6 +230,14 @@ func (s *session) loadTool(ctx context.Context, view catalog.View, modes upstrea
 		fmt.Fprintf(&text, "\n%s\n", tool.Description)
 	}
 	return text.String(), nil
+}
+
+// asked is what pick finds. A name that search gives a direct tool wins over the other names of a tool.
+func asked(tools []*mcp.Tool, forms map[string]directForm, given, tool string) []*mcp.Tool {
+	if i := slices.IndexFunc(tools, func(t *mcp.Tool) bool { return forms[t.Name].name == given }); i >= 0 {
+		return tools[i : i+1]
+	}
+	return pick(tools, tool)
 }
 
 // listed connects, and reads the tools that the caller can know about.
@@ -226,11 +268,23 @@ func (s *session) loadServer(
 		return "", err
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "MCP server %q %s: %s. load a tool for its schema.\n",
-		server.Name, server.Of(), plural(len(tools), kindTool))
+	next := "load a tool for its schema."
+	if view.Direct {
+		// A client fetches a changed list only a moment after this answer.
+		next = "Call a tool by its name. If your client does not have it yet, call it once more. " +
+			"load a tool for its schema."
+	}
+	fmt.Fprintf(&text, "MCP server %q %s: %s. %s\n", server.Name, server.Of(), plural(len(tools), kindTool), next)
+	forms := formsIn(view, server, tools)
 	for _, tool := range tools {
-		fmt.Fprintf(&text, "- %s (%s): %s\n", toolName(server, tool.Name),
-			callWith(server, tool.Name, readOnly), short(tool.Description, loadedLine))
+		name, with, left := reach(server, tool.Name, readOnly, forms)
+		switch {
+		case left != "":
+			name += " (not a tool of Beech: " + left + ")"
+		case !view.Direct:
+			name += " (" + with + ")"
+		}
+		fmt.Fprintf(&text, "- %s: %s\n", name, short(tool.Description, loadedLine))
 	}
 	return text.String(), nil
 }

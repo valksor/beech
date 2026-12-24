@@ -124,15 +124,18 @@ func TestConnectPrintsTheEntry(t *testing.T) {
 		name, client, folder string // no folder is the default profile
 		role                 string
 		runTool, beechHome   bool
+		direct               bool
 		odd                  bool // BEECH_HOME, the profile and the program have a space and a quote
 	}{
 		{name: "claude default", client: "claude-code"},
 		{name: "claude other, role and tool", client: "claude-code", folder: "work", role: "limited", runTool: true},
 		{name: "claude home", client: "claude-code", role: "default", beechHome: true},
+		{name: "claude direct tools", client: "claude-code", role: "limited", runTool: true, direct: true},
 		{name: "claude odd paths", client: "claude-code", folder: "it's a \"work\" $HOME", beechHome: true, odd: true},
 		{name: "codex default", client: "codex"},
 		{name: "codex other, role and tool", client: "codex", folder: "work", role: "limited", runTool: true},
 		{name: "codex home", client: "codex", beechHome: true},
+		{name: "codex direct tools", client: "codex", direct: true},
 		{name: "codex odd paths", client: "codex", folder: "it's a \"work\" \\ $HOME", beechHome: true, odd: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -174,6 +177,13 @@ func TestConnectPrintsTheEntry(t *testing.T) {
 			if test.runTool {
 				args = append(args, "--run-tool")
 				want.Args = append(want.Args, "--run-tool")
+			}
+			if test.direct {
+				args = append(args, "--tools", "direct")
+				want.Args = append(want.Args, "--tools", "direct")
+			} else {
+				// The default form is in no entry, also when it is named.
+				args = append(args, "--tools=search")
 			}
 			if test.beechHome {
 				want.Env = map[string]string{"BEECH_HOME": beech}
@@ -274,6 +284,9 @@ func TestConnectRefuses(t *testing.T) {
 		{"connect", "claude-code", "--mcp-from-host", "--role", "limited"},
 		{"connect", "claude-code", "--mcp-from-host", "--role", "default"},
 		{"connect", "claude-code", "--mcp-from-host", "--run-tool"},
+		{"connect", "claude-code", "--mcp-from-host", "--tools", "direct"},
+		{"connect", "claude-code", "--tools", "other"}, {"connect", "claude-code", "--tools", ""},
+		{"mcp", "--tools", "other"}, {"mcp", "--tools"},
 		{"disconnect"}, {"disconnect", "other"}, {"disconnect", "claude-code", "--profile", ""},
 		{"disconnect", "claude-code", "--role", "limited"},
 	} {
@@ -554,6 +567,31 @@ func TestShowProfiles(t *testing.T) {
 				}
 			}
 
+			// The form of the tools differs in each direction, and the default one can be named.
+			for _, test := range []struct {
+				tools  string
+				args   []string
+				detail string
+			}{
+				{"direct", []string{"--tools", "direct"}, ""},
+				{"direct", nil, "the tools option"},
+				{"direct", []string{"--tools=search"}, "the tools option"},
+				{"direct", []string{"--tools", "other"}, "the arguments"},
+				{"", []string{"--tools=search"}, ""},
+				{"", []string{"--tools", "direct"}, "the tools option"},
+			} {
+				connected(t, beech, client, dir, config.Profile{Tools: test.tools})
+				want, status := "", "present"
+				if test.detail != "" {
+					want, status = "the entry differs in: "+test.detail, "different"
+				}
+				clientFile(t, file, one(entry(program, append([]string{"mcp", "--profile", id}, test.args...)...)))
+				if got := profiles(t, file); len(got) != 1 || got[0].Status != status || got[0].Detail != want {
+					t.Errorf("%q %q: %+v", test.tools, test.args, got)
+				}
+			}
+			connected(t, beech, client, dir, config.Profile{})
+
 			// The home and the role of a host reach Beech only through these keys.
 			roleLost := map[string]string{"claude-code": "", "codex": "BEECH_ROLE in env_vars"}[client]
 			for _, test := range []struct {
@@ -607,7 +645,7 @@ func TestShowFindsThePrintedEntry(t *testing.T) {
 	claude := folder(t, filepath.Join(home, ".claude"))
 	codex := folder(t, filepath.Join(home, ".codex"))
 	for _, client := range []string{"claude-code", "codex"} {
-		output, err := inTerminal(t, "yes\n", "connect", client, "--run-tool")
+		output, err := inTerminal(t, "yes\n", "connect", client, "--run-tool", "--tools", "direct")
 		if err != nil {
 			t.Fatalf("%v: %s", err, output)
 		}
@@ -641,8 +679,8 @@ func TestShowFindsThePrintedEntry(t *testing.T) {
 	if got := profiles(t, filepath.Join(home, ".claude.json")); got[0].Status != "missing" {
 		t.Errorf("%+v", got)
 	}
-	if len(settings(t, beech).Profiles) != 2 {
-		t.Error("show changed the profiles")
+	if got := settings(t, beech).Profiles; len(got) != 2 || got[0].Tools != "direct" || got[1].Tools != "direct" {
+		t.Errorf("show changed the profiles, or they have no tools: %+v", got)
 	}
 }
 

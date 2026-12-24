@@ -93,11 +93,10 @@ func fits(via, name string, arguments json.RawMessage) (string, error) {
 }
 
 // readInvocation reads a call, and takes the waiting call of its state. The caller has to call drop.
-func (s *session) readInvocation(request *mcp.CallToolRequest) (*invocation, error) {
-	name, arguments, err := readCall(request.Params.Arguments)
-	if err != nil {
-		return nil, err
-	}
+func (s *session) readInvocation(request *mcp.CallToolRequest, name string, arguments json.RawMessage) (
+	*invocation, error,
+) {
+	var err error
 	in := &invocation{request: request, name: name, arguments: arguments}
 	if in.fits, err = fits(request.Params.Name, name, arguments); err != nil {
 		return nil, err

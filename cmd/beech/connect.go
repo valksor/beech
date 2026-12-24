@@ -41,6 +41,7 @@ func runConnect(ctx context.Context, args []string) error {
 	folder := flags.String("profile", "", "")
 	role := flags.String("role", "", "")
 	runTool := flags.Bool("run-tool", false, "")
+	tools := config.ToolsFlag(flags)
 	fromHost := flags.Bool("mcp-from-host", false, "")
 	values, err := parseWant(flags, args, 1)
 	if err != nil {
@@ -59,15 +60,16 @@ func runConnect(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	profile.RunTool, profile.MCPFromHost = *runTool, *fromHost
+	profile.RunTool, profile.Tools, profile.MCPFromHost = *runTool, *tools, *fromHost
 	info, err := os.Stat(profile.Directory)
 	switch {
 	case err != nil:
 		return fmt.Errorf("the profile folder: %w", err)
 	case !info.IsDir():
 		return fmt.Errorf("the profile %q is not a folder", profile.Directory)
-	case profile.MCPFromHost && (givenRole != nil || profile.RunTool):
-		return errors.New("--mcp-from-host cannot be used with --role or --run-tool, because the host makes the entry")
+	case profile.MCPFromHost && (givenRole != nil || profile.RunTool || profile.Tools != ""):
+		return errors.New("--mcp-from-host cannot be used with --role, --run-tool or --tools direct, " +
+			"because the host makes the entry")
 	}
 	if givenRole != nil {
 		if *givenRole == "" {
