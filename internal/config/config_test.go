@@ -250,3 +250,32 @@ func TestProfilesThatDiffer(t *testing.T) {
 		t.Errorf("%v", seen)
 	}
 }
+
+// "file" is the only store that a person can set, and a change of a rule keeps it.
+func TestSecretStore(t *testing.T) {
+	home, dir := open(t)
+	for _, value := range []string{"", "file"} {
+		if err := (Config{Version: 1, SecretStore: value}).Validate(); err != nil {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+	for _, value := range []string{"keychain", "File", "plain"} {
+		if err := (Config{Version: 1, SecretStore: value}).Validate(); err == nil {
+			t.Errorf("%q must be refused", value)
+		}
+	}
+	if err := Write(context.Background(), home, nil, Config{Version: 1, SecretStore: "file"}); err != nil {
+		t.Fatal(err)
+	}
+	read, before, err := Read(dir)
+	if err != nil || read.SecretStore != "file" {
+		t.Fatalf("%v %+v", err, read)
+	}
+	next := read.Without(func(Ref) bool { return true })
+	if err := Write(context.Background(), home, before, next); err != nil {
+		t.Fatal(err)
+	}
+	if read, _, err = Read(dir); err != nil || read.SecretStore != "file" {
+		t.Errorf("%v %+v", err, read)
+	}
+}

@@ -2,6 +2,7 @@
 package launch
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -107,13 +108,22 @@ type Command struct {
 }
 
 // Prepare builds the start of a command, if the caller may run programs of the package. client is its environment.
-func Prepare(view catalog.View, name string, command, client []string) (Command, error) {
+// A program of the package also gets the values that are stored for its scripts.
+func Prepare(ctx context.Context, view catalog.View, name string, command, client []string) (Command, error) {
 	if len(command) == 0 || command[0] == "" {
 		return Command{}, errors.New("the command is empty")
 	}
 	pkg, err := view.Package(name)
 	if err != nil {
 		return Command{}, err
+	}
+	checked, values, err := scriptValues(ctx, view.Home, pkg, command)
+	if err != nil {
+		return Command{}, err
+	}
+	if len(values) > 0 {
+		// The values go only to what was checked, and it looks programs up where the project cannot put one.
+		command, client = checked, trustedPath(client, view.Directory, view.MainDirectory)
 	}
 	project := claudeProject{Directory: view.Directory, Rules: slices.Sorted(slices.Values(view.Rules))}
 	identity, err := json.Marshal(project, json.Deterministic(true))
@@ -132,6 +142,7 @@ func Prepare(view catalog.View, name string, command, client []string) (Command,
 	if result.Env, err = Environment(client, paths); err != nil {
 		return Command{}, err
 	}
+	result.Env = withValues(result.Env, values)
 	if !strings.Contains(command[0], "/") {
 		for _, entry := range result.Env {
 			if path, ok := strings.CutPrefix(entry, "PATH="); ok {

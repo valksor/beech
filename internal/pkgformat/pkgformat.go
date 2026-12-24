@@ -24,9 +24,10 @@ const (
 
 // The layouts of a package. Claude is empty, so that a stored snapshot does not change.
 const (
-	layoutClaude       = ""
-	layoutCodex        = "codex"
-	layoutAgentPlugins = "agent-plugins"
+	layoutClaude = ""
+	layoutCodex  = "codex"
+	// LayoutAgentPlugins is the layout of the Agent Plugins format.
+	LayoutAgentPlugins = "agent-plugins"
 )
 
 // Marketplace is what one marketplace.json and its packages declare.

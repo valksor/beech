@@ -68,7 +68,7 @@ func installedPackages(home store.Store, sources map[string]store.Source, proble
 			continue
 		}
 		for _, pkg := range snapshot.Marketplace.Packages {
-			packages[pkg.Name+"@"+market] = installed{market, snapshot.Dir, pkg}
+			packages[pkg.Name+"@"+market] = installed{market, snapshot.Dir, pkg, sources[market].Address}
 		}
 	}
 	return packages

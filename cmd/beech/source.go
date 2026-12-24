@@ -166,6 +166,7 @@ func addSource(ctx context.Context, address, ref string) (err error) {
 	if err := recordRuntimes(ctx, home, found); err != nil {
 		return fmt.Errorf("the marketplace is added, but its runtimes are not recorded: %w", err)
 	}
+	printMissing(os.Stdout, home, name)
 	return nil
 }
 

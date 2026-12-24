@@ -72,6 +72,7 @@ func updateSource(ctx context.Context, name string) (err error) {
 	if err := recordRuntimes(ctx, home, found); err != nil {
 		return fmt.Errorf("the marketplace is updated, but its runtimes are not recorded: %w", err)
 	}
+	printMissing(os.Stdout, home, name)
 	return nil
 }
 

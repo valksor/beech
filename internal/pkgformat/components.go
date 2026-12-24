@@ -26,7 +26,7 @@ func (r *reader) readFile(file string) (object, bool) {
 // declared ones all count. In the others a declaration replaces the default file.
 func (r *reader) hooks() error {
 	// The root file of the Agent Plugins format has its own rules, so it is never read as a file of Claude Code.
-	portable := r.pkg.Layout == layoutAgentPlugins && r.spec != version10
+	portable := r.pkg.Layout == LayoutAgentPlugins && r.spec != version10
 	read := map[string]bool{rootHooksFile: portable}
 	fromFile := func(file string) {
 		if read[file] {
@@ -104,7 +104,7 @@ func (r *reader) events(file string, raw jsontext.Value) {
 
 // servers adds the MCP and LSP servers. A later declaration of a name replaces an earlier one.
 func (r *reader) servers() error {
-	if r.pkg.Layout == layoutAgentPlugins {
+	if r.pkg.Layout == LayoutAgentPlugins {
 		r.portableServers()
 	} else {
 		r.serverKind("mcpServers", claudeServersFile, "mcpServers")

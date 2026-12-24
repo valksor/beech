@@ -13,6 +13,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/secrets"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -46,6 +47,11 @@ func removeSource(ctx context.Context, name string) error {
 		line(os.Stdout, "problem: %v", err)
 	}
 	printData(os.Stdout, data)
+	values, err := goneValues(home, sources, name, "")
+	if err != nil {
+		line(os.Stdout, "problem: its stored values cannot be listed, and they stay: %v", err)
+	}
+	printValues(os.Stdout, values)
 	for _, mention := range configured(os.Stdout, home).Mentions(func(ref config.Ref) bool { return ref.Marketplace == name }) {
 		line(os.Stdout, "  %s names %s", mention.Where(), strings.Join(mention.Refs, ", "))
 	}
@@ -67,16 +73,36 @@ func removeSource(ctx context.Context, name string) error {
 		}
 	}
 	line(os.Stdout, "The rules and roles stay. They apply again if a marketplace with the name %s is added.", name)
-	if err := confirm(ctx, "Type yes to remove the marketplace, its snapshots and its data: "); err != nil {
+	question := "Type yes to remove the marketplace, its snapshots and its data: "
+	if len(values) > 0 {
+		question = "Type yes to remove the marketplace, its snapshots, its data and its stored values: "
+	}
+	if err := confirm(ctx, question); err != nil {
 		return err
 	}
 	err = home.RemoveSource(ctx, name, source)
+	err = errors.Join(err, dropValues(ctx, home, name, values))
 	// Also after a failure, because it removes only what state.json does not name.
 	cleanup(ctx, home)
 	if err != nil {
 		return err
 	}
 	line(os.Stdout, "Removed the marketplace %s.", name)
+	return nil
+}
+
+// dropValues removes the values of a marketplace that is gone, also when a later step of its removal failed.
+func dropValues(ctx context.Context, home store.Store, name string, values []secrets.Entry) error {
+	left, err := home.Sources()
+	if err != nil {
+		return err
+	}
+	if _, kept := left[name]; kept {
+		return nil
+	}
+	if err := removeValues(ctx, home, values); err != nil {
+		return fmt.Errorf("the marketplace is removed, but its stored values are not: %w", err)
+	}
 	return nil
 }
 
@@ -121,11 +147,19 @@ func removePackage(ctx context.Context, key string) error {
 		line(os.Stdout, "problem: %v", err)
 	}
 	data = slices.DeleteFunc(data, func(folder store.DataFolder) bool { return folder.Package != ref.Package })
-	if len(mentions)+len(data) == 0 {
+	sources, err := home.Sources()
+	if err != nil {
+		return err
+	}
+	values, err := goneValues(home, sources, ref.Marketplace, ref.Package)
+	if err != nil {
+		line(os.Stdout, "problem: its stored values cannot be listed, and they stay: %v", err)
+	}
+	if len(mentions)+len(data)+len(values) == 0 {
 		if !installed {
-			return fmt.Errorf("no package %q is installed, and no rule, role or data folder has it", key)
+			return fmt.Errorf("no package %q is installed, and no rule, role, data folder or stored value has it", key)
 		}
-		line(os.Stdout, "No rule, role or data folder has %s: there is nothing to remove.", key)
+		line(os.Stdout, "No rule, role, data folder or stored value has %s: there is nothing to remove.", key)
 		return nil
 	}
 	// The check is on the new rules: an "off" of this package goes with it.
@@ -143,10 +177,15 @@ func removePackage(ctx context.Context, key string) error {
 		line(os.Stdout, "  %s loses %s", mention.Where(), strings.Join(mention.Refs, ", "))
 	}
 	printData(os.Stdout, data)
+	printValues(os.Stdout, values)
 	if installed {
 		line(os.Stdout, "The package stays in the snapshot, because a source updates as a whole.")
 	}
-	if err := confirm(ctx, "Type yes to remove it from the rules and roles, and to remove its data: "); err != nil {
+	question := "Type yes to remove it from the rules and roles, and to remove its data: "
+	if len(values) > 0 {
+		question = "Type yes to remove it from the rules and roles, and to remove its data and stored values: "
+	}
+	if err := confirm(ctx, question); err != nil {
 		return err
 	}
 	if len(mentions) > 0 {
@@ -161,6 +200,9 @@ func removePackage(ctx context.Context, key string) error {
 	cleanup(ctx, home)
 	if removal != nil {
 		return fmt.Errorf("the rules and roles are changed, but the data is not removed: %w", removal)
+	}
+	if err := removeValues(ctx, home, values); err != nil {
+		return fmt.Errorf("the package is removed, but its stored values are not: %w", err)
 	}
 	line(os.Stdout, "Removed %s.", key)
 	return nil

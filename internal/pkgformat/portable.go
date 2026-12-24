@@ -424,9 +424,13 @@ func checkEnv(raw jsontext.Value) error {
 	return err
 }
 
-// checkURL does not repeat the address in its reason, because an address can hold a password.
 func checkURL(raw jsontext.Value) error {
 	value, _ := text(raw)
+	return CheckURL(value)
+}
+
+// CheckURL accepts the address of a server. Its reason does not repeat it, because an address can hold a password.
+func CheckURL(value string) error {
 	address, err := url.Parse(value)
 	if err == nil && address.User == nil && !strings.Contains(value, "#") {
 		host := address.Hostname()

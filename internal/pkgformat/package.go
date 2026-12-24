@@ -54,7 +54,7 @@ func readPackage(fsys fs.FS, market string, entry object, pkg *Package) error {
 	if err != nil {
 		return err
 	}
-	if pkg.Layout == layoutAgentPlugins {
+	if pkg.Layout == LayoutAgentPlugins {
 		others, err = r.portable(manifest.data, entry, market, others)
 	} else {
 		if manifest.file != "" {
@@ -107,7 +107,7 @@ func (r *reader) manifest() (chosen source, others []string, err error) {
 	}
 	switch chosen.file {
 	case portableFile:
-		r.pkg.Layout = layoutAgentPlugins
+		r.pkg.Layout = LayoutAgentPlugins
 	case codexManifest:
 		r.pkg.Layout = layoutCodex
 	}
@@ -203,7 +203,7 @@ func (r *reader) unknownKeys() {
 		isEntry := from.file == ""
 		for _, key := range sortedKeys(from.data) {
 			switch {
-			case isEntry && r.pkg.Layout == layoutAgentPlugins && isComponentKey(key):
+			case isEntry && r.pkg.Layout == LayoutAgentPlugins && isComponentKey(key):
 				r.add(Component{Kind: "ignored-key", Name: key, Declaration: compact(from.data[key])})
 			case slices.Contains([]string{"name", "version", "description", "author", "license", "dependencies",
 				"skills", "commands", "agents"}, key):

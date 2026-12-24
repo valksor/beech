@@ -67,7 +67,7 @@ func Run(ctx, ending context.Context, view catalog.View, client []string, call C
 		return nil, err
 	}
 	client = trustedPath(client, view.Directory, view.MainDirectory)
-	prepared, err := Prepare(view, call.Package, command, client)
+	prepared, err := Prepare(ctx, view, call.Package, command, client)
 	if err != nil {
 		return nil, err
 	}

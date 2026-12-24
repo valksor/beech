@@ -85,7 +85,7 @@ func TestSameItemsInEachLayout(t *testing.T) {
 			"plugins/seeds/.codex-plugin/plugin.json": `{"name":"seeds","description":"Sow, grow and harvest",` +
 				`"dependencies":["tools"]}`,
 		},
-		layoutAgentPlugins: {
+		LayoutAgentPlugins: {
 			// The format has no dependencies, so the marketplace entry gives them.
 			codexMarketplaceFile:        strings.Replace(market, "%s", `,"dependencies":["tools"]`, 1),
 			"plugins/tools/plugin.json": `{` + schema11 + `,"name":"tools",` + tools + `}`,
@@ -202,7 +202,7 @@ func TestWhichFileCounts(t *testing.T) {
 		"all": {map[string]string{manifestFile: claude, portableFile: portable11, codexManifest: codex},
 			layoutClaude, []string{portableFile, codexManifest}},
 		"portable and codex": {map[string]string{portableFile: portable11, codexManifest: `{"hooks":[]}`},
-			layoutAgentPlugins, nil},
+			LayoutAgentPlugins, nil},
 		"codex": {map[string]string{codexManifest: codex}, layoutCodex, nil},
 		"no schema and codex": {map[string]string{portableFile: bare, codexManifest: codex},
 			layoutCodex, []string{portableFile}},
@@ -217,7 +217,7 @@ func TestWhichFileCounts(t *testing.T) {
 		"codex, hooks named": {map[string]string{codexManifest: `{"hooks":"./hooks.json"}`, rootHooksFile: oneHook},
 			layoutCodex, nil},
 		"servers of Claude": {map[string]string{portableFile: portable11, ".mcp.json": `{}`},
-			layoutAgentPlugins, []string{".mcp.json"}},
+			LayoutAgentPlugins, []string{".mcp.json"}},
 	} {
 		pkg := one(t, test.files)
 		var unread []string

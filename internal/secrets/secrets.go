@@ -1,0 +1,276 @@
+// Package secrets keeps the values that a person stored for packages, in credentials.json of the Beech home.
+// No error of this package has a value in it.
+package secrets
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/valksor/beech/internal/store"
+)
+
+const (
+	fileName = "credentials.json"
+	version  = 1
+)
+
+// Binding is who gets a value. Nothing else gets it.
+type Binding struct {
+	// Source is the address of the source of the package.
+	Source  string `json:"source"`
+	Package string `json:"package"`
+	// Server is empty for the scripts of the package, and Origin too, as for a stdio server.
+	Server   string `json:"server,omitempty"`
+	Origin   string `json:"origin,omitempty"`
+	Variable string `json:"variable"`
+}
+
+// Entry is one stored value. It has Value in the plain file store, and Sealed with the keychain.
+type Entry struct {
+	Binding
+	Set time.Time `json:"set"`
+	// Expires is a date, or empty.
+	Expires string  `json:"expires,omitempty"`
+	Value   *string `json:"value,omitzero"`
+	Sealed  []byte  `json:"sealed,omitempty"`
+}
+
+// Expired reports whether the date of the entry is over.
+func (e Entry) Expired() bool { return e.Expires != "" && time.Now().Format(time.DateOnly) > e.Expires }
+
+type content struct {
+	Version int     `json:"version"`
+	Values  []Entry `json:"values"`
+}
+
+// Store is the stored values of one home folder.
+type Store struct {
+	home  store.Store
+	plain bool
+}
+
+// Open takes "secret_store" of config.json. Only macOS has a keychain.
+func Open(home store.Store, setting string) Store {
+	return Store{home, setting == "file" || runtime.GOOS != "darwin"}
+}
+
+// Plain reports whether the values are plain in the file, and not encrypted with a key of the keychain.
+func (s Store) Plain() bool { return s.plain }
+
+func (s Store) file() string { return filepath.Join(s.home.Dir(), fileName) }
+
+// Entries reads the file. It needs no key.
+func (s Store) Entries() ([]Entry, error) {
+	file := s.file()
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the stored values: %w", err)
+	}
+	var read content
+	if err := store.DecodeJSON(file, data, &read); err != nil {
+		// The message of the decoder can quote the file, which holds values, so only the place is kept.
+		var syntax *jsontext.SyntacticError
+		var semantic *json.SemanticError
+		var offset int64
+		switch {
+		case errors.As(err, &syntax):
+			offset = syntax.ByteOffset
+		case errors.As(err, &semantic):
+			offset = semantic.ByteOffset
+		}
+		return nil, fmt.Errorf("%s: not a valid file of stored values, near byte %d", file, offset)
+	}
+	if read.Version != version {
+		return nil, fmt.Errorf("%s: \"version\" is %d, and this Beech reads %d", file, read.Version, version)
+	}
+	seen := map[Binding]bool{}
+	for i, entry := range read.Values {
+		if entry.Source == "" || entry.Package == "" || CheckName(entry.Variable) != nil ||
+			(entry.Value == nil) == (entry.Sealed == nil) || seen[entry.Binding] {
+			return nil, fmt.Errorf("%s: entry %d is incomplete, has a refused name, or is there twice", file, i)
+		}
+		seen[entry.Binding] = true
+	}
+	return read.Values, nil
+}
+
+// Mismatch says why the entries do not fit the store that is set.
+func (s Store) Mismatch(entries []Entry) error {
+	for _, entry := range entries {
+		switch {
+		case s.plain && entry.Value == nil:
+			return fmt.Errorf("%s holds encrypted values, and the store is the plain file. "+
+				"Remove each value with \"beech secret remove\", and set it again", s.file())
+		case !s.plain && entry.Value != nil:
+			return fmt.Errorf("%s holds plain values, and the store is the keychain. Remove each value with "+
+				"\"beech secret remove\" and set it again, or set \"secret_store\": \"file\" in config.json", s.file())
+		}
+	}
+	return nil
+}
+
+// reserved are names that change how a program starts, or that Beech or a client sets.
+var reserved = []string{"CLAUDE_", "PLUGIN_", "BEECH_", "LD_", "DYLD_"}
+
+// CheckName refuses a name that no value can be stored for.
+func CheckName(name string) error {
+	if name == "" || strings.ContainsFunc(name, func(c rune) bool { return c == '=' || unicode.IsControl(c) }) {
+		return fmt.Errorf("%q is not a variable name", name)
+	}
+	if name == "PATH" || name == "HOME" ||
+		slices.ContainsFunc(reserved, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+		return fmt.Errorf("no value can be stored for %q: the names PATH, HOME and those that start with %s "+
+			"are refused", name, strings.Join(reserved, ", "))
+	}
+	return nil
+}
+
+// Set stores a value, and replaces the one of the same binding. A new key is made only here.
+func (s Store) Set(ctx context.Context, binding Binding, value, expires string) (err error) {
+	if err := CheckName(binding.Variable); err != nil {
+		return err
+	}
+	unlock, err := s.home.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	entries, err := s.Entries()
+	if err != nil {
+		return err
+	}
+	if err := s.Mismatch(entries); err != nil {
+		return err
+	}
+	entry := Entry{Binding: binding, Set: time.Now().UTC().Truncate(time.Second), Expires: expires}
+	if s.plain {
+		entry.Value = &value
+	} else {
+		key, err := s.readKey(ctx)
+		// A new key cannot open what an old one sealed.
+		if errors.Is(err, errNoKey) && len(entries) == 0 {
+			key, err = s.makeKey(ctx)
+		}
+		if err != nil {
+			return err
+		}
+		if entry.Sealed, err = seal(key, binding, value); err != nil {
+			return err
+		}
+	}
+	if i := slices.IndexFunc(entries, func(e Entry) bool { return e.Binding == binding }); i >= 0 {
+		entries[i] = entry
+	} else {
+		entries = append(entries, entry)
+	}
+	return store.WriteJSON(s.file(), content{version, entries})
+}
+
+// Remove deletes each value whose binding fits. It needs no key, so it also works for a wrong store.
+func (s Store) Remove(ctx context.Context, fits func(Binding) bool) (err error) {
+	unlock, err := s.home.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	entries, err := s.Entries()
+	if err != nil {
+		return err
+	}
+	count := len(entries)
+	entries = slices.DeleteFunc(entries, func(e Entry) bool { return fits(e.Binding) })
+	if len(entries) == count {
+		return nil
+	}
+	return store.WriteJSON(s.file(), content{version, entries})
+}
+
+// Values are the values by variable for one source, package, server and origin. The variable of "of" is not
+// used. Without a stored value the keychain is not touched.
+func (s Store) Values(ctx context.Context, of Binding) (map[string]string, error) {
+	entries, err := s.Entries()
+	if err != nil {
+		return nil, err
+	}
+	entries = slices.DeleteFunc(entries, func(e Entry) bool {
+		of.Variable = e.Variable
+		return e.Binding != of
+	})
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	if err := s.Mismatch(entries); err != nil {
+		return nil, err
+	}
+	var key []byte
+	if !s.plain {
+		if key, err = s.readKey(ctx); err != nil {
+			return nil, err
+		}
+	}
+	values := map[string]string{}
+	for _, entry := range entries {
+		if s.plain {
+			values[entry.Variable] = *entry.Value
+		} else if values[entry.Variable], err = open(key, entry); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
+}
+
+// sealer encrypts with AES-256-GCM. The binding is the additional data, so an entry cannot move to another one.
+func sealer(key []byte, binding Binding) (cipher.AEAD, []byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("use the key of the stored values: %w", err)
+	}
+	gcm, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, nil, fmt.Errorf("use the key of the stored values: %w", err)
+	}
+	data, err := json.Marshal(binding, json.Deterministic(true))
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode the binding of %q: %w", binding.Variable, err)
+	}
+	return gcm, data, nil
+}
+
+func seal(key []byte, binding Binding, value string) ([]byte, error) {
+	gcm, data, err := sealer(key, binding)
+	if err != nil {
+		return nil, err
+	}
+	return gcm.Seal(nil, nil, []byte(value), data), nil
+}
+
+func open(key []byte, entry Entry) (string, error) {
+	gcm, data, err := sealer(key, entry.Binding)
+	if err != nil {
+		return "", err
+	}
+	value, err := gcm.Open(nil, nil, entry.Sealed, data)
+	if err != nil {
+		return "", fmt.Errorf("the stored value of %q cannot be decrypted, because the entry was changed or moved, or "+
+			"the key is another one. Remove it with \"beech secret remove\", and set it again: %w", entry.Variable, err)
+	}
+	return string(value), nil
+}

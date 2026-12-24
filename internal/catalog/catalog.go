@@ -78,6 +78,8 @@ type View struct {
 type installed struct {
 	market, dir string
 	pkg         pkgformat.Package
+	// source is the address of the marketplace.
+	source string
 }
 
 type resolution struct {

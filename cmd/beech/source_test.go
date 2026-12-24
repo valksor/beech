@@ -76,6 +76,30 @@ func inTerminal(t *testing.T, answer string, args ...string) (string, error) {
 // answering gives one answer to each question, in order.
 func answering(t *testing.T, answers []string, args ...string) (string, error) {
 	t.Helper()
+	talk := startTalk(t, args...)
+	for _, answer := range answers {
+		if !talk.await("Type yes") {
+			break
+		}
+		talk.send(answer)
+	}
+	return talk.end()
+}
+
+// talk is beech in a terminal, while it runs.
+type talk struct {
+	t       *testing.T
+	master  *os.File
+	shown   screen
+	copied  chan struct{}
+	ended   chan error
+	read    int
+	over    bool
+	failure error
+}
+
+func startTalk(t *testing.T, args ...string) *talk {
+	t.Helper()
 	master, slave := openPTY(t)
 	run := command(t, args...)
 	run.Stdin, run.Stdout, run.Stderr = slave, slave, slave
@@ -85,35 +109,63 @@ func answering(t *testing.T, answers []string, args ...string) (string, error) {
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var shown screen
-	copied := make(chan struct{})
+	c := &talk{t: t, master: master, copied: make(chan struct{}), ended: make(chan error, 1)}
 	go func() {
-		_, _ = io.Copy(&shown, master) // reason: the read ends with an error when the program is gone
-		close(copied)
+		_, _ = io.Copy(&c.shown, master) // reason: the read ends with an error when the program is gone
+		close(c.copied)
 	}()
-	ended := make(chan error, 1)
-	go func() { ended <- run.Wait() }()
+	go func() { c.ended <- run.Wait() }()
+	t.Cleanup(func() {
+		_ = run.Process.Kill() // reason: it has mostly ended
+	})
+	return c
+}
 
+// await waits for a text after the last one that it waited for. It is false when beech ended without it.
+func (c *talk) await(text string) bool {
+	c.t.Helper()
 	deadline := time.After(time.Minute)
-	for given := 0; ; {
-		select {
-		case err := <-ended:
-			<-copied
-			if closeErr := master.Close(); closeErr != nil {
-				t.Fatal(closeErr)
-			}
-			return shown.String(), err
-		case <-deadline:
-			t.Fatalf("no end: %s", shown.String())
-		case <-time.After(20 * time.Millisecond):
+	for {
+		if i := strings.Index(c.shown.String()[c.read:], text); i >= 0 {
+			c.read += i + len(text)
+			return true
 		}
-		if given < len(answers) && strings.Count(shown.String(), "Type yes") > given {
-			if _, err := io.WriteString(master, answers[given]); err != nil {
-				t.Fatal(err)
-			}
-			given++
+		if c.over {
+			return false
+		}
+		select {
+		case c.failure = <-c.ended:
+			<-c.copied
+			c.over = true
+		case <-deadline:
+			c.t.Fatalf("no %q: %s", text, c.shown.String())
+		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+func (c *talk) send(text string) {
+	c.t.Helper()
+	if _, err := io.WriteString(c.master, text); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// end waits for the end, and returns what the terminal showed.
+func (c *talk) end() (string, error) {
+	c.t.Helper()
+	if !c.over {
+		select {
+		case c.failure = <-c.ended:
+			<-c.copied
+		case <-time.After(time.Minute):
+			c.t.Fatalf("no end: %s", c.shown.String())
+		}
+	}
+	if err := c.master.Close(); err != nil {
+		c.t.Fatal(err)
+	}
+	return c.shown.String(), c.failure
 }
 
 func TestAddNeedsATerminal(t *testing.T) {

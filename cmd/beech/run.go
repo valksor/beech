@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,7 +15,7 @@ import (
 )
 
 // runProgram ends only with an error: on success the program replaces this process.
-func runProgram(args []string) error {
+func runProgram(ctx context.Context, args []string) error {
 	split := slices.Index(args, "--")
 	if split < 0 || split+1 == len(args) {
 		return errors.New("run needs a package, then \"--\" and a command\n" + usage)
@@ -46,7 +47,7 @@ func runProgram(args []string) error {
 		caller.Dir, caller.DirErr = filepath.Abs(*givenProject)
 	}
 	view := catalog.Resolve(caller)
-	command, err := launch.Prepare(view, values[0], args[split+1:], os.Environ())
+	command, err := launch.Prepare(ctx, view, values[0], args[split+1:], os.Environ())
 	if err != nil {
 		for _, problem := range view.Problems {
 			err = errors.Join(err, errors.New(problem))

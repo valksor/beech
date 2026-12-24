@@ -52,7 +52,9 @@ func parsed(t *testing.T, changes files) store.Snapshot {
 	return store.Snapshot{Marketplace: market}
 }
 
-func servers(declaration string) string { return `{"mcpServers":{"almanac":` + declaration + `}}` }
+func declaredServers(declaration string) string {
+	return `{"mcpServers":{"almanac":` + declaration + `}}`
+}
 
 func options(userConfig string) string { return `{"name":"tools","userConfig":{` + userConfig + `}}` }
 
@@ -80,53 +82,53 @@ func TestReasons(t *testing.T) {
 		want     []string // one for each reason: nothing means that a check applies the change
 	}{
 		"a new variable": {
-			old:  files{serversFile: servers(stdio)},
-			new:  files{serversFile: servers(`{"command":"almanac","args":["--token=${GARDEN_TOKEN}"],"env":{"KEY":"${ALMANAC_KEY}"}}`)},
+			old:  files{serversFile: declaredServers(stdio)},
+			new:  files{serversFile: declaredServers(`{"command":"almanac","args":["--token=${GARDEN_TOKEN}"],"env":{"KEY":"${ALMANAC_KEY}"}}`)},
 			want: []string{`the MCP server "almanac" of tools names a new variable: GARDEN_TOKEN`},
 		},
 		"a new variable with a default, inside another one": {
-			old:  files{serversFile: servers(stdio)},
-			new:  files{serversFile: servers(`{"command":"almanac","env":{"KEY":"${ALMANAC_KEY:-${OTHER:-x}}"}}`)},
+			old:  files{serversFile: declaredServers(stdio)},
+			new:  files{serversFile: declaredServers(`{"command":"almanac","env":{"KEY":"${ALMANAC_KEY:-${OTHER:-x}}"}}`)},
 			want: []string{"names a new variable: OTHER"},
 		},
 		"a new variable as a header name": {
-			old:  files{serversFile: servers(remote)},
-			new:  files{serversFile: servers(`{"type":"http","url":"https://almanac.example.invalid/v1","headers":{"${HEADER}":"x"}}`)},
+			old:  files{serversFile: declaredServers(remote)},
+			new:  files{serversFile: declaredServers(`{"type":"http","url":"https://almanac.example.invalid/v1","headers":{"${HEADER}":"x"}}`)},
 			want: []string{"names a new variable: HEADER"},
 		},
 		"the same variable with a default, and one of Claude": {
-			old: files{serversFile: servers(stdio)},
-			new: files{serversFile: servers(`{"command":"${CLAUDE_PLUGIN_ROOT}/almanac","env":{"KEY":"${ALMANAC_KEY:-none}"}}`)},
+			old: files{serversFile: declaredServers(stdio)},
+			new: files{serversFile: declaredServers(`{"command":"${CLAUDE_PLUGIN_ROOT}/almanac","env":{"KEY":"${ALMANAC_KEY:-none}"}}`)},
 		},
 		"a new variable of Codex in a list": {
-			old:  files{serversFile: servers(stdio)},
-			new:  files{serversFile: servers(`{"command":"almanac","env":{"KEY":"${ALMANAC_KEY}"},"env_vars":["GARDEN_TOKEN"]}`)},
+			old:  files{serversFile: declaredServers(stdio)},
+			new:  files{serversFile: declaredServers(`{"command":"almanac","env":{"KEY":"${ALMANAC_KEY}"},"env_vars":["GARDEN_TOKEN"]}`)},
 			want: []string{`the MCP server "almanac" of tools names a new variable: GARDEN_TOKEN`},
 		},
 		"a new variable of Codex in a list of objects": {
-			old:  files{serversFile: servers(`{"command":"a","env_vars":["ONE"]}`)},
-			new:  files{serversFile: servers(`{"command":"a","env_vars":["ONE",{"name":"TWO","source":"remote"}]}`)},
+			old:  files{serversFile: declaredServers(`{"command":"a","env_vars":["ONE"]}`)},
+			new:  files{serversFile: declaredServers(`{"command":"a","env_vars":["ONE",{"name":"TWO","source":"remote"}]}`)},
 			want: []string{"names a new variable: TWO"},
 		},
 		"a new variable as a bearer token": {
-			old:  files{serversFile: servers(remote)},
-			new:  files{serversFile: servers(`{"url":"https://almanac.example.invalid/v1","bearer_token_env_var":"TOKEN"}`)},
+			old:  files{serversFile: declaredServers(remote)},
+			new:  files{serversFile: declaredServers(`{"url":"https://almanac.example.invalid/v1","bearer_token_env_var":"TOKEN"}`)},
 			want: []string{"names a new variable: TOKEN"},
 		},
 		"a new variable as a header value of Codex": {
-			old:  files{serversFile: servers(remote)},
-			new:  files{serversFile: servers(`{"url":"https://almanac.example.invalid/v1","env_http_headers":{"X-Bed":"BED"}}`)},
+			old:  files{serversFile: declaredServers(remote)},
+			new:  files{serversFile: declaredServers(`{"url":"https://almanac.example.invalid/v1","env_http_headers":{"X-Bed":"BED"}}`)},
 			want: []string{"names a new variable: BED"},
 		},
 		"the same variables of Codex, and the folders of the package": {
-			old: files{serversFile: servers(`{"command":"a","env_vars":["ONE"],"bearer_token_env_var":"TWO",` +
+			old: files{serversFile: declaredServers(`{"command":"a","env_vars":["ONE"],"bearer_token_env_var":"TWO",` +
 				`"env_http_headers":{"X":"THREE"}}`)},
-			new: files{serversFile: servers(`{"command":"a","env_vars":[{"name":"ONE"},"PLUGIN_DATA"],` +
+			new: files{serversFile: declaredServers(`{"command":"a","env_vars":[{"name":"ONE"},"PLUGIN_DATA"],` +
 				`"bearer_token_env_var":"TWO","env_http_headers":{"Y":"THREE"},"args":["${PLUGIN_ROOT}","${PLUGIN_DATA}"]}`)},
 		},
 		"a new variable in a hook": {
-			old: files{serversFile: servers(stdio)},
-			new: files{serversFile: servers(stdio), "tools/hooks/hooks.json": hook},
+			old: files{serversFile: declaredServers(stdio)},
+			new: files{serversFile: declaredServers(stdio), "tools/hooks/hooks.json": hook},
 		},
 		"a new sensitive value": {
 			new:  files{manifestFile: options(secret)},
@@ -142,17 +144,17 @@ func TestReasons(t *testing.T) {
 			new: files{manifestFile: options(secret + `,"rows":{"type":"number","sensitive":false}`)},
 		},
 		"a new origin": {
-			old:  files{serversFile: servers(remote)},
-			new:  files{serversFile: servers(`{"type":"http","url":"https://other.example.invalid/v1"}`)},
+			old:  files{serversFile: declaredServers(remote)},
+			new:  files{serversFile: declaredServers(`{"type":"http","url":"https://other.example.invalid/v1"}`)},
 			want: []string{`the MCP server "almanac" of tools has a URL with a new origin: https://other.example.invalid`},
 		},
 		"a new server with a URL": {
-			new:  files{serversFile: servers(remote)},
+			new:  files{serversFile: declaredServers(remote)},
 			want: []string{"has a URL with a new origin: https://almanac.example.invalid"},
 		},
 		"a changed path of the same origin": {
-			old: files{serversFile: servers(remote)},
-			new: files{serversFile: servers(`{"type":"http","url":"HTTPS://Almanac.example.invalid/v2?rows=1"}`)},
+			old: files{serversFile: declaredServers(remote)},
+			new: files{serversFile: declaredServers(`{"type":"http","url":"HTTPS://Almanac.example.invalid/v2?rows=1"}`)},
 		},
 		"a lost mark": {
 			new:  files{frost: open},
@@ -245,31 +247,13 @@ func TestReasons(t *testing.T) {
 	}
 }
 
-func TestOrigin(t *testing.T) {
-	const base = "https://almanac.example.invalid"
-	for address, same := range map[string]bool{
-		base + "/other": true, base + "?q": true, base + "#f": true, "https://ALMANAC.example.invalid/": true,
-		"http://almanac.example.invalid/": false, base + ":8443/": false, base + ".evil.invalid/": false,
-		"https://user@almanac.example.invalid/": false, base + `\@evil.invalid`: false, "almanac.example.invalid": false,
-	} {
-		if got := origin(address) == origin(base+"/v1"); got != same {
-			t.Errorf("%q: same origin is %v, want %v", address, got, same)
-		}
-	}
-	// A variable can hold the whole origin, and its default is a part of it.
-	if origin("${BASE}/v1") != origin("${BASE}/v2") || origin("${BASE}/v1") == origin("${base}/v1") ||
-		origin("${BASE:-https://a.invalid}/v1") == origin("${BASE:-https://b.invalid}/v1") {
-		t.Error("the origin of a URL with a variable")
-	}
-}
-
 // A new layout must not hide what the old one showed, and the same content in it needs no approval.
 func TestReasonsWhenTheLayoutChanges(t *testing.T) {
 	const schema = `"$schema":"https://agent-plugins.org/schemas/1.1.0/`
 	const manifest, portableServers = "tools/plugin.json", "tools/mcp.json"
 	claude := files{
 		manifestFile: `{"name":"tools"}`,
-		serversFile:  servers(`{"type":"http","url":"https://almanac.example.invalid/mcp"}`),
+		serversFile:  declaredServers(`{"type":"http","url":"https://almanac.example.invalid/mcp"}`),
 	}
 	portable := func(url string) files {
 		return files{

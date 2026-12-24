@@ -31,6 +31,8 @@ type Config struct {
 	Runtimes map[string]Runtime `json:"runtimes,omitzero"`
 	// Profiles are the client profiles that were connected.
 	Profiles []Profile `json:"profiles,omitzero"`
+	// SecretStore is "file" for plain values in credentials.json, also on a system with a keychain.
+	SecretStore string `json:"secret_store,omitzero"`
 }
 
 // Rule turns packages and items on in a directory tree, or everywhere.
@@ -81,6 +83,9 @@ func ParseRef(text string) (Ref, error) {
 func (c Config) Validate() error {
 	if c.Version != version {
 		return fmt.Errorf("\"version\" is %d, and this Beech reads %d", c.Version, version)
+	}
+	if c.SecretStore != "" && c.SecretStore != "file" {
+		return fmt.Errorf("\"secret_store\": %q is not \"file\"", c.SecretStore)
 	}
 	seen := map[string]bool{}
 	for i, rule := range c.Rules {

@@ -36,6 +36,12 @@ const usage = `usage:
                                               remove a package from the rules and roles, and its data
   beech run [--role <name>] [--project <directory>] <package> -- <command> [<argument>...]
                                               a program with the environment of a package
+  beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
+  beech secret set <package> --scripts <VARIABLE> [--expires <YYYY-MM-DD>]
+                                              store a value for a server, or for the programs of a package
+  beech secret list [--json]                  the stored and the missing values, without the values
+  beech secret remove <package>:<server> <VARIABLE>
+  beech secret remove <package> --scripts <VARIABLE>
   beech runtime list [--json]                 the runtimes, and their versions now
   beech runtime set <name> <path> [--minimum <version>]
   beech runtime remove <name>
@@ -79,7 +85,9 @@ func run(ctx context.Context, args []string) error {
 		case "show":
 			return runShow(args[1:])
 		case "run":
-			return runProgram(args[1:])
+			return runProgram(ctx, args[1:])
+		case "secret":
+			return runSecret(ctx, args[1:])
 		case "runtime":
 			return runRuntime(ctx, args[1:])
 		case "connect":

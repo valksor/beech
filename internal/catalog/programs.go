@@ -15,6 +15,8 @@ import (
 
 // Package is one package that the caller gets, with what its programs need.
 type Package struct {
+	// Name is the name without the marketplace, and Source the address that it came from.
+	Name, Source string
 	// Root is its copy on disk and Data its data folder.
 	Root, Data string
 	// Requires are the copies of the packages that it needs, also indirect ones.
@@ -43,7 +45,10 @@ func (v View) Package(name string) (Package, error) {
 		return Package{}, fmt.Errorf("%q fits more than one package: %s. Give the full name", name, strings.Join(keys, ", "))
 	}
 
-	result := Package{Root: found[keys[0]].Root, Data: found[keys[0]].Data}
+	result := Package{
+		Name: found[keys[0]].Package, Source: v.packages[keys[0]].source,
+		Root: found[keys[0]].Root, Data: found[keys[0]].Data,
+	}
 	seen := map[string]bool{keys[0]: true}
 	// The list grows while it is read, so it also holds the indirect dependencies.
 	for i := 0; i < len(keys); i++ {

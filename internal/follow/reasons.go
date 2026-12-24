@@ -13,6 +13,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -104,9 +105,9 @@ func serverReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
 	for _, name := range slices.Sorted(maps.Keys(newServers)) {
 		for _, found := range newServers[name] {
 			if found.URL != "" && !slices.ContainsFunc(oldServers[name], func(s server) bool {
-				return s.URL != "" && origin(s.URL) == origin(found.URL)
+				return s.URL != "" && servers.Origin(s.URL) == servers.Origin(found.URL)
 			}) {
-				add("the MCP server %q of %s has a URL with a new origin: %s", name, pkg.Name, origin(found.URL))
+				add("the MCP server %q of %s has a URL with a new origin: %s", name, pkg.Name, servers.Origin(found.URL))
 			}
 		}
 	}
@@ -180,23 +181,6 @@ func named(declaration jsontext.Value) []string {
 		}
 	}
 	return result
-}
-
-// origin is the scheme, host and port as they are written. A URL can hold variables, so it is not parsed,
-// and each other spelling counts as another origin.
-func origin(address string) string {
-	start := 0
-	if i := strings.Index(address, "://"); i >= 0 {
-		start = i + len("://")
-	}
-	if end := strings.IndexAny(address[start:], "/?#"); end >= 0 {
-		address = address[:start+end]
-	}
-	// The case of a variable name matters.
-	if !strings.Contains(address, "$") {
-		address = strings.ToLower(address)
-	}
-	return address
 }
 
 // markReasons looks for what an agent could start now and only a person could before.
