@@ -206,9 +206,6 @@ func runs(home store.Store, name string, definition servers.Definition) []string
 			lines = append(lines, "  and its headersHelper runs: "+definition.HeadersHelper)
 		}
 	}
-	if definition.Transport == servers.SSE {
-		lines = append(lines, "SSE is not supported yet, so Beech does not offer it.")
-	}
 	if len(definition.Unread) > 0 {
 		lines = append(lines, "Beech does not read these keys: "+strings.Join(definition.Unread, ", "))
 	}

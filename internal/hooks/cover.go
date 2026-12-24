@@ -39,6 +39,10 @@ func Cover(view catalog.View, reach Reach) (Send, []Gap) {
 		client = ClaudeCode
 	}
 	on := slices.DeleteFunc(view.Hooks(), func(h catalog.Hook) bool { return h.Reason != "" || h.Unsupported != "" })
+	// Claude Code runs the hooks of a project itself.
+	if reach.Client != ClaudeCode {
+		on = append(on, projectHooks(view)...)
+	}
 	requirements := view.Requirements()
 
 	send := Send{Events: []string{}, Tools: []string{}}

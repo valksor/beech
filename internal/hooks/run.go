@@ -72,15 +72,17 @@ func (r *runner) run(jobs []job) {
 // one is the answer of one run, also when the run failed.
 func (r *runner) one(j job) answer {
 	result, stderr, err := r.start(j)
+	refused := result.refused
 	if err == nil {
 		err = r.check(j, &result)
 	}
 	switch {
 	case err != nil:
-		return r.failed(j, err, stderr)
+		result = r.keepDeny(j, result, r.failed(j, err, stderr), err)
 	case !j.hook.Open:
-		return hide(r.event.name, result)
+		result = hide(r.event.name, result)
 	}
+	noteRefused(j, &result, refused)
 	return result
 }
 
@@ -130,6 +132,10 @@ func (r *runner) input(j job) ([]byte, error) {
 
 // prepare builds the start of the hook, and says where it starts.
 func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string, error) {
+	if h.project {
+		command, err := launch.PrepareProjectHook(r.project, r.request.Env, h.Command, h.Args)
+		return command, r.directory, startError(err)
+	}
 	pkg := h.view.ProgramPackage(h.Package)
 	// The sandbox of each directory of the event counts, so that neither can be used to get around it.
 	for _, view := range r.views {
@@ -139,11 +145,8 @@ func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string,
 		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
 		EnvFile: h.Event == "SessionStart" || h.Event == "CwdChanged",
 	})
-	switch {
-	case errors.Is(err, launch.ErrNotOnPath):
-		return launch.Command{}, "", errors.New("its program is not on PATH")
-	case err != nil:
-		return launch.Command{}, "", err
+	if err != nil {
+		return launch.Command{}, "", startError(err)
 	}
 	if h.Portable {
 		return command, pkg.Root, nil
@@ -151,8 +154,16 @@ func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string,
 	return command, r.directory, nil
 }
 
+// startError says why a hook cannot be prepared, without the name of the program that is not there.
+func startError(err error) error {
+	if errors.Is(err, launch.ErrNotOnPath) {
+		return errors.New("its program is not on PATH")
+	}
+	return err
+}
+
 // start runs the command of the hook and reads what it printed. stderr is the end of its standard error.
-func (r *runner) start(j job) (_ answer, stderr string, err error) {
+func (r *runner) start(j job) (result answer, stderr string, err error) {
 	h, name := j.hook, r.event.name
 	input, err := r.input(j)
 	if err != nil {
@@ -175,6 +186,8 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	defer cancel()
 	ran, err := launch.RunHook(ctx, r.ending, command, directory, string(input))
 	stderr = tail(ran.Stderr)
+	// Also a run that fails below says which hosts it could not reach.
+	defer func() { result.refused = ran.Refused }()
 	switch {
 	case ran.ExitCode >= 0:
 	case errors.Is(r.ending.Err(), context.DeadlineExceeded):
@@ -193,7 +206,6 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	if ran.Dropped > 0 {
 		return answer{}, stderr, errors.New("its output is over the limit of 1 MB")
 	}
-	var result answer
 	if h.Portable {
 		result, err = readPortable(name, ran.ExitCode, ran.Stdout)
 	} else {
@@ -203,7 +215,7 @@ func (r *runner) start(j job) (_ answer, stderr string, err error) {
 	if err == nil && !command.Decides() {
 		err = undecided(&result)
 	}
-	return result, stderr, err
+	return result, stderr, shellFailed(ran.NoHereDocument, err)
 }
 
 // tail is the end of a text.

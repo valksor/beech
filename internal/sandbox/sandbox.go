@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/valksor/beech/internal/config"
@@ -21,8 +22,11 @@ var Program = "/usr/bin/sandbox-exec"
 // A test replaces it.
 var system = runtime.GOOS
 
-// checkLimit is how long the try of a profile can take.
+// checkLimit is how long the try of a sandbox can take.
 const checkLimit = 10 * time.Second
+
+// NoHereDocument is in what the shell of macOS prints when the sandbox refused its file for a here-document.
+const NoHereDocument = "cannot create temp file for here document"
 
 // Limits are what the programs of one confined package get.
 type Limits struct {
@@ -35,8 +39,10 @@ type Limits struct {
 	Project string
 	// Grant is what a person approved.
 	Grant config.Grant
-	// Identity is the content of the file of its Claude-shaped folder.
+	// Identity is the content of the file of its Claude-shaped folder, and Fill writes the rest there. It gets the
+	// folder and its path, and takes the lock only to write.
 	Identity []byte
+	Fill     func(claude *os.Root, folder string, lock func() (func() error, error)) error
 	// Runtimes are the runtimes that a person recorded, and Programs the files of the programs of the grant.
 	Runtimes, Programs []string
 }
@@ -47,6 +53,8 @@ type Command struct {
 	Args, Env []string
 	// Found is Path when Beech looked it up by its name, so that the folders of its runtime open.
 	Found string
+	// Refused, when set, hears of each host that the program could not reach, once.
+	Refused func(host string)
 }
 
 // Started is the command that starts a program inside the sandbox.
@@ -54,24 +62,31 @@ type Started struct {
 	Path      string
 	Args, Env []string
 
-	// before is what comes before the program in Args.
-	before    []string
+	// check is the command line that runs a program of the system in the same sandbox.
+	check     []string
 	temporary temporary
+	proxy     *proxy
+	// signals go to the program through this pipe on Linux, where it does not get those of the outside.
+	signals, received *os.File
+	system            string
 }
 
 // Available says why this computer cannot confine a program.
 func Available() error {
-	if system != "darwin" {
-		return errors.New("there is no sandbox for this system yet: Beech confines programs only on macOS")
+	switch system {
+	case "darwin":
+		return seatbeltAvailable()
+	case "linux":
+		_, err := findBwrap()
+		return err
 	}
-	info, err := os.Stat(Program)
-	if err != nil {
-		return fmt.Errorf("the sandbox of the system is missing: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return fmt.Errorf("the sandbox of the system is missing: %s is no program", Program)
-	}
-	return nil
+	return errors.New("there is no sandbox for this system: Beech confines programs only on macOS and Linux")
+}
+
+// Supervised reports whether Beech has to stay the parent of the program: for its proxy, for the signals of Linux, or
+// to see the shell of macOS fail at a here-document.
+func Supervised(limits Limits) bool {
+	return system != "darwin" || len(limits.Grant.Network.Origins) > 0 || !limits.Grant.HereDocuments
 }
 
 // Wrap is the one way from a command to the command that starts inside. The caller closes the result.
@@ -79,52 +94,115 @@ func Wrap(command Command, limits Limits) (_ *Started, err error) {
 	if err := Available(); err != nil {
 		return nil, err
 	}
-	if len(limits.Grant.Network.Origins) > 0 {
-		return nil, errors.New("a network grant with a list of origins is not supported yet: use \"all\", or remove it")
+	origins := make([]config.Origin, len(limits.Grant.Network.Origins))
+	for i, text := range limits.Grant.Network.Origins {
+		if origins[i], err = config.ParseOrigin(text); err != nil {
+			return nil, err
+		}
 	}
 	private, err := makePrivate(limits)
 	if err != nil {
 		return nil, err
 	}
+	result := &Started{temporary: private.temporary, system: system}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, private.temporary.close())
+			err = errors.Join(err, result.Close())
 		}
 	}()
-	profile, err := build(command, limits, private)
+	env := environment(command.Env, private)
+	if len(origins) > 0 {
+		if result.proxy, err = startProxy(origins, system, command.Refused); err != nil {
+			return nil, err
+		}
+		env = result.proxy.environment(env)
+	}
+	result.Env = env
+	if system == "linux" {
+		err = result.bwrap(command, limits, private)
+	} else {
+		err = result.seatbelt(command, limits, private)
+	}
 	if err != nil {
 		return nil, err
 	}
-	before := append(profile.arguments(Program), "--")
-	return &Started{
-		Path: Program, before: before, temporary: private.temporary,
-		Args: slices.Concat(before, []string{command.Path}, command.Args[min(1, len(command.Args)):]),
-		Env:  environment(command.Env, private),
-	}, nil
+	return result, nil
 }
 
-// Close removes the temporary folder. It does nothing for a program that is not confined.
+// Files are what the start has to pass to the program as its files from 3 on.
+func (s *Started) Files() []*os.File {
+	if s == nil || s.received == nil {
+		return nil
+	}
+	return []*os.File{s.received}
+}
+
+// Signal sends a signal to the program, or to its whole group, where one from outside cannot reach it, and reports
+// whether it did.
+func (s *Started) Signal(signal syscall.Signal, group bool) bool {
+	if s == nil || s.signals == nil {
+		return false
+	}
+	sent := byte(signal)
+	if group {
+		sent |= toGroup
+	}
+	// reason: a program that has ended takes no signal, and the caller ends what is left anyway
+	_, _ = s.signals.Write([]byte{sent})
+	return true
+}
+
+// Refused are the hosts that the program could not reach.
+func (s *Started) Refused() []string {
+	if s == nil || s.proxy == nil {
+		return nil
+	}
+	return s.proxy.hosts()
+}
+
+// Failed reports that the sandbox ended with its own error, before the program or in place of it.
+func (s *Started) Failed(code int, stderr string) bool {
+	switch {
+	case s == nil:
+		return false
+	case s.system == "linux":
+		return code == 1 && strings.HasPrefix(stderr, "bwrap: ") ||
+			code == relayFailed && strings.HasPrefix(stderr, relayName+": ")
+	}
+	return (code == 64 || code == 65 || code == 71) && strings.HasPrefix(stderr, "sandbox-exec: ")
+}
+
+// Close ends the proxy and removes the temporary folder. It does nothing for a program that is not confined.
 func (s *Started) Close() error {
 	if s == nil {
 		return nil
 	}
-	return s.temporary.close()
+	var failed []error
+	if s.proxy != nil {
+		failed = append(failed, s.proxy.close())
+	}
+	for _, file := range []*os.File{s.signals, s.received} {
+		if file != nil {
+			failed = append(failed, file.Close())
+		}
+	}
+	return errors.Join(append(failed, s.temporary.close())...)
 }
 
 // Keep lets the program that replaces this process hold its temporary folder, until a later start removes it.
 func (s *Started) Keep() error { return s.temporary.keep() }
 
-// Check starts a program that does nothing with the same profile, for a caller that cannot see the start fail.
+// Check starts a program that does nothing in the same sandbox, for a caller that cannot see the start fail.
 func (s *Started) Check(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, checkLimit)
 	defer cancel()
-	try := exec.CommandContext(ctx, s.Path)
-	try.Args, try.Env = append(slices.Clone(s.before), "/usr/bin/true"), s.Env
+	try := exec.CommandContext(ctx, s.check[0])
+	try.Args, try.Env = slices.Clone(s.check), s.Env
 	var said strings.Builder
 	try.Stderr = &said
 	if err := try.Run(); err != nil {
 		first, _, _ := strings.Cut(said.String(), "\n")
-		return fmt.Errorf("%s: %w: %s", Program, err, strings.ToValidUTF8(first, "\uFFFD"))
+		return fmt.Errorf("%s: %w: %s", s.check[0], err, strings.ToValidUTF8(first, "\uFFFD"))
 	}
 	return nil
 }
@@ -133,12 +211,16 @@ func (s *Started) Check(ctx context.Context) error {
 // a hook writes there runs in the shell of the client, outside the sandbox.
 var replaced = []string{"HOME", "TMPDIR", "TMPPREFIX", "CLAUDE_CONFIG_DIR", "SSH_AUTH_SOCK", "CLAUDE_ENV_FILE"}
 
-func environment(env []string, private private) []string {
-	result := slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+// without removes the named variables.
+func without(env, names []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return slices.Contains(replaced, name)
+		return slices.Contains(names, name)
 	})
-	return append(result,
+}
+
+func environment(env []string, private private) []string {
+	return append(without(env, replaced),
 		"HOME="+private.home,
 		"TMPDIR="+private.temporary.path,
 		// zsh writes here-documents to /tmp without it.

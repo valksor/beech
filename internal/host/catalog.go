@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/server"
 	"github.com/valksor/beech/internal/session"
@@ -14,8 +15,12 @@ import (
 
 // caller is what the client of the session is, as far as a host knows it.
 func caller(handle string, content session.Session) catalog.Caller {
+	var profile string
+	if content.Client == config.ClientClaude {
+		profile = content.Profile
+	}
 	return catalog.Caller{
-		Dir: content.Directory, Role: scope.DefaultRole,
+		Dir: content.Directory, Role: scope.DefaultRole, Profile: profile,
 		Session: func() catalog.Session { return session.Read(handle, content.Directory) },
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -58,6 +59,9 @@ type Result struct {
 	Warnings       []string
 	// Dropped is the number of bytes of both outputs that were cut.
 	Dropped int64
+	// Refused are the hosts that a confined program could not reach, and NoHereDocument says why it did not work.
+	Refused        []string
+	NoHereDocument string
 }
 
 // Run starts a program for the run tool and waits for its process group. The result is nil when the call is refused.
@@ -181,6 +185,8 @@ type stream struct {
 	kept        []byte
 	dropped     int64
 	done        chan error
+	// watch, when set, gets all of the output, also what is not kept.
+	watch *watch
 }
 
 // Write keeps the start of the output and counts the rest.
@@ -218,7 +224,8 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 	// Not an error of the call, which has its result by then.
 	defer func() { warn(box.Close()) }()
 
-	var stdout, stderr stream
+	var stdout stream
+	stderr := stream{watch: watchFor(box)}
 	streams := []*stream{&stdout, &stderr}
 	for _, s := range streams {
 		s.limit = cmp.Or(call.keep, outputLimit)
@@ -230,7 +237,7 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 	}
 	process := &exec.Cmd{
 		Path: inner.Path, Args: inner.Args, Env: inner.Env, Dir: directory, Stdout: stdout.write, Stderr: stderr.write,
-		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
+		SysProcAttr: &syscall.SysProcAttr{Setpgid: true}, ExtraFiles: box.Files(),
 	}
 	if ctx.Err() != nil || ending.Err() != nil {
 		return notStarted(stopReason(ctx, ending, call.Timeout))
@@ -247,8 +254,12 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 	for _, s := range streams {
 		// The read ends only when no writer is left, so Beech must not be one.
 		warn(closePipe(s.write))
+		var into io.Writer = s
+		if s.watch != nil {
+			into = io.MultiWriter(s.watch, s)
+		}
 		go func() {
-			_, err := io.Copy(s, s.read)
+			_, err := io.Copy(into, s.read)
 			s.done <- err
 		}()
 	}
@@ -273,7 +284,7 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 	}
 	if stopped != nil {
 		var signalErr error
-		waitErr, signalErr = stop(group, waited, ending)
+		waitErr, signalErr = stop(group, box, waited, ending)
 		warn(signalErr)
 	}
 	// A program that ended by itself has an exit code.
@@ -282,12 +293,13 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 		warn(err)
 	}
 	result.Stdout, result.Stderr, result.Dropped = stdout.text(), stderr.text(), stdout.dropped+stderr.dropped
+	c.note(result, box, stderr.watch)
 
 	if stopped != nil {
 		return result, stopped
 	}
 	result.ExitCode, err = exitCode(process.ProcessState, waitErr)
-	if box != nil && sandboxFailed(result.ExitCode, result.Stderr) {
+	if box.Failed(result.ExitCode, result.Stderr) {
 		code := result.ExitCode
 		result.ExitCode = -1
 		return notStarted(fmt.Errorf("%w: it ended with the exit code %d of its own. The program may be in a folder "+
@@ -356,8 +368,8 @@ func stopReason(ctx, ending context.Context, limit time.Duration) error {
 }
 
 // stop ends the group of a program that still runs, and returns what Wait returns and each failed signal.
-func stop(group int, waited <-chan error, ending context.Context) (waitErr, signalErr error) {
-	signalErr = signalGroup(group, syscall.SIGTERM)
+func stop(group int, box *sandbox.Started, waited <-chan error, ending context.Context) (waitErr, signalErr error) {
+	signalErr = terminate(group, box)
 	grace := time.After(StopGrace)
 	closing := ending.Done()
 	var short <-chan time.Time

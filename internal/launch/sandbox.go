@@ -30,6 +30,7 @@ func limits(
 	result := &sandbox.Limits{
 		Home: view.Home, State: store.SandboxDir(view.Home, market, name), Root: pkg.Root, Requires: pkg.Requires,
 		Data: pkg.Data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
+		Fill: fillPrivate(view, pkg),
 	}
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(view.Home)
@@ -58,7 +59,11 @@ func (c Command) inside() (Command, *sandbox.Started, error) {
 	if c.limits == nil {
 		return c, nil, nil
 	}
-	started, err := sandbox.Wrap(sandbox.Command{Path: c.Path, Args: c.Args, Env: c.Env, Found: c.found}, *c.limits)
+	command := sandbox.Command{Path: c.Path, Args: c.Args, Env: c.Env, Found: c.found}
+	if c.Report != nil {
+		command.Refused = func(host string) { c.Report(Refused(host)) }
+	}
+	started, err := sandbox.Wrap(command, *c.limits)
 	if err != nil {
 		return c, nil, fmt.Errorf("%w: %w", ErrSandbox, err)
 	}
@@ -68,8 +73,3 @@ func (c Command) inside() (Command, *sandbox.Started, error) {
 
 // Decides reports whether the program can allow a call and change it. A confined one needs the grant "decide".
 func (c Command) Decides() bool { return c.limits == nil || c.limits.Grant.Decide }
-
-// sandboxFailed reports that the sandbox ended with its own error, before the program or in place of it.
-func sandboxFailed(code int, stderr string) bool {
-	return (code == 64 || code == 65 || code == 71) && strings.HasPrefix(stderr, "sandbox-exec: ")
-}

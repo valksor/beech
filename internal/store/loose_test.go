@@ -20,7 +20,7 @@ func skills(snapshot Snapshot) (names []string) {
 
 func addNamed(t *testing.T, home Store, repo, name string) Snapshot {
 	t.Helper()
-	found, err := home.PrepareNamed(bg, repo, "", func(string) (string, error) { return name, nil })
+	found, err := home.PrepareNamed(bg, repo, "", nil, func(string) (string, error) { return name, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestLooseSource(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	var proposal string
-	found, err := home.PrepareNamed(bg, repo, "", func(given string) (string, error) {
+	found, err := home.PrepareNamed(bg, repo, "", nil, func(given string) (string, error) {
 		proposal = given
 		return "garden", nil
 	})

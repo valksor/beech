@@ -204,13 +204,13 @@ func (r *reader) unknownKeys() {
 		for _, key := range sortedKeys(from.data) {
 			switch {
 			case isEntry && r.pkg.Layout == LayoutAgentPlugins && isComponentKey(key):
-				r.add(Component{Kind: "ignored-key", Name: key, Declaration: compact(from.data[key])})
+				r.add(r.component("ignored-key", key, from.file, from.data[key]))
 			case slices.Contains([]string{"name", "version", "description", "author", "license", "dependencies",
 				"skills", "commands", "agents"}, key):
 			case r.pkg.Layout == layoutCodex && slices.Contains(openAIKeys, key):
 			case isEntry && slices.Contains(entryOnly, key), slices.Contains(describing, key):
 			case isEntry && r.ignoredInEntry(key):
-				r.add(Component{Kind: "ignored-key", Name: key, Declaration: compact(from.data[key])})
+				r.add(r.component("ignored-key", key, from.file, from.data[key]))
 			case componentKinds[key] != "":
 			default:
 				r.add(r.component("unknown-key", key, from.file, from.data[key]))

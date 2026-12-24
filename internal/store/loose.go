@@ -41,8 +41,10 @@ func (s Store) keptName(name string, seen Source) Naming {
 }
 
 // parse reads the marketplace of a stored tree. Only a folder without a manifest asks for a name.
-func parse(dir string, fetch pkgformat.Fetch, name func() (string, error)) (pkgformat.Marketplace, error) {
-	market, err := pkgformat.Parse(dir, fetch)
+func parse(
+	dir string, fetch pkgformat.Fetch, local pkgformat.Local, name func() (string, error),
+) (pkgformat.Marketplace, error) {
+	market, err := pkgformat.ParseCopied(dir, fetch, local)
 	if !errors.Is(err, pkgformat.ErrLoose) {
 		return market, err
 	}

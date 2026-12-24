@@ -41,6 +41,12 @@ const outbound = `(allow network-outbound (remote ip "*:*"))
 (allow mach-lookup (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.trustd.agent"))
 `
 
+// hereDocuments opens the files of the shell for here-documents. It writes them in /tmp only when it sees that folder
+// as writable, and the rule for the folder alone opens no name in it.
+const hereDocuments = `(allow file-write-data (literal "/private/tmp"))
+(allow file-read* file-write* (require-all (regex #"^/private/tmp/sh-thd-[0-9]+$") (vnode-type REGULAR-FILE)))
+`
+
 // gitData matches Git data in any letter case.
 const gitData = `(regex #"/\.[Gg][Ii][Tt](/|$)")`
 
@@ -90,6 +96,8 @@ type opened struct {
 	write, kept []string
 	// guarded are folders whose Git data stays closed, and unwritten those where it cannot change.
 	guarded, unwritten []string
+	// named are the paths as the program may name them, with their links.
+	named []string
 }
 
 // build makes the profile of one start.
@@ -122,7 +130,36 @@ func build(command Command, limits Limits, private private) (*profile, error) {
 	if limits.Grant.Network.All {
 		p.text.WriteString(outbound)
 	}
+	if limits.Grant.HereDocuments {
+		p.text.WriteString(hereDocuments)
+	}
 	return p, nil
+}
+
+func seatbeltAvailable() error {
+	info, err := os.Stat(Program)
+	if err != nil {
+		return fmt.Errorf("the sandbox of the system is missing: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
+		return fmt.Errorf("the sandbox of the system is missing: %s is no program", Program)
+	}
+	return nil
+}
+
+// seatbelt makes the command line of the sandbox of macOS. The only address that it opens for origins is the proxy.
+func (s *Started) seatbelt(command Command, limits Limits, private private) error {
+	profile, err := build(command, limits, private)
+	if err != nil {
+		return err
+	}
+	if s.proxy != nil {
+		fmt.Fprintf(&profile.text, "(allow network-outbound (remote ip \"localhost:%d\"))\n", s.proxy.port)
+	}
+	before := append(profile.arguments(Program), "--")
+	s.Path, s.check = Program, append(slices.Clone(before), "/usr/bin/true")
+	s.Args = slices.Concat(before, []string{command.Path}, command.Args[min(1, len(command.Args)):])
+	return nil
 }
 
 func gather(command Command, limits Limits, private private) (result opened, err error) {
@@ -142,6 +179,9 @@ func gather(command Command, limits Limits, private private) (result opened, err
 		return found
 	}
 	result.folders = add(append([]string{config.RuntimeDir(private.beech), limits.Root}, limits.Requires...)...)
+	if result.named, err = named(command, limits); err != nil {
+		return opened{}, err
+	}
 	for _, program := range append([]string{command.Found}, limits.Runtimes...) {
 		if program != "" {
 			folders, files := g.runtimeOf(program)
@@ -185,6 +225,20 @@ func gather(command Command, limits Limits, private private) (result opened, err
 		for _, data := range gitFolders(g, project[0]) {
 			result.folders = append(result.folders, add(data)...)
 		}
+	}
+	return result, nil
+}
+
+// named are the paths that are opened, as the program may name them.
+func named(command Command, limits Limits) ([]string, error) {
+	result := slices.Concat([]string{config.RuntimeDir(limits.Home), limits.Root, limits.Data, limits.Project,
+		command.Path, command.Found}, limits.Requires, limits.Runtimes, limits.Programs)
+	for _, written := range slices.Concat(limits.Grant.Read, limits.Grant.Write) {
+		full, err := expand(written, limits.Project)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, full)
 	}
 	return result, nil
 }

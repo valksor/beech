@@ -115,6 +115,8 @@ Without a `session_id`, your events have no ID. Then a hook runs only if it can 
 
 Some packages have commands that only a person may start. The hooks of such a package get your session ID only with `"commands": true`, or with a profile of Claude Code that has both entries of Beech. Else they run only if they can block a tool call, or if a rule names them.
 
+A project can have hooks of its own in `.claude/settings.json`. They run only after a person turned them on with `beech project set`. With `client: "claude-code"`, Beech leaves them to the client, because Claude Code runs them itself. If you turned the hooks of Claude Code off, leave `client` out. Then Beech runs them with your events.
+
 Name only those events and tools that you really control. For a tool, this means: the client waits for your answer before it runs the call, together with its own hooks, and does not run the call if you are gone. An approval step that comes after the hooks is not enough.
 
 The result:

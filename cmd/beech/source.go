@@ -29,12 +29,18 @@ func runSource(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("source "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var ref, name string
+	var packages, added, removed []string
 	var asJSON bool
 	var want int
 	switch args[0] {
 	case "add":
 		flags.StringVar(&ref, "ref", "", "")
 		flags.StringVar(&name, "name", "", "")
+		repeated(flags, "package", &packages)
+		want = 1
+	case "choose":
+		repeated(flags, "add", &added)
+		repeated(flags, "remove", &removed)
 		want = 1
 	case "list":
 		flags.BoolVar(&asJSON, "json", false, "")
@@ -52,7 +58,9 @@ func runSource(ctx context.Context, args []string) error {
 	}
 	switch args[0] {
 	case "add":
-		return addSource(ctx, values[0], ref, name)
+		return addSource(ctx, values[0], ref, name, packages)
+	case "choose":
+		return chooseSource(ctx, values[0], added, removed)
 	case "update":
 		return updateSource(ctx, values[0])
 	case "rollback":
@@ -84,6 +92,8 @@ type shownSource struct {
 	LastError string         `json:"last_error,omitempty"`
 	Waiting   *store.Waiting `json:"waiting,omitzero"`
 	Applied   []store.Change `json:"applied,omitzero"`
+	// Chosen are the packages of other repositories that a person chose.
+	Chosen []string `json:"chosen,omitzero"`
 }
 
 func showSource(out io.Writer, home store.Store, name string, asJSON bool) error {
@@ -96,20 +106,20 @@ func showSource(out io.Writer, home store.Store, name string, asJSON bool) error
 		return err
 	}
 	if asJSON {
-		// This copy is only shown.
-		for _, pkg := range snapshot.Marketplace.Packages {
-			for i := range pkg.Components {
-				if declared := pkg.Components[i].Declaration; declared != nil {
-					pkg.Components[i].Declaration = servers.Shown(declared)
-				}
-			}
-		}
+		redact(snapshot.Marketplace) // reason: this copy is only shown
 		return printJSON(out, shownSource{
 			Snapshot: snapshot, Previous: source.Previous, Follow: source.Follow, Paused: source.Paused,
 			LastCheck: source.LastCheck, LastError: source.LastError, Waiting: source.Waiting, Applied: source.Applied,
+			Chosen: source.Chosen,
 		})
 	}
 	describe(out, snapshot)
+	for _, pkg := range snapshot.Marketplace.Packages {
+		if pkg.NotChosen {
+			line(out, "")
+			describePackage(out, name, pkg)
+		}
+	}
 	if source.Previous != "" {
 		line(out, "")
 		line(out, "Previous snapshot: %s", source.Previous)
@@ -122,6 +132,21 @@ func showSource(out io.Writer, home store.Store, name string, asJSON bool) error
 		line(out, "%s", note)
 	}
 	return nil
+}
+
+// redact changes each declaration to what a person sees.
+func redact(market pkgformat.Marketplace) {
+	lists := [][]pkgformat.Component{market.Unsupported}
+	for _, pkg := range market.Packages {
+		lists = append(lists, pkg.Components)
+	}
+	for _, components := range lists {
+		for i := range components {
+			if declared := components[i].Declaration; declared != nil {
+				components[i].Declaration = servers.Shown(declared)
+			}
+		}
+	}
 }
 
 // parse reads flags and arguments in any order, because the flag package stops at the first argument.
@@ -146,7 +171,7 @@ func parseWant(flags *flag.FlagSet, args []string, want int) ([]string, error) {
 	return values, err
 }
 
-func addSource(ctx context.Context, address, ref, given string) (err error) {
+func addSource(ctx context.Context, address, ref, given string, packages []string) (err error) {
 	if err := requireTerminal(); err != nil {
 		return err
 	}
@@ -154,7 +179,7 @@ func addSource(ctx context.Context, address, ref, given string) (err error) {
 	if err != nil {
 		return err
 	}
-	candidate, err := home.PrepareNamed(ctx, address, ref, func(proposal string) (string, error) {
+	candidate, err := home.PrepareNamed(reading(ctx), address, ref, packages, func(proposal string) (string, error) {
 		if given != "" {
 			return given, nil
 		}
@@ -170,14 +195,24 @@ func addSource(ctx context.Context, address, ref, given string) (err error) {
 		return fmt.Errorf("--name is only for a source without a marketplace file: this one has the name %q", market.Name)
 	}
 
+	if err := candidate.Snapshot.CheckNames(packages, nil); err != nil {
+		return err
+	}
 	describe(os.Stdout, candidate.Snapshot)
+	// Without a choice, packages are left out only when there are too many repositories.
+	tooMany := len(packages) == 0 && len(candidate.Snapshot.NotChosen()) > 0
+	printChoosable(os.Stdout, candidate.Snapshot, tooMany)
 	name := candidate.Snapshot.Marketplace.Name
 	printRulesFor(os.Stdout, home, candidate.Snapshot)
 	found, err := newRuntimes(ctx, os.Stdout, home, candidate.Snapshot)
 	if err != nil {
 		return err
 	}
-	if err := confirm(ctx, "Type yes to approve and activate this snapshot: "); err != nil {
+	question := "Type yes to approve and activate this snapshot: "
+	if tooMany {
+		question = "Type yes to add the marketplace without them: "
+	}
+	if err := confirm(ctx, question); err != nil {
 		return err
 	}
 	if err := home.Activate(ctx, candidate); err != nil {
@@ -289,15 +324,24 @@ func describe(out io.Writer, snapshot store.Snapshot) {
 		line(out, "  not supported: %s %s", component.Kind, component.Name)
 	}
 	for _, pkg := range market.Packages {
+		// A big marketplace has hundreds that are not chosen, so the callers list them in their own way.
+		if pkg.NotChosen {
+			continue
+		}
 		line(out, "")
 		describePackage(out, market.Name, pkg)
 		if pkg.Unavailable == "" {
 			printNeeds(out, store.PackageDir(snapshot.Dir, market.Name, pkg.Name, pkg.Version), pkg)
 		}
 	}
+	printUnchosenDependencies(out, snapshot)
 }
 
 func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
+	if pkg.NotChosen {
+		line(out, "Package %s@%s is %s", pkg.Name, market, pkg.Unavailable)
+		return
+	}
 	if pkg.Unavailable != "" {
 		line(out, "Package %s@%s is not available: %s", pkg.Name, market, pkg.Unavailable)
 		return
@@ -478,14 +522,8 @@ func itemText(pkg string, item pkgformat.Item) string {
 }
 
 func support(component pkgformat.Component, layout string) string {
-	switch component.Kind {
-	case "program":
-		return "" // reason: "beech run" starts it
-	case pkgformat.KindServer:
-		definition, err := servers.Read(component, layout)
-		if err == nil && definition.Transport != servers.SSE {
-			return ""
-		}
+	if catalog.Runs(component, layout) {
+		return ""
 	}
 	return ", not supported yet"
 }

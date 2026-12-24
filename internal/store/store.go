@@ -37,6 +37,8 @@ type Source struct {
 	Active  string `json:"active"` // snapshot ID
 	// Previous is the snapshot that was active before, for a rollback.
 	Previous string `json:"previous,omitempty"`
+	// Chosen are the packages of other repositories that are read. It is nil without a choice.
+	Chosen []string `json:"chosen,omitzero"`
 	// Follow means that a check applies new commits, and Paused that a rollback stopped it for now.
 	Follow    bool      `json:"follow,omitzero"`
 	Paused    bool      `json:"paused,omitzero"`
@@ -190,6 +192,8 @@ func (s Store) state() (state, error) {
 			return current, fmt.Errorf("%s: %q: not a snapshot ID", file, key+".active")
 		case source.Previous != "" && !idForm.MatchString(source.Previous):
 			return current, fmt.Errorf("%s: %q: not a snapshot ID", file, key+".previous")
+		case slices.ContainsFunc(source.Chosen, func(pkg string) bool { return !pkgformat.ValidName(pkg) }):
+			return current, fmt.Errorf("%s: %q: not a package name", file, key+".chosen")
 		}
 		seen[strings.ToLower(name)] = true
 		current.Marketplaces[name] = source
@@ -224,24 +228,37 @@ type Candidate struct {
 
 func (c *Candidate) repo() string { return filepath.Join(c.temp, "repo") }
 
+// Chosen is the choice that the source gets, or nil without one.
+func (c *Candidate) Chosen() []string { return c.others.chosen }
+
+// SameChoice reports that an approval changes neither the snapshot nor the choice.
+func (c *Candidate) SameChoice() bool {
+	return c.Before != nil && c.Snapshot.ID == c.Before.Active &&
+		(Source{Chosen: c.Chosen()}).choice() == (Source{Chosen: c.Before.Chosen}).choice()
+}
+
 // Close removes the temporary files.
 func (c *Candidate) Close() error { return removeAll(c.temp) }
 
 // Prepare fetches a new marketplace and builds its snapshot in a temporary folder.
 func (s Store) Prepare(ctx context.Context, address, ref string) (*Candidate, error) {
-	return s.PrepareNamed(ctx, address, ref, func(string) (string, error) {
+	return s.PrepareNamed(ctx, address, ref, nil, func(string) (string, error) {
 		return "", errors.New("the source has no marketplace file and no package manifest, so it needs a name: " +
 			"add it with --name")
 	})
 }
 
 // PrepareNamed is Prepare for a source that can be without a marketplace file, and then needs a name.
-func (s Store) PrepareNamed(ctx context.Context, address, ref string, naming Naming) (*Candidate, error) {
+// chosen are the packages of other repositories to read, or nil without a choice.
+func (s Store) PrepareNamed(
+	ctx context.Context, address, ref string, chosen []string, naming Naming,
+) (*Candidate, error) {
 	current, err := s.state()
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := s.fetchCandidate(ctx, address, ref, nil, naming)
+	candidate, err := s.fetchCandidate(ctx, address, ref,
+		&remotes{added: true, selection: selection{chosen: chosen}}, naming)
 	if err != nil {
 		return nil, err
 	}
@@ -253,16 +270,38 @@ func (s Store) PrepareNamed(ctx context.Context, address, ref string, naming Nam
 
 // PrepareUpdate fetches the address and ref of an added marketplace again.
 func (s Store) PrepareUpdate(ctx context.Context, name string) (*Candidate, error) {
+	return s.prepareSource(ctx, name, selection{})
+}
+
+// prepareSource fetches an added marketplace again, with the choice that change makes of its own one.
+func (s Store) prepareSource(ctx context.Context, name string, change selection) (*Candidate, error) {
 	source, err := s.Source(name)
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := s.fetchCandidate(ctx, source.Address, source.Ref, nil, s.keptName(name, source))
+	old, err := s.Snapshot(name, source)
+	if err != nil {
+		return nil, fmt.Errorf("read the active snapshot: %w", err)
+	}
+	change.chosen, change.read = source.Chosen, readBefore(old)
+	for _, pkg := range change.remove {
+		if slices.ContainsFunc(old.Marketplace.Packages, func(p pkgformat.Package) bool {
+			return p.Name == pkg && p.Origin == nil
+		}) {
+			return nil, fmt.Errorf("%q is in the marketplace's own repository, so it is always there", pkg)
+		}
+	}
+	candidate, err := s.fetchCandidate(ctx, source.Address, source.Ref, &remotes{selection: change},
+		s.keptName(name, source))
 	if err != nil {
 		return nil, err
 	}
 	if found := candidate.Snapshot.Marketplace.Name; found != name {
 		err := fmt.Errorf("the new commit names the marketplace %q and not %q: nothing changed", found, name)
+		return nil, errors.Join(err, candidate.Close())
+	}
+	named := slices.Concat(change.add, change.remove)
+	if err := candidate.Snapshot.CheckNames(named, source.Chosen); err != nil {
 		return nil, errors.Join(err, candidate.Close())
 	}
 	if err := s.keeps(name, source, candidate); err != nil {
@@ -313,7 +352,7 @@ func (s Store) fetchFolder() (string, error) {
 func (s Store) fetches() string { return filepath.Join(s.dir, "fetch") }
 
 func (s Store) fetchCandidate(
-	ctx context.Context, address, ref string, known map[string]bool, naming Naming,
+	ctx context.Context, address, ref string, others *remotes, naming Naming,
 ) (_ *Candidate, err error) {
 	if err := errors.Join(checkAddress(address), checkRef(ref)); err != nil {
 		return nil, err
@@ -322,7 +361,8 @@ func (s Store) fetchCandidate(
 	if err != nil {
 		return nil, err
 	}
-	candidate := &Candidate{temp: temp, others: &remotes{dir: temp, known: known, clones: map[repository]clone{}}}
+	others.dir, others.clones = temp, map[repository]clone{}
+	candidate := &Candidate{temp: temp, others: others}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, candidate.Close())
@@ -383,9 +423,13 @@ func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
 	// The state of now, which can have a newer check than the one that was seen.
 	next := current.Marketplaces[name]
 	next.Address, next.Ref, next.Active = approved.Source, approved.Ref, approved.ID
+	next.Chosen = candidate.Chosen()
 	next.Waiting, next.LastError = nil, ""
 	kind := changeAdd
-	if before != nil {
+	// A change of the choice alone can keep the snapshot, and then the previous one stays.
+	if before != nil && before.Active == approved.ID {
+		kind = changeUpdate
+	} else if before != nil {
 		next.Previous, kind = before.Active, changeUpdate
 		if candidate.followed {
 			kind = changeFollow

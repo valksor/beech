@@ -3,12 +3,13 @@ package hooks
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/sandbox"
+	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
@@ -16,8 +17,8 @@ import (
 // confinedWorld has a package "bed" whose guard does what a file in its data folder says, and marks that it ran.
 func confinedWorld(t *testing.T, events ...string) *world {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("the sandbox of macOS")
+	if err := sandbox.Available(); err != nil {
+		t.Skip(err)
 	}
 	declared := map[string][]group{}
 	for _, event := range events {
@@ -159,6 +160,7 @@ func TestSandboxOfEachDirectory(t *testing.T) {
 
 // A hook that cannot be confined does not run, and neither blocks nor allows, unless it is required.
 func TestHookWithoutSandboxDoesNotRun(t *testing.T) {
+	onlyMacOS(t)
 	w := confinedWorld(t, "PreToolUse")
 	real := sandbox.Program
 	t.Cleanup(func() { sandbox.Program = real })
@@ -198,5 +200,33 @@ func TestHookWithoutSandboxDoesNotRun(t *testing.T) {
 	w.confinedDoes("")
 	if got := w.claude("PreToolUse", bash("ls")); !w.ran() || got.decided() != "" {
 		t.Errorf("with the sandbox: %s", got.raw)
+	}
+}
+
+// The private folder of a confined package lists only what the sandbox can read, and no link leaves it.
+func TestConfinedRegistry(t *testing.T) {
+	w := confinedWorld(t, "PreToolUse")
+	w.install(testrepo.New(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"orchard","plugins":[{"name":"shed","source":"./shed"}]}`,
+		"shed/skills/diary/SKILL.md":      "---\ndescription: diary\n---\nText.\n",
+	}))
+	// "shed" is on in the project, and the package in the sandbox does not require it.
+	w.configure(config.Config{Rules: []config.Rule{{
+		Name: "beds", Directory: w.dir, Packages: []string{key("bed"), "shed@orchard"}, Sandbox: []string{key("bed")},
+	}}})
+	w.confinedDoes(`cd "$CLAUDE_CONFIG_DIR" && cat plugins/installed_plugins.json >"$CLAUDE_PLUGIN_DATA/installed"
+cat settings.json >"$CLAUDE_PLUGIN_DATA/settings"
+cat plugins/cache/garden/bed/*/hooks/hooks.json >"$CLAUDE_PLUGIN_DATA/through"`)
+	w.claude("PreToolUse", bash("ls"))
+	for name, want := range map[string]string{
+		"installed": `"bed@garden"`, "settings": `"bed@garden": true`, "through": `"PreToolUse"`,
+	} {
+		if got := testrepo.Read(t, w.data(name)); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	view := catalog.Resolve(catalog.Caller{Dir: w.dir, Role: scope.DefaultRole})
+	if got := testrepo.Read(t, w.data("installed")); len(view.Listed()) != 2 || strings.Contains(got, "shed@") {
+		t.Errorf("%d packages are on, and the sandbox lists %s", len(view.Listed()), got)
 	}
 }

@@ -88,7 +88,7 @@ func RunHost(ctx context.Context, sent HostEvent) (_ HostAnswer, err error) {
 	defer cancel()
 	r := &runner{
 		request: Request{Client: client, Env: sent.Env, Caller: sent.Caller, Clean: sent.Clean}, ending: ctx,
-		projectDir: sent.Caller.Dir, home: value(sent.Env, "HOME"),
+		projectDir: sent.Caller.Dir, home: value(sent.Env, "HOME"), ownProjectHooks: sent.Client == ClaudeCode,
 	}
 	name, err := encode(sent.Name)
 	if err != nil {

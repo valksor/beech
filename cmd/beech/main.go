@@ -14,6 +14,8 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/launch"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/server"
 )
@@ -32,9 +34,12 @@ const usage = `usage:
                                               profile, with --ask an "ask" of a hook goes to Claude Code
   beech disconnect <claude-code|codex> [--profile <path>]
                                               forget a profile, and say which entry to remove
-  beech source add <address> [--ref <ref>] [--name <name>]
+  beech source add <address> [--ref <ref>] [--name <name>] [--package <name>]...
                                               show a marketplace, ask, and add it, with --name the name of a
-                                              source that has only skills
+                                              source that has only skills, and with --package the packages of
+                                              other repositories to read
+  beech source choose <marketplace> [--add <name>]... [--remove <name>]...
+                                              change which packages of other repositories are read, as an update
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
   beech source update <marketplace>           show what changed, ask, and switch to it
@@ -66,6 +71,12 @@ const usage = `usage:
   beech option set <package> <key>            store a value that a package asks for in "userConfig"
   beech option list [--json]                  those values, without the sensitive ones
   beech option remove <package> <key>
+  beech project set <directory> --hooks <on|off|pinned>
+                                              run the hooks of the project itself in clients other than
+                                              Claude Code, with pinned only those that you approved
+  beech project approve <directory>           show what changed, ask, and approve it
+  beech project list [--json]                 the projects whose hooks Beech runs
+  beech project remove <directory>            run them no longer
   beech server add <name> --url <url> [--header "<Name>: <value>"]...
   beech server add <name> [--env <NAME>=<value>]... -- <command> [<argument>...]
   beech server add <name> --json <declaration>
@@ -92,9 +103,12 @@ const usage = `usage:
                  [--required-explicit <h>]... [--sandbox <p|*>]...
                                               with --sandbox the programs of <p>, or of each package that
                                               the rule turns on, run in a sandbox, and do not start without
-  beech grant set <p> [--git] [--read <path>]... [--write <path>]... [--program <name>]... [--network all]
-                  [--decide]                  what the programs of <p> get in the sandbox, in place of the
+  beech grant set <p> [--git] [--read <path>]... [--write <path>]... [--program <name>]...
+                  [--network <origin>|all]... [--decide] [--here-documents]
+                                              what the programs of <p> get in the sandbox, in place of the
                                               grant before. A path is absolute or starts with ~/ or ./
+                                              An origin is https://host[:port] or http://host[:port],
+                                              and only programs that use a proxy reach it
   beech grant list [--json]                   the grants
   beech grant remove <p>
   beech rule remove <name>
@@ -111,6 +125,8 @@ config.json is a plain file, so a secret does not belong in --env or --header: s
 and write ${NAME} in the declaration of the server`
 
 func main() {
+	// The sandbox of Linux starts Beech itself inside.
+	sandbox.RunRelay()
 	ctx, stop := context.Background(), context.CancelFunc(func() {})
 	// "run" replaces this process, and without a handler an ignored interrupt stays ignored in its program.
 	if len(os.Args) < 2 || os.Args[1] != "run" {
@@ -118,6 +134,10 @@ func main() {
 	}
 	err := run(ctx, os.Args[1:])
 	stop()
+	var ended *launch.Ended
+	if errors.As(err, &ended) {
+		ended.Exit()
+	}
 	if err != nil {
 		// An error can quote a file name or a message of a Git server.
 		fmt.Fprintln(os.Stderr, "beech:", escapeLines(err.Error()))
@@ -134,6 +154,8 @@ func run(ctx context.Context, args []string) error {
 			return runPackage(ctx, args[1:])
 		case "rule":
 			return runRule(ctx, args[1:])
+		case "project":
+			return runProject(ctx, args[1:])
 		case "grant":
 			return runGrant(ctx, args[1:])
 		case "hook":

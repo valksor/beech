@@ -28,7 +28,8 @@ type Caller struct {
 	RunTool bool
 	// Direct means that each tool of a server is a tool of the caller.
 	Direct bool
-	// Profile is the ID of the client profile in the entry, or nothing. It changes nothing that the caller gets.
+	// Profile is the ID of the client profile in the entry, its folder for a session of a host, or nothing. It changes
+	// only which plugins of the client the Claude-shaped folder lists.
 	Profile string
 	// Session reads the session of a host. It is nil for a caller without a handle.
 	Session func() Session
@@ -83,8 +84,9 @@ type View struct {
 	// Child is set in a child session with an agent, and noPrograms when that agent does not allow them.
 	Child      *Child
 	noPrograms bool
-	// Direct is that of the caller.
-	Direct bool
+	// Direct is that of the caller, and Profile too.
+	Direct  bool
+	Profile string
 	// Session is what the session of a host gives the caller.
 	Session Session
 	// Home is the Beech home folder.
@@ -92,7 +94,8 @@ type View struct {
 	// RuntimeProblems are wrong runtime links, and versions below their minimum.
 	RuntimeProblems []string
 
-	packages map[string]installed
+	packages   map[string]installed
+	marketOnly map[string][]pkgformat.Component
 	// rules are the matching ones, so that a later one wins for a value.
 	rules              []config.Rule
 	roleGiven, runTool bool
@@ -109,7 +112,9 @@ type installed struct {
 	pkg         pkgformat.Package
 	// source is the address of the marketplace, and revision the commit of the package.
 	source, revision string
-	options          []Option
+	// use is the added marketplace, for its times.
+	use     store.Source
+	options []Option
 }
 
 type resolution struct {
@@ -134,7 +139,7 @@ func Resolve(caller Caller) View {
 		caller = session.limit(caller)
 	}
 	view := View{
-		Directory: caller.Dir, Role: caller.Role, Direct: caller.Direct, Session: session,
+		Directory: caller.Dir, Role: caller.Role, Direct: caller.Direct, Profile: caller.Profile, Session: session,
 		roleGiven: caller.RoleGiven, runTool: caller.RunTool,
 	}
 	problem := func(err error) {
@@ -168,7 +173,8 @@ func Resolve(caller Caller) View {
 	sources, kept, err := home.Installed()
 	problem(err)
 
-	packages, order := installedPackages(home, sources, problem)
+	packages, order, marketOnly := installedPackages(home, sources, problem)
+	view.marketOnly = marketOnly
 	readOptions(packages, settings, home, problem)
 	r := newResolution(packages)
 	r.programs = settings.Programs
@@ -481,6 +487,8 @@ func (r *resolution) notes(rules []config.Rule, role config.Role, own map[string
 		switch {
 		case !ok:
 			continue
+		case entry.pkg.NotChosen:
+			notes = append(notes, fmt.Sprintf("the package %s is %s", key, entry.pkg.Unavailable))
 		case entry.pkg.Unavailable != "":
 			notes = append(notes, fmt.Sprintf("the package %s is not available: %s", key, entry.pkg.Unavailable))
 		case r.broken(key) != "":

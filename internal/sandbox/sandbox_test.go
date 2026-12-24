@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -26,12 +27,14 @@ type world struct {
 	home   string
 	limits Limits
 	env    []string
+	// refused are the hosts that the last confined run could not reach.
+	refused []string
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("the sandbox of macOS")
+	if err := Available(); err != nil {
+		t.Skip(err)
 	}
 	testrepo.Isolate(t)
 	home, err := filepath.EvalSymlinks(os.Getenv("HOME"))
@@ -54,6 +57,8 @@ func newWorld(t *testing.T) *world {
 		"PATH=/usr/bin:/bin", "HOME=" + home, "KEY=" + home + "/.ssh/key", "PROJECT=" + project,
 		"DATA=" + w.limits.Data, "BEECH=" + beech, "PACKAGE=" + w.limits.Root, "SSH_AUTH_SOCK=/tmp/agent",
 		"CLAUDE_ENV_FILE=" + home + "/env",
+		// The test binary with the race detector sleeps one second before it ends.
+		"GORACE=atexit_sleep_ms=0",
 	}
 	return w
 }
@@ -62,22 +67,26 @@ func newWorld(t *testing.T) *world {
 func (w *world) run(confined bool, script string) (string, error) {
 	w.t.Helper()
 	command := Command{Path: "/bin/sh", Args: []string{"sh", "-c", script}, Env: w.env}
+	var files []*os.File
 	if confined {
 		started, err := Wrap(command, w.limits)
 		if err != nil {
 			return "", err
 		}
 		defer func() {
+			w.refused = started.Refused()
 			if err := started.Close(); err != nil {
 				w.t.Error(err)
 			}
 		}()
 		command.Path, command.Args, command.Env = started.Path, started.Args, started.Env
+		files = started.Files()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	process := exec.CommandContext(ctx, command.Path)
 	process.Args, process.Env, process.Dir = command.Args, command.Env, w.limits.Project
+	process.ExtraFiles = files
 	output, err := process.CombinedOutput()
 	return string(output), err
 }
@@ -94,7 +103,10 @@ func (w *world) inside(script string) string {
 }
 
 // sandboxSaid reports that the sandbox itself failed, which would make each attempt look closed.
-func sandboxSaid(output string) bool { return strings.HasPrefix(output, "sandbox-exec:") }
+func sandboxSaid(output string) bool {
+	return strings.HasPrefix(output, "sandbox-exec:") || strings.HasPrefix(output, "bwrap:") ||
+		strings.HasPrefix(output, relayName+":")
+}
 
 // gets is an attempt that prints reached when the command succeeds.
 func gets(command string) string { return command + " >/dev/null && echo " + reached }
@@ -113,12 +125,18 @@ func (w *world) opens(name, script string, want bool) {
 // listen serves reached on the network until the test ends.
 func listen(t *testing.T, network, address string) string {
 	t.Helper()
+	return serve(t, network, address, http.HandlerFunc(
+		func(out http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(out, reached) }))
+}
+
+// serve answers on the network until the test ends, and returns where.
+func serve(t *testing.T, network, address string, handler http.Handler) string {
+	t.Helper()
 	listener, err := net.Listen(network, address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(
-		func(out http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(out, reached) })}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: handler}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	t.Cleanup(func() {
@@ -149,23 +167,30 @@ func socket(t *testing.T) string {
 
 func TestClosed(t *testing.T) {
 	w := newWorld(t)
-	for name, script := range map[string]string{
-		"a key in the home folder":            gets(`cat "$KEY"`),
-		"the values that Beech stores":        gets(`cat "$BEECH/credentials.json"`),
-		"another package":                     gets(`cat "$BEECH/store/other/x"`),
-		"the Git data of the project":         gets(`cat "$PROJECT/.git/config"`),
-		"Git data in another case":            gets(`cat "$PROJECT/.GIT/config"`),
-		"a write to the project":              gets(`touch "$PROJECT/new"`),
-		"a write to the package":              gets(`touch "$PACKAGE/new"`),
-		"a local address":                     "curl -sS -m 5 http://" + listen(t, "tcp", "127.0.0.1:0"),
-		"a local socket":                      "curl -sS -m 5 --unix-socket " + socket(t) + " http://x/",
-		"a list of the home folder":           gets(`ls "${KEY%/key}"`),
-		"a link to the key":                   gets(`ln -sf "$KEY" "$DATA/soft" && cat "$DATA/soft"`),
-		"a hard link to the key":              gets(`ln -f "$KEY" "$DATA/hard"`),
-		"a sandbox of its own":                gets(`/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/cat "$KEY" 2>/dev/null`),
-		"a program that runs as another user": gets(`/bin/ps -p 1`),
-		"the home of the account":             `/usr/bin/perl -e 'print "` + reached + `" if (getpwuid($<))[7]'`,
-	} {
+	w.env = append(w.env, "USERHOME="+w.home)
+	attempts := map[string]string{
+		"a key in the home folder":     gets(`cat "$KEY"`),
+		"the values that Beech stores": gets(`cat "$BEECH/credentials.json"`),
+		"another package":              gets(`cat "$BEECH/store/other/x"`),
+		"the Git data of the project":  gets(`cat "$PROJECT/.git/config"`),
+		"a write to the project":       gets(`touch "$PROJECT/new"`),
+		"a write to the package":       gets(`touch "$PACKAGE/new"`),
+		"a local address":              "curl -sS -m 5 http://" + listen(t, "tcp", "127.0.0.1:0"),
+		"a local socket":               "curl -sS -m 5 --unix-socket " + socket(t) + " http://x/",
+		"a list of the home folder":    gets(`ls -A "$USERHOME" | grep -qx .ssh`),
+		"a link to the key":            gets(`ln -sf "$KEY" "$DATA/soft" && cat "$DATA/soft"`),
+		"a hard link to the key":       gets(`ln -f "$KEY" "$DATA/hard"`),
+	}
+	if runtime.GOOS == "darwin" {
+		maps.Copy(attempts, map[string]string{
+			// Its file system finds ".git" in each letter case.
+			"Git data in another case":            gets(`cat "$PROJECT/.GIT/config"`),
+			"a sandbox of its own":                gets(`/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/cat "$KEY" 2>/dev/null`),
+			"a program that runs as another user": gets(`/bin/ps -p 1`),
+			"the home of the account":             `/usr/bin/perl -e 'print "` + reached + `" if (getpwuid($<))[7]'`,
+		})
+	}
+	for name, script := range attempts {
 		w.opens(name, script, false)
 	}
 }
@@ -202,6 +227,9 @@ func TestSignalStaysInside(t *testing.T) {
 // A keychain that the package can read gives nothing, because the service that opens it is closed. It is a temporary
 // one, made with a temporary home, so no search list changes.
 func TestKeychainService(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the keychain of macOS")
+	}
 	w := newWorld(t)
 	keychain := filepath.Join(w.limits.Data, "garden.keychain")
 	security := func(args ...string) {
@@ -227,7 +255,7 @@ func TestOpenAndPrivate(t *testing.T) {
 		"the project":         gets(`cat "$PROJECT/beds.txt"`),
 		"its data":            gets(`cat "$DATA/kept" && touch "$DATA/new"`),
 		"a writable check":    gets(`test -w "$DATA" && test -w "$HOME" && test -w "$TMPDIR"`),
-		"a temporary file":    gets(`mktemp -t bed && touch "$TMPDIR/x"`),
+		"a temporary file":    gets(`mktemp -t bed.XXXXXX && touch "$TMPDIR/x"`),
 		"a child and a pipe":  gets(`/bin/sh -c 'echo seed | grep -q seed'`),
 		"the private home":    gets(`touch ~/note && cat "$CLAUDE_CONFIG_DIR/beech.json"`),
 		"a removal in a root": gets(`mkdir "$DATA/d" && rm -r "$DATA/d"`),
@@ -267,6 +295,9 @@ func TestFixedPluginPath(t *testing.T) {
 }
 
 func TestNoStart(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the sandbox of macOS")
+	}
 	w := newWorld(t)
 	command := Command{Path: "/bin/sh", Args: []string{"sh", "-c", "true"}, Env: w.env}
 	refused := func(name, want string) {
@@ -288,12 +319,12 @@ func TestNoStart(t *testing.T) {
 	refused("a folder in its place", "is missing")
 	Program = real
 
-	system = "linux"
-	refused("Linux", "only on macOS")
+	system = "plan9"
+	refused("another system", "only on macOS and Linux")
 	system = "darwin"
 
-	w.limits.Grant.Network.Origins = []string{"https://example.invalid"}
-	refused("origins", "not supported yet")
+	w.limits.Grant.Network.Origins = []string{"example.invalid"}
+	refused("an origin without a scheme", "does not start with")
 	w.limits.Grant.Network.Origins = nil
 
 	project := w.limits.Project
@@ -319,6 +350,9 @@ func TestOddPath(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the profile of macOS")
+	}
 	w := newWorld(t)
 	started, err := Wrap(Command{Path: "/bin/sh", Args: []string{"sh"}, Env: w.env}, w.limits)
 	if err != nil {
@@ -333,7 +367,7 @@ func TestCheck(t *testing.T) {
 		t.Error(err)
 	}
 	// A profile that the sandbox cannot read.
-	started.before = []string{Program, "-p", "(bad", "--"}
+	started.check = []string{Program, "-p", "(bad", "--", "/usr/bin/true"}
 	if err := started.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "exit status 65") {
 		t.Errorf("%v", err)
 	}

@@ -4,6 +4,7 @@ package upstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -155,8 +156,6 @@ func (s *Session) prepare(ctx context.Context, view catalog.View, home store.Sto
 	switch {
 	case s.server.Broken != "":
 		return none, s.fail(Failed, "is broken: %s", s.server.Broken)
-	case definition.Transport == servers.SSE:
-		return none, s.fail(Failed, "uses SSE, which is not supported yet")
 	case s.server.Lacks != "":
 		return none, s.fail(CredentialMissing, "cannot start: %s", s.server.Lacks)
 	}
@@ -269,9 +268,9 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 		// Until the tools are read, the end of the startup time also ends each request.
 		stop := context.AfterFunc(ctx, s.web.end)
 		defer stop()
-		transport = &mcp.StreamableClientTransport{
-			Endpoint: filled.URL, HTTPClient: &http.Client{Transport: s.web, CheckRedirect: s.web.redirect},
-			MaxRetries: 1, DisableStandaloneSSE: true,
+		var err error
+		if transport, err = s.webTransport(filled); err != nil {
+			return err
 		}
 	}
 
@@ -422,6 +421,7 @@ func (s *Session) start(view catalog.View, filled servers.Definition) error {
 	})
 	if err == nil {
 		s.Warnings = append(s.Warnings, command.Warnings...)
+		command.Report = s.report
 		s.process, err = command.Start()
 	}
 	if err == nil {
@@ -441,6 +441,17 @@ func (s *Session) start(view catalog.View, filled servers.Definition) error {
 	return s.fail(NotReachable, "cannot be started as %q: %s", s.server.Definition.Command, reason)
 }
 
+// report puts into the log of the server what the sandbox keeps from its program. It can come at any time, so it does
+// not go into Warnings, which the caller reads.
+func (s *Session) report(text string) {
+	problem := fmt.Errorf("the server %q: %s", s.server.Name, text)
+	if s.link.events.Problem != nil {
+		s.link.events.Problem(problem)
+		return
+	}
+	fmt.Fprintln(os.Stderr, "beech: warning:", problem)
+}
+
 // helperHeaders runs the headersHelper of the definition. Nothing of its output is in an error.
 func (s *Session) helperHeaders(ctx context.Context, view catalog.View, filled servers.Definition) (http.Header, error) {
 	values := s.programValues()
@@ -451,6 +462,7 @@ func (s *Session) helperHeaders(ctx context.Context, view catalog.View, filled s
 	if err != nil {
 		return nil, err
 	}
+	command.Report = s.report
 	output, err := command.Output(ctx, helperLimit)
 	if err != nil {
 		return nil, err

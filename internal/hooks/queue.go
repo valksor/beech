@@ -45,11 +45,14 @@ type queued struct {
 	Host   string `json:"host,omitzero"`
 	HostID string `json:"host_id,omitzero"`
 	// Project and Directory are the two directories of the event.
-	Project   string    `json:"project"`
-	Directory string    `json:"directory"`
-	Input     []byte    `json:"input"`
-	Env       []string  `json:"env"`
-	Time      time.Time `json:"time"`
+	Project   string `json:"project"`
+	Directory string `json:"directory"`
+	// Profile is that of the caller, and OwnProjectHooks that the client runs those of the project itself.
+	Profile         string    `json:"profile,omitzero"`
+	OwnProjectHooks bool      `json:"own_project_hooks,omitzero"`
+	Input           []byte    `json:"input"`
+	Env             []string  `json:"env"`
+	Time            time.Time `json:"time"`
 }
 
 // apart splits off the async hooks, which run after the answer and have no effect on it.
@@ -95,6 +98,7 @@ func (r *runner) add(j job) error {
 		Session: r.event.session, Project: r.projectDir, Directory: r.event.directory, Input: input,
 		Env: launch.Kept(r.request.Env), Time: time.Now().UTC(),
 		Host: r.project.Session.Folder, HostID: r.project.Session.ID,
+		Profile: r.request.Caller.Profile, OwnProjectHooks: r.ownProjectHooks,
 	}, json.Deterministic(true), lenient)
 	if err != nil {
 		return fmt.Errorf("encode the entry of the queue: %w", err)
@@ -103,7 +107,11 @@ func (r *runner) add(j job) error {
 	if err != nil {
 		return err
 	}
-	queue := home.Queue(h.Package + "\x00" + r.event.session)
+	owner := h.Package
+	if h.project {
+		owner = r.project.Directory
+	}
+	queue := home.Queue(owner + "\x00" + r.event.session)
 	worker, full, err := queue.Add(r.ending, data, queueLimit)
 	if worker != nil {
 		err = errors.Join(err, startWorker(queue.Folder(), worker))
@@ -168,9 +176,11 @@ func Work(ctx context.Context, folder string) error {
 func (q queued) find(ctx context.Context) (*runner, *found) {
 	// Roles do not filter hooks, so the entry keeps none.
 	r := &runner{
-		request: Request{Client: q.Client, Env: q.Env, Caller: catalog.Caller{Dir: q.Project, Role: scope.DefaultRole}},
-		event:   event{name: q.Event, session: q.Session, directory: q.Directory},
-		ending:  ctx, projectDir: q.Project,
+		request: Request{
+			Client: q.Client, Env: q.Env, Caller: catalog.Caller{Dir: q.Project, Role: scope.DefaultRole, Profile: q.Profile},
+		},
+		event:  event{name: q.Event, session: q.Session, directory: q.Directory},
+		ending: ctx, projectDir: q.Project, ownProjectHooks: q.OwnProjectHooks,
 	}
 	if q.Host != "" {
 		later := session.Later(q.Host, q.HostID)

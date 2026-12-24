@@ -102,21 +102,27 @@ func TestRefusedPathsAndLinks(t *testing.T) {
 		"the same path twice": {root(func(m maker) []string {
 			return []string{m.link("twice", "top"), m.folder("twice", m.file("x", "x"))}
 		}), "twice"},
-		"absolute link":              {root(link("l", "/etc/passwd")), "is absolute"},
-		"link out of the tree":       {root(link("l", "../outside")), "leaves the marketplace"},
-		"link out, deeper":           {root(link("l", "plugins/../../outside")), "leaves the marketplace"},
-		"link to the tree's parent":  {root(link("l", "..")), "leaves the marketplace"},
-		"link that leaves by a link": {root(func(m maker) []string { return []string{m.link("d", "."), m.link("e", "d/..")} }), "leaves the marketplace"},
-		"link to nothing":            {root(link("l", "gone")), "points to nothing"},
-		"link with other case":       {root(link("l", "TOP")), "points to nothing"},
-		"link through a file":        {root(link("l", "top/..")), "points to nothing"},
-		"link loop":                  {root(func(m maker) []string { return []string{m.link("x", "y"), m.link("y", "x")} }), "loop"},
-		"link out of the package":    {own(link("l", "../b/shared")), `leaves the package folder "plugins/a"`},
-		"link that leaves and returns": {own(link("l", "../a/skills")),
-			`leaves the package folder "plugins/a"`},
-		"link out of the package by a link": {own(func(m maker) []string {
-			return []string{m.link("here", "."), m.link("l", "here/../b")}
-		}), `leaves the package folder "plugins/a"`},
+		"absolute link":                           {root(link("l", "/etc/passwd")), "is absolute"},
+		"link out of the tree":                    {root(link("l", "../outside")), "leaves the marketplace"},
+		"link out, deeper":                        {root(link("l", "plugins/../../outside")), "leaves the marketplace"},
+		"link to the tree's parent":               {root(link("l", "..")), "leaves the marketplace"},
+		"link that leaves by a link":              {root(func(m maker) []string { return []string{m.link("d", "."), m.link("e", "d/..")} }), "leaves the marketplace"},
+		"link to nothing":                         {root(link("l", "gone")), "points to nothing"},
+		"link with other case":                    {root(link("l", "TOP")), "points to nothing"},
+		"link through a file":                     {root(link("l", "top/..")), "points to nothing"},
+		"link loop":                               {root(func(m maker) []string { return []string{m.link("x", "y"), m.link("y", "x")} }), "loop"},
+		"link out of the package to the root":     {own(link("l", "../..")), "goes round in the repository"},
+		"link out of the package to a parent":     {own(link("l", "..")), "goes round in the repository"},
+		"link out of the package to .git":         {own(link("l", "../../.git")), "points to nothing"},
+		"link out of the package and of the tree": {own(link("l", "../../../x")), "leaves the marketplace"},
+		"folders that hold links to each other": {[]func(maker) []string{
+			func(m maker) []string {
+				return []string{
+					m.folder("x", m.link("y", "../z")), m.folder("z", m.link("x", "../x")),
+				}
+			},
+			func(m maker) []string { return []string{m.link("l", "../../x")} },
+		}, "goes round in the repository"},
 	}
 	for name, test := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -130,12 +136,17 @@ func TestRefusedPathsAndLinks(t *testing.T) {
 		"names with dots": root(func(m maker) []string {
 			return []string{m.file("..a", "1"), m.file("a..b", "2"), m.folder(".github", m.file("x", "x"))}
 		}),
-		"two names":                   root(func(m maker) []string { return []string{m.file("a", "1"), m.file("b", "2")} }),
-		"link to a file":              root(link("l", "top")),
-		"link up inside the tree":     own(link("l", "skills/s/../s/SKILL.md")),
-		"link to a folder":            own(link("l", "skills")),
-		"link into a package":         root(link("l", "plugins/b/shared")),
-		"link inside a link's folder": own(func(m maker) []string { return []string{m.link("here", "."), m.link("l", "here/skills")} }),
+		"two names":                    root(func(m maker) []string { return []string{m.file("a", "1"), m.file("b", "2")} }),
+		"link to a file":               root(link("l", "top")),
+		"link up inside the tree":      own(link("l", "skills/s/../s/SKILL.md")),
+		"link to a folder":             own(link("l", "skills")),
+		"link into a package":          root(link("l", "plugins/b/shared")),
+		"link inside a link's folder":  own(func(m maker) []string { return []string{m.link("here", "."), m.link("l", "here/skills")} }),
+		"link out of the package":      own(link("l", "../b/shared")),
+		"link that leaves and returns": own(link("l", "../a/skills")),
+		"link out of the package by a link": own(func(m maker) []string {
+			return []string{m.link("here", "."), m.link("l", "here/../b")}
+		}),
 		"submodule": root(one(func(m maker) string {
 			return "160000 commit 1111111111111111111111111111111111111111\tvendor"
 		})),

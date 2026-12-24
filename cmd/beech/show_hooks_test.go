@@ -23,7 +23,7 @@ func shownMarket(t *testing.T) (beech, dir string, claude, codex config.Profile)
 	t.Helper()
 	beech, home := isolate(t)
 	run := func(file, members string) string {
-		return fmt.Sprintf(`{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/%s\""%s}`, file, members)
+		return fmt.Sprintf(`{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}/%s\""%s}`, file, members)
 	}
 	hooks := func(groups ...string) string { return `{"hooks":{` + strings.Join(groups, ",") + `}}` }
 	install(t, testrepo.New(t, map[string]string{

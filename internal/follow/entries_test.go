@@ -96,3 +96,41 @@ func TestCheckOfEntryRepositories(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// A chosen package waits when the marketplace drops it, and one that was not chosen does not.
+func TestAChosenPackageThatIsGone(t *testing.T) {
+	_, repo, home := followed(t)
+	other := testrepo.New(t, files{rootSkill: "---\ndescription: one\n---\nFirst.\n"})
+	market := func(entries string) {
+		commit(t, repo, files{".claude-plugin/marketplace.json": `{"name": "garden", "plugins": [
+			{"name": "a", "source": "./a"}` + entries + `]}`})
+	}
+	beds := fmt.Sprintf(`, {"name": "beds", "source": {"source": "url", "url": %q}}`, other)
+	market(beds + fmt.Sprintf(`, {"name": "shed", "source": {"source": "url", "url": %q}}`, other+"-none"))
+	found, err := home.PrepareChoice(bg, "garden", nil, []string{"shed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(home.Activate(bg, found), found.Close()); err != nil {
+		t.Fatal(err)
+	}
+	before := sourceOf(t, home)
+
+	// A new entry and a dropped one that nobody chose need no person.
+	market(beds + fmt.Sprintf(`, {"name": "new", "source": {"source": "url", "url": %q}}`, other+"-new"))
+	makeDue(t, home)
+	check(t, home)
+	after := sourceOf(t, home)
+	if after.Active == before.Active || after.Waiting != nil || after.LastError != "" {
+		t.Fatalf("%+v %+v", after, after.Waiting)
+	}
+
+	market("")
+	makeDue(t, home)
+	check(t, home)
+	got := sourceOf(t, home)
+	if got.Active != after.Active || got.Waiting == nil ||
+		!strings.Contains(strings.Join(got.Waiting.Reasons, "; "), "the chosen package beds is no longer in the") {
+		t.Errorf("%+v %+v", got, got.Waiting)
+	}
+}

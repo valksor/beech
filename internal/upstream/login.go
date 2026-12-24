@@ -184,7 +184,8 @@ func LoginBinding(server catalog.Server) secrets.Binding {
 func LoginConfig(server catalog.Server, target Target) login.Config {
 	declared := server.Definition.OAuth
 	return login.Config{
-		Server: target.URL, Headers: target.Headers, Hidden: target.Hidden, Scopes: declared.Scopes,
+		Server: target.URL, Headers: target.Headers, Events: target.Events, Hidden: target.Hidden,
+		Scopes:   declared.Scopes,
 		ClientID: declared.ClientID, ClientSecret: declared.ClientSecret,
 		Callback: declared.CallbackURL, Host: server.Definition.CallbackHost(), Port: declared.CallbackPort,
 	}
@@ -246,6 +247,8 @@ type Target struct {
 	// URL is filled in, and Headers go only to it. They have no Authorization.
 	URL     string
 	Headers http.Header
+	// Events means the older SSE transport, which a client opens with a GET.
+	Events bool
 	// Overridden means that the headersHelper prints Authorization, which wins over a login.
 	Overridden bool
 	// Hidden are the values that no shown text may have.
@@ -273,7 +276,9 @@ func LoginTarget(ctx context.Context, view catalog.View, server catalog.Server) 
 	if err != nil {
 		return Target{}, err
 	}
-	target := Target{URL: filled.URL, Headers: http.Header{}, InAddress: s.storedNames()}
+	target := Target{
+		URL: filled.URL, Headers: http.Header{}, InAddress: s.storedNames(), Events: definition.Transport == servers.SSE,
+	}
 	address, _, _ := strings.Cut(definition.URL, "?")
 	target.InAddress = slices.DeleteFunc(target.InAddress, func(name string) bool {
 		return !strings.Contains(address, "${"+name+"}") && !strings.Contains(address, "${"+name+":-")
