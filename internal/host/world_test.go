@@ -105,6 +105,7 @@ echo "The bees are calm."
 			hook("task.sh") + `}]}]}}`,
 		"keepers/h/task.sh": `cat >"$HOME/task"`,
 		"bees/.mcp.json":    `{"mcpServers":{"hum":{"command":"hum"}}}`,
+		"bees/.lsp.json":    `{"comb":{"command":"comb"}}`,
 		// "twin" has a server of the same name as that of "seeds", and "pair" needs both.
 		"twin/.mcp.json":                  `{"mcpServers":{"almanac":{"command":"twin"}}}`,
 		"pair/.claude-plugin/plugin.json": `{"name":"pair","dependencies":["seeds","twin"]}`,

@@ -330,3 +330,32 @@ func TestSessionWritesNothingOnAnError(t *testing.T) {
 		t.Error("a refused session is stored", err, context.Background().Err())
 	}
 }
+
+// A host can support what Beech does not run, but only of what the session gets.
+func TestComponentsForTheHost(t *testing.T) {
+	w := newWorld(t)
+	w.configure(`"rules":[{"name":"bees","directory":"` + w.dir + `","packages":["beds@garden","bees@garden"]}],
+		"roles":{"idle":{},"hives":{"packages":["bees@garden"]},"beds":{"packages":["beds@garden"]}}`)
+	c := dial(t)
+	for more, want := range map[string]int{
+		"":                       1,
+		`,"role":"hives"`:        1,
+		`,"role":"beds"`:         0,
+		`,"role":"idle"`:         0,
+		`,"off":["bees@garden"]`: 0,
+		`,"off":["beds@garden"]`: 1,
+	} {
+		found := c.call("catalog", w.session(c, more).of(""))["not_run"].([]any)
+		if len(found) != want {
+			t.Fatalf("%s: %v", more, found)
+		}
+		if want == 0 {
+			continue
+		}
+		got := found[0].(map[string]any)
+		if got["package"] != "bees@garden" || got["kind"] != "lsp-server" || got["name"] != "comb" ||
+			got["file"] != ".lsp.json" || quoted(t, got["declaration"]) != `{"command":"comb"}` {
+			t.Errorf("%s: %v", more, got)
+		}
+	}
+}

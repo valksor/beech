@@ -206,7 +206,7 @@ After a restart of `beech host`: `{"action": "attach", "handle", "key"}`. The re
 
 ## `catalog`
 
-`{"handle": "bs_..."}` lists all that the session gets. The result is `items` and `problems`.
+`{"handle": "bs_..."}` lists all that the session gets. The result is `items`, `not_run` and `problems`.
 
 Each item has:
 
@@ -231,6 +231,8 @@ Each item has:
 | `note` | server, tool | a server: what a person or an agent must do before it works. A tool: why it has no `direct_name` |
 
 `beech show <directory> --json` has the same list in `catalog`, for a terminal.
+
+`not_run` lists the components of the packages of this session that Beech does not run, for example a language server. Your program can support them itself. Each has `marketplace`, `package`, `kind`, `name`, `file`, `digest` and `declaration`, which is the text of the package.
 
 ## `hook`
 
@@ -419,7 +421,7 @@ The package `beds@garden` has a skill and two hooks: one adds a text at the star
 > {"id":2,"method":"session","params":{"action":"new","directory":"/home/ann/garden","session_id":"spring-1","commands":true,"events":["SessionStart","PreToolUse","PostToolUse"],"tools":["*"]}}
 < {"id":2,"result":{"handle":"bs_HANDLE","key":"bk_KEY","send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"environment":{"BEECH_SESSION":"bs_HANDLE"},"problems":[]}}
 > {"id":3,"method":"catalog","params":{"handle":"bs_HANDLE"}}
-< {"id":3,"result":{"items":[{"ref":"beds@garden/skill/watering","name":"beds:watering","kind":"skill","description":"How to water the beds.","package":"beds@garden","revision":"REVISION","person_only":false}],"problems":[]}}
+< {"id":3,"result":{"items":[{"ref":"beds@garden/skill/watering","name":"beds:watering","kind":"skill","description":"How to water the beds.","package":"beds@garden","revision":"REVISION","person_only":false}],"not_run":[],"problems":[]}}
 > {"id":4,"method":"hook","params":{"handle":"bs_HANDLE","event":"SessionStart","source":"startup"}}
 < {"id":4,"result":{"decision":"none","context":"The beds are dry.","end_turn":false,"continue":false,"hooks":[{"package":"beds@garden","revision":"REVISION","hook":"SessionStart:soil.sh","result":"none","duration_ms":4,"decided":false}]}}
 > {"id":5,"method":"hook","params":{"handle":"bs_HANDLE","event":"PreToolUse","call_id":"call-1","tool":"Bash","input":{"command":"ls beds"}}}

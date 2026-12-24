@@ -61,3 +61,13 @@ func (v View) NotRun() []NotRun {
 	}
 	return result
 }
+
+// NotRunHere are those of the packages that the rules turn on here and of which the role gives something.
+func (v View) NotRunHere() []NotRun {
+	on := map[string]bool{}
+	for _, entry := range v.Listed() {
+		key := entry.Name + "@" + entry.Marketplace
+		on[key] = v.gives(key)
+	}
+	return slices.DeleteFunc(v.NotRun(), func(component NotRun) bool { return !on[component.Package] })
+}
