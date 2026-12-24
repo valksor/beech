@@ -38,22 +38,38 @@ type runOutput struct {
 	DroppedBytes int64    `json:"dropped_bytes,omitempty" jsonschema:"bytes of output that were cut"`
 }
 
-func (s *session) run(ctx context.Context, _ *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, runOutput, error) {
+func (s *session) run(ctx context.Context, request *mcp.CallToolRequest, in runInput) (
+	*mcp.CallToolResult, runOutput, error,
+) {
 	view := catalog.Resolve(s.caller)
 	limit, err := timeLimit(in.Timeout)
 	if err != nil {
 		return nil, runOutput{}, err
 	}
+	around := aroundShell(view, request, in.Command)
+	var denied *mcp.CallToolResult
 	found, err := launch.Run(ctx, s.ending, view, os.Environ(), launch.Call{
 		Package: in.Package, Command: in.Command, Directory: in.Directory, Input: in.Input, Timeout: limit,
+		Before: around.gate(ctx, &denied),
 	})
-	if found == nil {
+	switch {
+	case denied != nil:
+		return denied, runOutput{}, nil
+	case found == nil:
 		return nil, runOutput{}, withProblems(err, view)
 	}
 	result, out, err := programResult(found, err)
-	// Without an error, the SDK makes the answer from the output.
-	if err != nil || !result.IsError {
+	if err != nil {
 		return nil, out, err
+	}
+	result = around.after(ctx, result, bashResponse(out))
+	// The SDK writes the structured content again from out, so out must not have what a hook replaced.
+	if around.replaced != nil {
+		out = runOutput{ExitCode: out.ExitCode, Stdout: textOf(around.replaced)}
+	}
+	// Without an error or a text of a hook, the SDK makes the answer from the output.
+	if !result.IsError && around.replaced == nil && len(around.notes) == 0 {
+		return nil, out, nil
 	}
 	return result, out, nil
 }

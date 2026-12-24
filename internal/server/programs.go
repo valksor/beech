@@ -50,7 +50,8 @@ func offeredPrograms(view catalog.View) []catalog.Program {
 
 // runDeclared starts a declared program for a call of call_read or of its own tool.
 func (s *session) runDeclared(
-	ctx context.Context, view catalog.View, program catalog.Program, arguments json.RawMessage,
+	ctx context.Context, view catalog.View, request *mcp.CallToolRequest, program catalog.Program,
+	arguments json.RawMessage,
 ) *mcp.CallToolResult {
 	var in programInput
 	// Not the first version, which would accept a key in other letter case.
@@ -62,16 +63,21 @@ func (s *session) runDeclared(
 	if err != nil {
 		return answered(view, nil, err)
 	}
+	around := aroundShell(view, request, slices.Concat(program.Command, in.Args))
+	var denied *mcp.CallToolResult
 	found, err := launch.RunDeclared(ctx, s.ending, view, os.Environ(), program, in.Args,
-		launch.Call{Directory: in.Directory, Timeout: limit})
-	if found == nil {
+		launch.Call{Directory: in.Directory, Timeout: limit, Before: around.gate(ctx, &denied)})
+	switch {
+	case denied != nil:
+		return denied
+	case found == nil:
 		return answered(view, nil, err)
 	}
-	result, _, err := programResult(found, err)
+	result, out, err := programResult(found, err)
 	if err != nil {
 		return answered(view, nil, err)
 	}
-	return result
+	return around.after(ctx, result, bashResponse(out))
 }
 
 // programMatches are the declared programs that search finds.

@@ -47,6 +47,8 @@ type Call struct {
 	keep int
 	// background lets what a program leaves of its group stay after a normal end, as a hook may.
 	background bool
+	// Before, when set, runs after the gates and before the program starts. Its error refuses the call.
+	Before func() error
 }
 
 // Result is what a program did. ExitCode is -1 when the program did not end by itself.
@@ -102,6 +104,12 @@ func start(
 	for _, snapshot := range prepared.Snapshots {
 		if lock, lockErr := store.Share(snapshot); lockErr == nil { // reason: the program runs also without the lock
 			defer func() { err = errors.Join(err, lock.Close()) }()
+		}
+	}
+	// Before the time limit starts, which is for the program alone.
+	if call.Before != nil {
+		if err := call.Before(); err != nil {
+			return nil, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, call.Timeout)

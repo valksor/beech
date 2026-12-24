@@ -3,8 +3,10 @@ package hooks
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,6 +59,10 @@ type runner struct {
 	ending context.Context
 	// lastFailure is that of the last run that failed, in the order of the hooks.
 	lastFailure *Failure
+	// fixed, own and ownInput are those of a ToolEvent.
+	fixed    bool
+	own      string
+	ownInput jsontext.Value
 }
 
 // Run returns what "beech hook" prints for the event. It is nothing when there is nothing to say.
@@ -235,6 +241,10 @@ func (r *runner) jobs(e event) []job {
 			}
 			// A rule for Bash on a Monitor command cannot allow or change that command.
 			weak = weak || got.fields.text("tool_name") == "Monitor" && strings.HasPrefix(h.If, "Bash")
+			if h.Package == r.own {
+				got.fields = maps.Clone(got.fields)
+				got.fields["tool_input"] = r.ownInput
+			}
 			result = append(result, job{index: index, hook: h, call: got, weak: weak && beforeTool(e.name)})
 		}
 	}
