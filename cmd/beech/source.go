@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -27,12 +28,13 @@ func runSource(ctx context.Context, args []string) error {
 	}
 	flags := flag.NewFlagSet("source "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	var ref string
+	var ref, name string
 	var asJSON bool
 	var want int
 	switch args[0] {
 	case "add":
 		flags.StringVar(&ref, "ref", "", "")
+		flags.StringVar(&name, "name", "", "")
 		want = 1
 	case "list":
 		flags.BoolVar(&asJSON, "json", false, "")
@@ -50,7 +52,7 @@ func runSource(ctx context.Context, args []string) error {
 	}
 	switch args[0] {
 	case "add":
-		return addSource(ctx, values[0], ref)
+		return addSource(ctx, values[0], ref, name)
 	case "update":
 		return updateSource(ctx, values[0])
 	case "rollback":
@@ -144,7 +146,7 @@ func parseWant(flags *flag.FlagSet, args []string, want int) ([]string, error) {
 	return values, err
 }
 
-func addSource(ctx context.Context, address, ref string) (err error) {
+func addSource(ctx context.Context, address, ref, given string) (err error) {
 	if err := requireTerminal(); err != nil {
 		return err
 	}
@@ -152,11 +154,21 @@ func addSource(ctx context.Context, address, ref string) (err error) {
 	if err != nil {
 		return err
 	}
-	candidate, err := home.Prepare(ctx, address, ref)
+	candidate, err := home.PrepareNamed(ctx, address, ref, func(proposal string) (string, error) {
+		if given != "" {
+			return given, nil
+		}
+		answer, err := ask(ctx, fmt.Sprintf("The source has no marketplace file. Give it a name, or press Enter for %q: ",
+			proposal))
+		return cmp.Or(answer, proposal), err
+	})
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, candidate.Close()) }()
+	if market := candidate.Snapshot.Marketplace; given != "" && !market.Loose {
+		return fmt.Errorf("--name is only for a source without a marketplace file: this one has the name %q", market.Name)
+	}
 
 	describe(os.Stdout, candidate.Snapshot)
 	name := candidate.Snapshot.Marketplace.Name
@@ -256,6 +268,9 @@ var runnable = []string{
 func describe(out io.Writer, snapshot store.Snapshot) {
 	market := snapshot.Marketplace
 	line(out, "Marketplace %s", market.Name)
+	if market.Loose {
+		line(out, "  The source has no marketplace file. Its skills are one package.")
+	}
 	if market.Owner != "" {
 		line(out, "  owner: %s", market.Owner)
 	}
@@ -264,7 +279,10 @@ func describe(out io.Writer, snapshot store.Snapshot) {
 	}
 	line(out, "  source: %s", snapshot.Source)
 	for _, commit := range snapshot.Commits {
-		line(out, "  commit: %s", commit.Commit)
+		// The other commits are shown with their packages.
+		if commit.Package == "" {
+			line(out, "  commit: %s", commit.Commit)
+		}
 	}
 	line(out, "  snapshot: %s", snapshot.ID)
 	for _, component := range market.Unsupported {
@@ -292,6 +310,9 @@ func describePackage(out io.Writer, market string, pkg pkgformat.Package) {
 		line(out, "  layout: %s", pkg.Layout)
 	}
 	line(out, "  license: %s", declared(pkg.License))
+	if pkg.Origin != nil {
+		line(out, "  %s", originText(pkg.Origin))
+	}
 	for _, dependency := range pkg.Dependencies {
 		line(out, "  %s", dependencyText(dependency))
 	}
@@ -341,6 +362,9 @@ func dependencyText(dependency pkgformat.Dependency) string {
 
 // componentLines describe a component. A hook has one line for each of its handlers.
 func componentLines(component pkgformat.Component, layout string) []string {
+	if component.Kind == pkgformat.KindOption {
+		return []string{optionLine(component)}
+	}
 	if component.Kind == "hook" || component.Kind == "portable-hook" {
 		single := pkgformat.Package{Layout: layout, Components: []pkgformat.Component{component}}
 		var result []string
@@ -424,7 +448,8 @@ func componentText(component pkgformat.Component, layout string) string {
 }
 
 func inlineText(pkg string, item pkgformat.Item) string {
-	return fmt.Sprintf("can run: inline shell in the %s %s:%s (%s)", item.Kind, pkg, item.Name, item.File)
+	return fmt.Sprintf("can run: inline shell in the %s %s:%s (%s)", item.Kind, pkg, item.Name,
+		cmp.Or(item.File, "marketplace entry"))
 }
 
 func executableText(pkg string, item pkgformat.Item, file string) string {
@@ -441,6 +466,9 @@ func itemText(pkg string, item pkgformat.Item) string {
 	}
 	if len(item.AllowedTools) > 0 {
 		marks += " [asks for: " + strings.Join(item.AllowedTools, ", ") + "]"
+	}
+	if len(item.Servers) > 0 {
+		marks += " [MCP servers, not started: " + strings.Join(item.Servers, ", ") + "]"
 	}
 	if len(item.Unsupported) > 0 {
 		marks += " [not supported: " + strings.Join(item.Unsupported, ", ") + "]"

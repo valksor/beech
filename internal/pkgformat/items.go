@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -84,7 +85,7 @@ func (r *reader) skill(dir, name string) error {
 		return err
 	}
 	item := Item{Kind: "skill", File: file, SupportingFiles: supporting, Executables: executables}
-	r.item(item, func(meta map[string]any) string {
+	r.item(item, nil, func(meta map[string]any) string {
 		if own, ok := meta["name"].(string); ok && own != "" {
 			return own
 		}
@@ -104,7 +105,7 @@ func (r *reader) commands() error {
 		var named object
 		if from.value.Kind() == '{' && json.Unmarshal(from.value, &named) == nil {
 			for _, name := range sortedKeys(named) {
-				r.add(r.component("command", name, from.file, named[name]))
+				r.mappedCommand(name, from.file, named[name])
 			}
 			continue
 		}
@@ -139,7 +140,7 @@ func (r *reader) commandFolder(dir string) error {
 
 func (r *reader) command(file, name string) {
 	if !r.listed("command", file) {
-		r.item(Item{Kind: "command", File: file}, func(map[string]any) string { return name })
+		r.item(Item{Kind: "command", File: file}, nil, func(map[string]any) string { return name })
 	}
 }
 
@@ -150,7 +151,7 @@ func (r *reader) agents() error {
 			target, ok := r.path(from)
 			switch {
 			case !ok:
-			case r.isFile(target) && path.Ext(target) == ".md":
+			case r.isFile(target) && isAgentFile(target):
 				r.agent(target, "")
 			default:
 				r.add(r.component("bad-path", target, from.file, nil))
@@ -165,7 +166,7 @@ func (r *reader) agents() error {
 		switch {
 		case folderLink:
 			r.add(Component{Kind: "folder-link", Name: file, File: file})
-		case path.Ext(file) == ".md":
+		case isAgentFile(file):
 			folders := strings.TrimPrefix(path.Dir(file), "agents")
 			r.agent(file, strings.TrimPrefix(folders, "/"))
 		}
@@ -176,8 +177,8 @@ func (r *reader) agent(file, folders string) {
 	if r.listed("agent", file) {
 		return
 	}
-	r.item(Item{Kind: "agent", File: file}, func(meta map[string]any) string {
-		name := strings.TrimSuffix(path.Base(file), ".md")
+	r.item(Item{Kind: "agent", File: file}, nil, func(meta map[string]any) string {
+		name := strings.TrimSuffix(path.Base(file), path.Ext(file))
 		if own, ok := meta["name"].(string); ok && own != "" {
 			name = own
 		}
@@ -192,13 +193,28 @@ func (r *reader) listed(kind, file string) bool {
 	return slices.ContainsFunc(r.pkg.Items, func(i Item) bool { return i.Kind == kind && i.File == file })
 }
 
-// item reads the main file and adds the item. A broken item is listed with the reason.
-func (r *reader) item(item Item, name func(map[string]any) string) {
-	data, err := fs.ReadFile(r.fsys, item.File)
+// item reads the text of an item and adds it. replaced are front matter values that the declaration sets. A broken
+// item is listed with the reason.
+func (r *reader) item(item Item, replaced map[string]any, name func(map[string]any) string) {
+	data := []byte(item.Content)
+	var err error
+	if item.Content == "" {
+		data, err = fs.ReadFile(r.fsys, item.File)
+	}
 	var meta map[string]any
 	var body string
-	if err == nil {
+	switch {
+	case err != nil:
+	case path.Ext(item.File) == ".toml":
+		meta, body, err = r.tomlAgent(&item, data)
+	default:
 		meta, body, err = frontMatter(string(data))
+	}
+	if len(replaced) > 0 {
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		maps.Copy(meta, replaced)
 	}
 	item.Name = name(meta)
 	if err == nil {
@@ -283,6 +299,7 @@ func (r *reader) describe(item *Item, meta map[string]any, body string) error {
 		}
 	}
 	item.InlineShell = inlineShell.MatchString(body)
+	item.Options = OptionReferences(body)
 	if hooks != nil {
 		r.add(r.component("hook", item.Kind+" "+item.Name, item.File, hooks))
 	}
@@ -339,8 +356,13 @@ func frontMatter(text string) (map[string]any, string, error) {
 	return meta, body, nil
 }
 
-// Body is the text of an item without its front matter.
-func Body(text string) (string, error) {
+// Body is what an agent reads of an item: the text without its front matter, or the instructions of a TOML agent.
+// text is the content of the file of the item, or its inline content.
+func Body(item Item, text string) (string, error) {
+	if item.Content == "" && path.Ext(item.File) == ".toml" {
+		_, instructions, err := readTOML(text)
+		return instructions, err
+	}
 	_, body, err := frontMatter(text)
 	return body, err
 }

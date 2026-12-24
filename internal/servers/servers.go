@@ -51,6 +51,8 @@ type Definition struct {
 
 	// Variables are the names that a person stores a value for.
 	Variables []string
+	// Options are the userConfig keys that the declaration names.
+	Options []string
 	// Unread are the keys that Beech does not read.
 	Unread []string
 	// OAuth is what the declaration says about a login to the server.
@@ -190,15 +192,21 @@ func read(component pkgformat.Component, layout string) (Definition, error) {
 		return d, err
 	}
 
-	seen := map[string]bool{}
-	_, _, err = d.substitute(func(name string) (string, bool) {
-		if !fromBeech(name) {
+	seen, options := map[string]bool{}, map[string]bool{}
+	d.substitute(func(name string) (string, bool) {
+		if key, ok := OptionName(name); ok {
+			options[key] = true
+		} else if !fromBeech(name) {
 			seen[name] = true
 		}
 		return "", false
 	})
-	d.Variables = slices.Sorted(maps.Keys(seen))
-	return d, err
+	d.Variables, d.Options = slices.Sorted(maps.Keys(seen)), slices.Sorted(maps.Keys(options))
+	// A shell would read a value as a part of the command.
+	if strings.Contains(d.HeadersHelper, "${user_config.") {
+		return d, errors.New("\"headersHelper\" cannot use ${user_config.*}: read CLAUDE_PLUGIN_OPTION_<KEY> in it")
+	}
+	return d, nil
 }
 
 // transport reads "type", or finds the transport by "command" and "url". It removes "type".

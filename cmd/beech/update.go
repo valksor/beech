@@ -196,10 +196,10 @@ func summarize(out io.Writer, home store.Store, old, next store.Snapshot) error 
 	line(out, "")
 	line(out, "Summary of the change of the marketplace %s:", market)
 	for _, commit := range old.Commits {
-		line(out, "  old commit: %s", commit.Commit)
+		line(out, "  old commit: %s", commitText(commit))
 	}
 	for _, commit := range next.Commits {
-		line(out, "  new commit: %s", commit.Commit)
+		line(out, "  new commit: %s", commitText(commit))
 	}
 	if len(changes) == 0 {
 		line(out, "Nothing in the packages changed.")
@@ -247,6 +247,7 @@ func printChange(out io.Writer, market string, change store.PackageChange) {
 		return
 	}
 	line(out, "Changed: package %s@%s", change.Name, market)
+	printOrigin(out, old.Origin, next.Origin)
 	if old.Version != next.Version {
 		line(out, "  version: %s to %s", declared(old.Version), declared(next.Version))
 	}
@@ -313,6 +314,42 @@ func printDelta[T any](out io.Writer, delta store.Delta[T], text func(T) []strin
 // oneLine is for what printDelta shows in one line.
 func oneLine[T any](text func(T) string) func(T) []string {
 	return func(value T) []string { return []string{text(value)} }
+}
+
+func commitText(commit store.Commit) string {
+	if commit.Package == "" {
+		return commit.Commit
+	}
+	return fmt.Sprintf("%s (package %s, from %s)", commit.Commit, commit.Package, commit.Source)
+}
+
+func printOrigin(out io.Writer, old, next *pkgformat.Origin) {
+	if was, now := originText(old), originText(next); was != now {
+		line(out, "  %s", now)
+		line(out, "    was: %s", was)
+	}
+}
+
+// originText says where the files of a package are from.
+func originText(origin *pkgformat.Origin) string {
+	if origin == nil {
+		return "from: the marketplace folder"
+	}
+	text := "from: " + origin.Address
+	if origin.Path != "" {
+		text += ", path " + origin.Path
+	}
+	if origin.Ref != "" {
+		text += ", ref " + origin.Ref
+	}
+	text += ", commit " + origin.Commit
+	if origin.SHA != "" {
+		text += " (pinned by the entry)"
+	}
+	if origin.Fetched != "" {
+		text += ", read through " + origin.Fetched
+	}
+	return text
 }
 
 func declared(value string) string {

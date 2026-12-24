@@ -48,15 +48,18 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 		return "", fmt.Errorf("open the package folder: %w", err)
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
-	data, err := root.ReadFile(filepath.FromSlash(item.Info.File))
+	// An inline text has no folder of its own.
+	data, folder := []byte(item.Info.Content), item.Root
+	if item.Info.Content == "" {
+		if data, err = root.ReadFile(filepath.FromSlash(item.Info.File)); err != nil {
+			return "", fmt.Errorf("read %s: %w", item.Name, err)
+		}
+		folder = filepath.Join(item.Root, filepath.FromSlash(path.Dir(item.Info.File)))
+	}
+	body, err := pkgformat.Body(item.Info, string(data))
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", item.Name, err)
 	}
-	body, err := pkgformat.Body(string(data))
-	if err != nil {
-		return "", fmt.Errorf("read %s: %w", item.Name, err)
-	}
-	folder := filepath.Join(item.Root, filepath.FromSlash(path.Dir(item.Info.File)))
 
 	var text strings.Builder
 	fmt.Fprintf(&text, "Folder of this %s: %s\n", item.Info.Kind, folder)
@@ -73,7 +76,8 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 		fmt.Fprintf(&text, "%s%s\n", RunHeader, run)
 	}
 	if item.Info.InlineShell {
-		text.WriteString("Beech did not run the inline shell in this text. Run that command in your own shell.\n")
+		text.WriteString("Before you follow this text, run each command that it marks as !`command` or in a ```! block " +
+			"in your own shell, and use its output there. Beech did not run them.\n")
 	}
 	if item.Info.Kind == "agent" {
 		for _, line := range []struct {
@@ -82,6 +86,7 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 			{"Model", item.Info.Model},
 			{"Tools", strings.Join(item.Info.AllowedTools, ", ")},
 			{"Disallowed tools", strings.Join(item.Info.DisallowedTools, ", ")},
+			{"MCP servers of this agent, which Beech does not start", strings.Join(item.Info.Servers, ", ")},
 		} {
 			if line.value != "" {
 				fmt.Fprintf(&text, "%s: %s\n", line.label, line.value)
@@ -89,18 +94,21 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 		}
 	}
 	text.WriteString("\n")
-	text.WriteString(fill(strings.TrimLeft(body, "\n"), arguments, item.Info.ArgumentNames, map[string]string{
+	values := map[string]string{
 		"CLAUDE_PLUGIN_ROOT": item.Root,
 		"CLAUDE_PLUGIN_DATA": item.Data,
 		"CLAUDE_PROJECT_DIR": v.Directory,
 		"CLAUDE_SKILL_DIR":   folder,
-	}))
+	}
+	textValues(v.packages[item.PackageName()].options, values)
+	text.WriteString(fill(strings.TrimLeft(body, "\n"), arguments, item.Info.ArgumentNames, values))
 	return text.String(), nil
 }
 
 // fill replaces the placeholders in one pass, so that an inserted value is never expanded again.
 func fill(body, arguments string, names []string, variables map[string]string) string {
-	pattern := `\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|CLAUDE_PROJECT_DIR|CLAUDE_SKILL_DIR)\}` +
+	pattern := `\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|CLAUDE_PROJECT_DIR|CLAUDE_SKILL_DIR` +
+		`|user_config\.[A-Za-z_][A-Za-z0-9_]*)\}` +
 		`|\$ARGUMENTS(?:\[([0-9]+)\])?|\$([0-9]+)\b`
 	var quoted []string
 	for _, name := range names {
@@ -126,7 +134,10 @@ func fill(body, arguments string, names []string, variables map[string]string) s
 		}
 		value := body[match[0]:match[1]] // a missing argument leaves the placeholder
 		if name, ok := group(1); ok {
-			value = variables[name]
+			// An option that is not declared stays as it is.
+			if found, known := variables[name]; known {
+				value = found
+			}
 		} else {
 			placeholders = true
 			index := -1
@@ -259,7 +270,9 @@ func (v View) hiddenFile(item Item, file string) (bool, error) {
 		return folder == "." || name == folder || strings.HasPrefix(name, folder+"/")
 	}
 	return slices.ContainsFunc(v.Items, func(other Item) bool {
-		if other.Offered() || other.Marketplace != item.Marketplace {
+		// A package of another repository has no folder in the marketplace, and shares no file with another one.
+		apart := other.Package != item.Package && (other.Dir == "" || item.Dir == "")
+		if other.Offered() || other.Marketplace != item.Marketplace || apart {
 			return false
 		}
 		if wanted == in(other.Dir, other.Info.File) {

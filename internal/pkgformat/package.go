@@ -285,16 +285,23 @@ func (r *reader) declared(key string) []declared {
 	return result
 }
 
+// inside cleans a relative path of something that the package has.
+func (r *reader) inside(text string) (string, bool) {
+	clean := path.Clean(text)
+	relative := text == "." || strings.HasPrefix(text, "./")
+	if !relative || strings.Contains(text, `\`) || slices.Contains(strings.Split(text, "/"), "..") {
+		return "", false
+	}
+	_, err := fs.Stat(r.fsys, clean)
+	return clean, err == nil
+}
+
 // path checks a declared path. It reports a bad one as a component and returns false.
 func (r *reader) path(from declared) (string, bool) {
 	var text string
 	if json.Unmarshal(from.value, &text) == nil {
-		clean := path.Clean(text)
-		relative := text == "." || strings.HasPrefix(text, "./")
-		if relative && !strings.Contains(text, `\`) && !slices.Contains(strings.Split(text, "/"), "..") {
-			if _, err := fs.Stat(r.fsys, clean); err == nil {
-				return clean, true
-			}
+		if clean, ok := r.inside(text); ok {
+			return clean, true
 		}
 	}
 	r.add(r.component("bad-path", string(compact(from.value)), from.file, nil))

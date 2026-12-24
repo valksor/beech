@@ -2,6 +2,7 @@
 package catalog
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"fmt"
 	"maps"
@@ -101,8 +102,9 @@ type View struct {
 type installed struct {
 	market, dir string
 	pkg         pkgformat.Package
-	// source is the address of the marketplace, and revision its commit.
+	// source is the address of the marketplace, and revision the commit of the package.
 	source, revision string
+	options          []Option
 }
 
 type resolution struct {
@@ -162,6 +164,7 @@ func Resolve(caller Caller) View {
 	problem(err)
 
 	packages, order := installedPackages(home, sources, problem)
+	readOptions(packages, settings, home, problem)
 	r := newResolution(packages)
 	r.programs = settings.Programs
 
@@ -231,7 +234,7 @@ func Resolve(caller Caller) View {
 				Data:    filepath.Join(home.Dir(), "data", entry.market, entry.pkg.Name),
 				Matched: r.named[key],
 			}
-			item.Reason = refusal(key, key+"/"+info.Kind+"/"+info.Name, info.Broken)
+			item.Reason = cmp.Or(refusal(key, key+"/"+info.Kind+"/"+info.Name, info.Broken), entry.lacks(key, info.Options))
 			if item.Reason == "" {
 				item.Allowed = true
 				if info.PersonOnly {
@@ -414,6 +417,8 @@ func (r *resolution) broken(key string) string {
 				reason = fmt.Sprintf("its dependency %s is off", other)
 			case r.broken(other) != "":
 				reason = fmt.Sprintf("its dependency %s is off: %s", other, r.broken(other))
+			case dependency.Version != "" && unfit(target.pkg, dependency.Version) != "":
+				reason = fmt.Sprintf("its dependency %s %s", other, unfit(target.pkg, dependency.Version))
 			default:
 				continue
 			}
@@ -474,11 +479,23 @@ func (r *resolution) notes(rules []config.Rule, role config.Role, own map[string
 		case r.broken(key) != "":
 			notes = append(notes, fmt.Sprintf("the package %s is off: %s", key, r.broken(key)))
 		}
-		for _, dependency := range entry.pkg.Dependencies {
-			if dependency.Version != "" {
-				notes = append(notes, fmt.Sprintf("%s asks for the version %q of %s: Beech does not check a version yet",
-					key, dependency.Version, dependencyKey(dependency)))
-			}
+		notes = append(notes, partNotes(key, entry)...)
+	}
+	return notes
+}
+
+// partNotes reports what a package misses, also while it is on.
+func partNotes(key string, entry installed) []string {
+	var notes []string
+	for _, option := range entry.options {
+		if why := missing(key, option); why != "" {
+			notes = append(notes, fmt.Sprintf("the package %s: %s", key, why))
+		}
+	}
+	for _, dependency := range entry.pkg.Dependencies {
+		if _, ok := readRange(dependency.Version); !ok && dependency.Version != "" {
+			notes = append(notes, fmt.Sprintf("%s asks for the version %q of %s: Beech cannot read this range, "+
+				"so it does not check it", key, dependency.Version, dependencyKey(dependency)))
 		}
 	}
 	return notes

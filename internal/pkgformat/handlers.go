@@ -123,8 +123,9 @@ func handler(result Handler, raw jsontext.Value) Handler {
 		result.Unsupported = `"shell": "powershell" is not supported`
 	case value.Command == "":
 		result.Unsupported = "it has no command"
-	case strings.Contains(value.Command+" "+strings.Join(value.Args, " "), "${user_config."):
-		result.Unsupported = `"${user_config.*}" is not supported yet`
+	// A shell would read a value as a part of the command.
+	case value.Args == nil && strings.Contains(value.Command, "${user_config."):
+		result.Unsupported = `"${user_config.*}" in a command of a shell is not supported: use "args"`
 	}
 	return result.named(raw, words)
 }

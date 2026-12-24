@@ -27,26 +27,36 @@ var errNotApproved = errors.New("not approved: nothing changed")
 
 // confirm asks a person. Only the word yes is a yes.
 func confirm(ctx context.Context, question string) error {
-	if _, err := fmt.Print(question); err != nil {
-		return fmt.Errorf("ask: %w", err)
+	answer, err := ask(ctx, question)
+	if err == nil && answer != "yes" {
+		return errNotApproved
 	}
-	answer := make(chan string, 1)
+	return err
+}
+
+// ask reads one line of a person. The end of the input and a stop signal are no approval.
+func ask(ctx context.Context, question string) (string, error) {
+	if _, err := fmt.Print(question); err != nil {
+		return "", fmt.Errorf("ask: %w", err)
+	}
+	type line struct {
+		text string
+		err  error
+	}
+	answer := make(chan line, 1)
 	// The read cannot be stopped, so a stop signal ends the wait and then the process.
 	go func() {
 		text, err := bufio.NewReader(os.Stdin).ReadString('\n')
-		if err != nil {
-			text = "" // end of input is a no
-		}
-		answer <- strings.TrimRight(text, "\r\n")
+		answer <- line{strings.TrimRight(text, "\r\n"), err}
 	}()
 	select {
-	case text := <-answer:
-		if text == "yes" {
-			return nil
+	case got := <-answer:
+		if got.err == nil {
+			return got.text, nil
 		}
 	case <-ctx.Done():
 	}
-	return errNotApproved
+	return "", errNotApproved
 }
 
 // readHidden reads one line without an echo. The terminal is raw, because a line of the normal mode ends at about

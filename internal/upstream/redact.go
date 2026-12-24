@@ -25,6 +25,7 @@ func (s *Session) secretTexts() []string {
 	for _, value := range s.stored {
 		found = append(found, value)
 	}
+	found = append(found, s.secretOptions...)
 	if s.web != nil {
 		found = append(found, s.web.printedTexts()...)
 		if s.web.login != nil {

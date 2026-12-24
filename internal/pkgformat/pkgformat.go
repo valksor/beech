@@ -2,6 +2,7 @@
 package pkgformat
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -40,19 +41,25 @@ type Marketplace struct {
 	Description string      `json:"description,omitempty"`
 	Packages    []Package   `json:"packages"`
 	Unsupported []Component `json:"unsupported,omitempty"`
+	// Loose means that the source has no manifest, and its skills are one package.
+	Loose bool `json:"loose,omitzero"`
 }
 
 // Package is one plugin entry of a marketplace.
 type Package struct {
-	Name        string `json:"name"`
-	Version     string `json:"version,omitempty"`
-	Description string `json:"description,omitempty"`
-	Author      string `json:"author,omitempty"`
-	License     string `json:"license,omitempty"`
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	// VersionFromCommit means that the package declares no version, and Version names the commit.
+	VersionFromCommit bool   `json:"version_from_commit,omitzero"`
+	Description       string `json:"description,omitempty"`
+	Author            string `json:"author,omitempty"`
+	License           string `json:"license,omitempty"`
 	// Layout names the format of the package, when it is not the one of Claude Code.
 	Layout string `json:"layout,omitempty"`
-	// Dir is the package folder in the marketplace, "." for the root.
+	// Dir is the package folder in the marketplace, "." for the root. It is empty with an Origin.
 	Dir string `json:"dir,omitempty"`
+	// Origin is set for a package that is in another repository.
+	Origin *Origin `json:"origin,omitzero"`
 	// Unavailable says why the package is not offered.
 	Unavailable  string       `json:"unavailable,omitempty"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`
@@ -80,12 +87,19 @@ type Item struct {
 	AllowedTools    []string `json:"allowed_tools,omitempty"`
 	DisallowedTools []string `json:"disallowed_tools,omitempty"`
 	Model           string   `json:"model,omitempty"`
-	File            string   `json:"file"`
+	// File has the text of the item. For an inline one it is the file that declares it, or nothing for the entry.
+	File string `json:"file"`
+	// Content is the text of an item that is declared inline, with its front matter.
+	Content         string   `json:"content,omitempty"`
 	SupportingFiles []string `json:"supporting_files,omitempty"`
 	// Executables are the files of a skill that can run.
 	Executables []string `json:"executables,omitempty"`
 	InlineShell bool     `json:"inline_shell,omitempty"`
-	// Unsupported are the front matter keys that Beech does not read.
+	// Options are the userConfig keys that the text names.
+	Options []string `json:"options,omitempty"`
+	// Servers are the MCP servers that a TOML agent names. Beech does not start them.
+	Servers []string `json:"servers,omitempty"`
+	// Unsupported are the keys that Beech does not read.
 	Unsupported []string `json:"unsupported,omitempty"`
 	// Broken says why the item is not offered.
 	Broken string `json:"broken,omitempty"`
@@ -111,7 +125,8 @@ func ValidName(name string) bool {
 }
 
 // Parse reads the marketplace in dir. A name or version that is not safe fails the whole marketplace.
-func Parse(dir string) (Marketplace, error) {
+// fetch gets the packages of other repositories. Without it, they are not available.
+func Parse(dir string, fetch Fetch) (Marketplace, error) {
 	var market Marketplace
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -168,7 +183,7 @@ func Parse(dir string) (Marketplace, error) {
 			return market, fmt.Errorf("%s: two packages have the name %q", file, name)
 		}
 		seen[strings.ToLower(name)] = true
-		pkg, err := parsePackage(root, dir, pluginRoot, market.Name, name, entry)
+		pkg, err := parsePackage(root, dir, pluginRoot, market.Name, name, entry, fetch)
 		if err != nil {
 			return market, fmt.Errorf("package %q: %w", name, err)
 		}
@@ -188,6 +203,11 @@ func readMarketplace(fsys fs.FS) (file string, top object, unread []Component, e
 		return "", nil, nil, err
 	}
 	file = marketplaceFile
+	if !claude && !codex {
+		if found, err := loose(fsys); err != nil || found {
+			return "", nil, nil, cmp.Or(err, ErrLoose)
+		}
+	}
 	switch {
 	case codex && claude:
 		unread = []Component{{Kind: "unread-file", Name: codexMarketplaceFile, File: codexMarketplaceFile}}
@@ -205,7 +225,9 @@ func (e unsafeError) Error() string {
 	return fmt.Sprintf("%q is not a valid %s: use letters, digits, '.', '_', '+' and '-'", e.value, e.what)
 }
 
-func parsePackage(root *os.Root, dir, pluginRoot, market, name string, entry object) (Package, error) {
+func parsePackage(
+	root *os.Root, dir, pluginRoot, market, name string, entry object, fetch Fetch,
+) (Package, error) {
 	pkg := Package{Name: name}
 	strict := true
 	var policy struct {
@@ -232,25 +254,62 @@ func parsePackage(root *os.Root, dir, pluginRoot, market, name string, entry obj
 		pkg.Unavailable = `"strict": false is not supported yet`
 		return pkg, nil
 	}
-	if pkg.Dir, err = packageDir(dir, pluginRoot, entry["source"]); err != nil {
-		pkg.Unavailable = err.Error()
-		return pkg, nil
-	}
-	sub, err := root.OpenRoot(pkg.Dir)
+	sub, err := packageRoot(root, dir, pluginRoot, entry["source"], fetch, &pkg)
 	if err != nil {
-		return pkg, fmt.Errorf("open package folder: %w", err)
+		return pkg, err
+	}
+	if sub == nil {
+		return pkg, nil
 	}
 	defer func() { _ = sub.Close() }() // reason: the folder was only read
 
+	read := pkg
 	err = readPackage(sub.FS(), market, entry, &pkg)
 	var unsafe unsafeError
 	if errors.As(err, &unsafe) {
 		return pkg, err
 	}
 	if err != nil {
-		return Package{Name: name, Version: pkg.Version, Description: pkg.Description, Unavailable: err.Error()}, nil
+		return Package{Name: name, Version: read.Version, Description: read.Description, Origin: read.Origin,
+			Unavailable: err.Error()}, nil
 	}
 	return pkg, nil
+}
+
+// packageRoot opens the folder of a package. It gives none, and no error, when the package is not available.
+func packageRoot(
+	root *os.Root, dir, pluginRoot string, source jsontext.Value, fetch Fetch, pkg *Package,
+) (_ *os.Root, err error) {
+	unavailable := func(why error) (*os.Root, error) {
+		// An answer of Git has more than one line.
+		pkg.Unavailable = strings.Join(strings.Fields(why.Error()), " ")
+		return nil, nil
+	}
+	if pkg.Origin, err = readOrigin(source); err != nil {
+		return unavailable(err)
+	}
+	if pkg.Origin == nil {
+		if pkg.Dir, err = packageDir(dir, pluginRoot, source); err != nil {
+			return unavailable(err)
+		}
+		sub, err := root.OpenRoot(pkg.Dir)
+		if err != nil {
+			return nil, fmt.Errorf("open package folder: %w", err)
+		}
+		return sub, nil
+	}
+	if fetch == nil {
+		return unavailable(errors.New("the package is in another repository, which was not read"))
+	}
+	folder, err := fetch(pkg.Name, pkg.Origin)
+	if err != nil {
+		return unavailable(err)
+	}
+	sub, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, fmt.Errorf("open package folder: %w", err)
+	}
+	return sub, nil
 }
 
 // packageDir returns the folder of a relative source, with links resolved inside the marketplace.

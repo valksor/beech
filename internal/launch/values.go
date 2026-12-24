@@ -32,33 +32,38 @@ func scriptValues(
 	if checked[0] != command[0] {
 		checked = append([]string{checked[0]}, command[1:]...)
 	}
-	given, err := packageValues(ctx, home, pkg)
+	given, _, err := packageValues(ctx, home, pkg)
 	if err != nil {
 		return nil, nil, err
 	}
 	return checked, given, nil
 }
 
-// packageValues are the values of the rules and the stored ones for the scripts of the package.
-func packageValues(ctx context.Context, home string, pkg catalog.Package) (map[string]string, error) {
+// packageValues are the values of the rules, the stored ones and the options for the scripts of the package. options
+// are those by key.
+func packageValues(ctx context.Context, home string, pkg catalog.Package) (given, options map[string]string, err error) {
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(home)
 	opened, err := store.Open()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	values, err := secrets.Open(opened, settings.SecretStore).
 		Values(ctx, secrets.Binding{Source: pkg.Source, Package: pkg.Name})
 	if err != nil {
-		return nil, fmt.Errorf("the program did not start, because the stored values of %s cannot be read: %w",
+		return nil, nil, fmt.Errorf("the program did not start, because the stored values of %s cannot be read: %w",
 			pkg.Name, err)
 	}
-	given := maps.Clone(pkg.Env)
+	if options, err = OptionValues(ctx, opened, settings.SecretStore, pkg); err != nil {
+		return nil, nil, fmt.Errorf("the program did not start, because its options cannot be read: %w", err)
+	}
+	given = maps.Clone(pkg.Env)
 	if given == nil {
 		given = map[string]string{}
 	}
 	maps.Copy(given, values) // a stored value wins
-	return given, nil
+	maps.Copy(given, OptionEnv(options))
+	return given, options, nil
 }
 
 // fromWorkingDir makes the word that names a file absolute. ProgramOf reads a relative one from the package, and

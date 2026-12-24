@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -92,10 +93,24 @@ func (s Store) ClaimCheck(ctx context.Context) (name string, claimed Source, err
 }
 
 // PrepareCheck fetches a followed source as a check saw it. Another name is not refused here: a person decides it.
-func (s Store) PrepareCheck(ctx context.Context, seen Source) (*Candidate, error) {
-	candidate, err := s.fetchCandidate(ctx, seen.Address, seen.Ref)
+// A repository of an entry is read only when the active snapshot has its address.
+func (s Store) PrepareCheck(ctx context.Context, name string, seen Source) (*Candidate, error) {
+	old, err := s.Snapshot(name, seen)
+	if err != nil {
+		return nil, fmt.Errorf("read the active snapshot: %w", err)
+	}
+	known := map[string]bool{}
+	for _, commit := range old.Commits {
+		if commit.Package != "" {
+			known[commit.Source] = true
+		}
+	}
+	candidate, err := s.fetchCandidate(ctx, seen.Address, seen.Ref, known, s.keptName(name, seen))
 	if err != nil {
 		return nil, err
+	}
+	if err := s.keeps(name, seen, candidate); err != nil {
+		return nil, errors.Join(err, candidate.Close())
 	}
 	candidate.Before, candidate.followed = &seen, true
 	return candidate, nil

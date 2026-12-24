@@ -489,7 +489,7 @@ func TestSearchAndLoad(t *testing.T) {
 	if !strings.Contains(sower, "Model: inherit\nTools: Read, Grep\n\nYou plan when to sow.") {
 		t.Errorf("sower: %s", sower)
 	}
-	if got := send.load(map[string]any{"name": "seeds:harvest"}).text(); !strings.Contains(got, "did not run the inline shell") ||
+	if got := send.load(map[string]any{"name": "seeds:harvest"}).text(); !strings.Contains(got, "Beech did not run them.") ||
 		!strings.Contains(got, "!`date +%j`") {
 		t.Errorf("harvest: %s", got)
 	}

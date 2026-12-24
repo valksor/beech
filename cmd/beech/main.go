@@ -32,7 +32,9 @@ const usage = `usage:
                                               profile, with --ask an "ask" of a hook goes to Claude Code
   beech disconnect <claude-code|codex> [--profile <path>]
                                               forget a profile, and say which entry to remove
-  beech source add <address> [--ref <ref>]    show a marketplace, ask, and add it
+  beech source add <address> [--ref <ref>] [--name <name>]
+                                              show a marketplace, ask, and add it, with --name the name of a
+                                              source that has only skills
   beech source list [--json]                  the added marketplaces
   beech source show <marketplace> [--json]    what a marketplace contains
   beech source update <marketplace>           show what changed, ask, and switch to it
@@ -58,6 +60,9 @@ const usage = `usage:
   beech secret remove <package>:<server> <VARIABLE>
   beech secret remove <name> <VARIABLE>
   beech secret remove <package> --scripts <VARIABLE>
+  beech option set <package> <key>            store a value that a package asks for in "userConfig"
+  beech option list [--json]                  those values, without the sensitive ones
+  beech option remove <package> <key>
   beech server add <name> --url <url> [--header "<Name>: <value>"]...
   beech server add <name> [--env <NAME>=<value>]... -- <command> [<argument>...]
   beech server add <name> --json <declaration>
@@ -144,6 +149,8 @@ func run(ctx context.Context, args []string) error {
 			return runPrograms(ctx, args[1:])
 		case "secret":
 			return runSecret(ctx, args[1:])
+		case "option":
+			return runOption(ctx, args[1:])
 		case "server":
 			return runServer(ctx, args[1:])
 		case "runtime":

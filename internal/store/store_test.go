@@ -64,7 +64,7 @@ func TestSnapshotLayout(t *testing.T) {
 	snapshot := add(t, home, repo)
 
 	commit := testrepo.Git(t, repo, "", "rev-parse", "HEAD")
-	if len(snapshot.ID) != 32 || snapshot.ID != snapshotID([]Commit{{repo, commit}}) {
+	if len(snapshot.ID) != 32 || snapshot.ID != snapshotID([]Commit{{Source: repo, Commit: commit}}) {
 		t.Errorf("ID %q", snapshot.ID)
 	}
 	dir := filepath.Join(beech, "store", "garden", snapshot.ID)

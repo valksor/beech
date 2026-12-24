@@ -36,6 +36,8 @@ type Package struct {
 	Grant    config.Grant
 	// Unconfinable says why Beech cannot tell whether it needs the sandbox. Then nothing of it starts.
 	Unconfinable string
+	// Options are the userConfig options of the package.
+	Options []Option
 }
 
 // Package returns the one package that the name means, if the caller may run its programs.
@@ -88,7 +90,8 @@ func (v View) ServerPackage(s Server) Package {
 
 // complete adds the source, and the copies of the packages that this one needs.
 func (v View) complete(key string, result Package) Package {
-	result.Key, result.Source, result.SessionID = key, v.packages[key].source, v.Session.ID
+	entry := v.packages[key]
+	result.Key, result.Source, result.Options, result.SessionID = key, entry.source, entry.options, v.Session.ID
 	keys, seen := []string{key}, map[string]bool{key: true}
 	// The list grows while it is read, so it also holds the indirect dependencies.
 	for i := 0; i < len(keys); i++ {

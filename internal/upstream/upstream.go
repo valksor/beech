@@ -44,11 +44,14 @@ type Session struct {
 	// Warnings are for a person.
 	Warnings []string
 
-	server  catalog.Server
-	home    string
-	values  secrets.Store
-	stored  map[string]string
-	expires map[string]string // by variable, only for the values that have a date
+	server catalog.Server
+	home   string
+	values secrets.Store
+	stored map[string]string
+	// options are the userConfig values of the package by key, and secretOptions the sensitive ones of them.
+	options       map[string]string
+	secretOptions []string
+	expires       map[string]string // by variable, only for the values that have a date
 
 	link link
 	// life ends each call and each read of the list.
@@ -154,6 +157,8 @@ func (s *Session) prepare(ctx context.Context, view catalog.View, home store.Sto
 		return none, s.fail(Failed, "is broken: %s", s.server.Broken)
 	case definition.Transport == servers.SSE:
 		return none, s.fail(Failed, "uses SSE, which is not supported yet")
+	case s.server.Lacks != "":
+		return none, s.fail(CredentialMissing, "cannot start: %s", s.server.Lacks)
 	}
 	s.home = home.Dir()
 	if err := s.readValues(ctx, view, home); err != nil {
@@ -161,6 +166,10 @@ func (s *Session) prepare(ctx context.Context, view catalog.View, home store.Sto
 	}
 	given := s.given()
 	lookup := func(name string) (string, bool) {
+		// Lacks has refused a key that the package does not declare, so a key without a value is optional.
+		if key, ok := servers.OptionName(name); ok {
+			return s.options[key], true
+		}
 		value, ok := given[name]
 		return value, ok
 	}
@@ -194,6 +203,13 @@ func (s *Session) given() map[string]string {
 	return values
 }
 
+// programValues are what the programs of the server get in their environment.
+func (s *Session) programValues() map[string]string {
+	values := s.given()
+	maps.Copy(values, launch.OptionEnv(s.options))
+	return values
+}
+
 // readValues reads the stored values of the server, and their dates.
 func (s *Session) readValues(ctx context.Context, view catalog.View, home store.Store) error {
 	// reason: the view has reported a broken file, and the last valid copy applies here too
@@ -203,6 +219,16 @@ func (s *Session) readValues(ctx context.Context, view catalog.View, home store.
 	var err error
 	if s.stored, err = s.values.Values(ctx, binding); err != nil {
 		return err
+	}
+	pkg := view.ServerPackage(s.server)
+	if s.options, err = launch.OptionValues(ctx, home, settings.SecretStore, pkg); err != nil {
+		return err
+	}
+	s.secretOptions = nil
+	for _, option := range pkg.Options {
+		if option.Sensitive {
+			s.secretOptions = append(s.secretOptions, s.options[option.Key])
+		}
 	}
 	entries, err := s.values.Entries()
 	if err != nil {
@@ -392,7 +418,7 @@ func (s *Session) List(ctx context.Context) ([]*mcp.Tool, error) {
 func (s *Session) start(view catalog.View, filled servers.Definition) error {
 	command, err := launch.PrepareServer(view, os.Environ(), launch.ServerProgram{
 		Package: view.ServerPackage(s.server), Command: append([]string{filled.Command}, filled.Args...),
-		Values: s.given(), Env: filled.Env, Dir: filled.Dir,
+		Values: s.programValues(), Env: filled.Env, Dir: filled.Dir,
 	})
 	if err == nil {
 		s.Warnings = append(s.Warnings, command.Warnings...)
@@ -417,7 +443,7 @@ func (s *Session) start(view catalog.View, filled servers.Definition) error {
 
 // helperHeaders runs the headersHelper of the definition. Nothing of its output is in an error.
 func (s *Session) helperHeaders(ctx context.Context, view catalog.View, filled servers.Definition) (http.Header, error) {
-	values := s.given()
+	values := s.programValues()
 	values["CLAUDE_CODE_MCP_SERVER_NAME"], values["CLAUDE_CODE_MCP_SERVER_URL"] = s.server.Declared, filled.URL
 	command, err := launch.PrepareServer(view, os.Environ(), launch.ServerProgram{
 		Package: view.ServerPackage(s.server), Command: []string{shell, "-c", filled.HeadersHelper}, Values: values,
