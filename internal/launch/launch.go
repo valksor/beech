@@ -131,6 +131,11 @@ func Prepare(ctx context.Context, view catalog.View, name string, command, clien
 	if err != nil {
 		return Command{}, err
 	}
+	return prepare(ctx, view, pkg, command, client)
+}
+
+// prepare builds the start for a package that the caller of it has checked.
+func prepare(ctx context.Context, view catalog.View, pkg catalog.Package, command, client []string) (Command, error) {
 	checked, values, err := scriptValues(ctx, view.Home, pkg, command)
 	if err != nil {
 		return Command{}, err

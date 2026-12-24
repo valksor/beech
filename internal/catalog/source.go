@@ -49,7 +49,7 @@ func Offers(market pkgformat.Marketplace) func(config.Ref) bool {
 // offers reports whether what the reference names in the package can be used.
 func offers(entry installed, ref config.Ref) bool {
 	switch ref.Kind {
-	case "":
+	case "", config.KindProgram:
 		return true
 	case config.KindServer:
 		return slices.ContainsFunc(entry.pkg.Components, func(c pkgformat.Component) bool {

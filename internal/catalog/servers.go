@@ -69,10 +69,11 @@ func (s Server) Ref() string {
 	return store.ServerRef(s.Package, s.Marketplace, s.Declared)
 }
 
-// Has reports whether the package has what the reference names in it.
+// Has reports whether the package has what the reference names in it. A declared program is in config.json, so the
+// package has it as long as the package is there.
 func Has(pkg pkgformat.Package, ref config.Ref) bool {
 	switch ref.Kind {
-	case "":
+	case "", config.KindProgram:
 		return true
 	case config.KindServer:
 		return slices.ContainsFunc(pkg.Components, func(c pkgformat.Component) bool {

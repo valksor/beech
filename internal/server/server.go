@@ -36,7 +36,7 @@ var watchInterval = 2 * time.Second
 
 type searchInput struct {
 	Query string `json:"query,omitempty" jsonschema:"words that must all be in the name, package or description"`
-	Kind  string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool or server"`
+	Kind  string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool, server or program"`
 	Limit int    `json:"limit,omitempty" jsonschema:"most matches to return: 20 by default, at most 100"`
 }
 
@@ -48,7 +48,7 @@ type match struct {
 	ArgumentHint    string   `json:"argument_hint,omitempty"`
 	AllowedTools    []string `json:"allowed_tools,omitempty"`
 	DisallowedTools []string `json:"disallowed_tools,omitempty"`
-	CallWith        string   `json:"call_with,omitempty" jsonschema:"the Beech tool that calls this tool"`
+	CallWith        string   `json:"call_with,omitempty" jsonschema:"the Beech tool that calls this tool or program"`
 	InputSchema     any      `json:"input_schema,omitempty"`
 	Tools           *int     `json:"tools,omitempty" jsonschema:"number of tools of a server with a saved list"`
 	Note            string   `json:"note,omitempty"`
@@ -61,10 +61,10 @@ type searchOutput struct {
 }
 
 type loadInput struct {
-	Name      string `json:"name" jsonschema:"name as search returns it: <package>:<name>, <server>__<tool> or a server"`
+	Name      string `json:"name" jsonschema:"name as search returns it: <package>:<name>, <server>__<tool>, a server or a program"`
 	Arguments string `json:"arguments,omitempty" jsonschema:"arguments of the command or skill, as a person types them"`
 	File      string `json:"file,omitempty" jsonschema:"one supporting file of the item, instead of its text"`
-	Kind      string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool or server, if two have the name"`
+	Kind      string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool, server or program, if two have the name"`
 }
 
 type session struct {
@@ -132,7 +132,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	})
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name: "load",
-		Description: "Read a skill or command, the brief of an agent, a tool, or a server with its tools, " +
+		Description: "Read a skill or command, the brief of an agent, a tool, a program, or a server with its tools, " +
 			"by a name from search. With file, read one supporting file of an item.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		Meta:        alwaysLoad(),
@@ -394,7 +394,7 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 ) {
 	view := s.look()
 	out := searchOutput{Matches: []match{}, Problems: view.Problems}
-	if err := checkKind(in.Kind, kindTool, kindServer); err != nil {
+	if err := checkKind(in.Kind, kindTool, kindServer, kindProgram); err != nil {
 		return nil, out, withProblems(err, view)
 	}
 	words := strings.Fields(strings.ToLower(in.Query))
@@ -419,10 +419,14 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 			others = append(others, found)
 		}
 	}
-	// The tools come after the items, and the servers after the tools.
+	// The tools come after the items, the servers after the tools, and the programs after the servers.
 	more := searchServers(view, in.Kind, contains)
 	out.Problems = append(out.Problems, more.problems...)
-	all := slices.Concat(byName, others, more.tools, more.servers)
+	var programs []match
+	if in.Kind == "" || in.Kind == kindProgram {
+		programs = programMatches(view, contains)
+	}
+	all := slices.Concat(byName, others, more.tools, more.servers, programs)
 	limit := in.Limit
 	if limit <= 0 {
 		limit = defaultLimit
@@ -451,12 +455,18 @@ func (s *session) load(ctx context.Context, request *mcp.CallToolRequest, in loa
 	return result, nil, nil
 }
 
-// read is the text of an item, a tool or a server. An item wins over a server with the same name.
+// read is the text of an item, a tool, a server or a program. For one name, they win in this order: item, server,
+// program.
 func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Modes, in loadInput) (string, error) {
-	if err := checkKind(in.Kind, kindTool, kindServer); err != nil {
+	if err := checkKind(in.Kind, kindTool, kindServer, kindProgram); err != nil {
 		return "", err
 	}
 	switch in.Kind {
+	case kindProgram:
+		if program, ok := view.Program(in.Name); ok {
+			return loadProgram(view, program, in)
+		}
+		return "", view.Unavailable(in.Name)
 	case kindTool:
 		return s.loadTool(ctx, view, modes, in)
 	case kindServer:
@@ -468,11 +478,8 @@ func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Mo
 	}
 	item, err := view.Find(in.Name, in.Kind)
 	if err != nil {
-		if server, ok := offeredByName(view, in.Name); ok && in.Kind == "" {
-			return s.loadServer(ctx, view, server, modes, in)
-		}
-		if in.Kind == "" && len(targets(offered(view), in.Name)) > 0 {
-			return s.loadTool(ctx, view, modes, in)
+		if in.Kind == "" {
+			return s.readOther(ctx, view, modes, in, err)
 		}
 		return "", err
 	}
@@ -480,6 +487,22 @@ func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Mo
 		return view.File(item, in.File)
 	}
 	return view.Text(item, in.Arguments)
+}
+
+// readOther is for a name without a kind that is no item. notFound is the answer if it is nothing else either.
+func (s *session) readOther(
+	ctx context.Context, view catalog.View, modes upstream.Modes, in loadInput, notFound error,
+) (string, error) {
+	if server, ok := offeredByName(view, in.Name); ok {
+		return s.loadServer(ctx, view, server, modes, in)
+	}
+	if program, ok := view.Program(in.Name); ok {
+		return loadProgram(view, program, in)
+	}
+	if len(targets(offered(view), in.Name)) > 0 {
+		return s.loadTool(ctx, view, modes, in)
+	}
+	return "", notFound
 }
 
 // checkKind accepts the kinds of items, and the further ones that are given.

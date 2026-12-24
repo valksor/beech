@@ -41,7 +41,25 @@ type Config struct {
 	Servers map[string]Server `json:"servers,omitzero"`
 	// OwnServers are the MCP servers that a person added: name to declaration, as an entry of a .mcp.json.
 	OwnServers map[string]jsontext.Value `json:"own_servers,omitzero"`
+	// Programs are the programs of packages that a person declared as read-only, by name.
+	Programs map[string]Program `json:"programs,omitzero"`
 }
+
+// Program is a program of a package that an agent can run without write access.
+type Program struct {
+	// Source is the address of the marketplace. Another source with the same name gets nothing of this.
+	Source string `json:"source"`
+	// Package is "<package>@<marketplace>".
+	Package string `json:"package"`
+	// Command is the program and its fixed arguments.
+	Command []string `json:"command"`
+	// Arguments lets an agent add more behind them.
+	Arguments   bool   `json:"arguments,omitzero"`
+	Description string `json:"description,omitzero"`
+}
+
+// Ref is the reference that rules and roles use for the program of that name.
+func (p Program) Ref(name string) string { return p.Package + "/" + KindProgram + "/" + name }
 
 // Server is what a person approved about one MCP server.
 type Server struct {
@@ -72,11 +90,14 @@ type Role struct {
 	Write    bool     `json:"write"`
 }
 
-// KindServer is the kind of a reference to an MCP server of a package.
-const KindServer = "server"
+// The kinds of references that are no items: an MCP server of a package, and a declared program of it.
+const (
+	KindServer  = "server"
+	KindProgram = "program"
+)
 
-// Ref names a package, "<package>@<marketplace>", one item or server of it, ".../<kind>/<name>", or a server that
-// a person added, "server/<name>".
+// Ref names a package, "<package>@<marketplace>", one item, server or declared program of it, ".../<kind>/<name>",
+// or a server that a person added, "server/<name>".
 type Ref struct{ Package, Marketplace, Kind, Name string }
 
 // Own reports whether the reference names a server that a person added.
@@ -108,6 +129,8 @@ func ParseRef(text string) (Ref, error) {
 			}
 		case KindServer:
 			valid = valid && pkgformat.ValidName(ref.Name)
+		case KindProgram:
+			valid = valid && store.CheckProgramName(ref.Name) == nil
 		default:
 			valid = false
 		}
@@ -169,6 +192,9 @@ func (c Config) Validate() error {
 	if err := checkServers(c.Servers); err != nil {
 		return err
 	}
+	if err := checkPrograms(c.Programs); err != nil {
+		return err
+	}
 	if err := checkProfiles(c.Profiles); err != nil {
 		return err
 	}
@@ -198,6 +224,30 @@ func checkOwnServers(declared map[string]jsontext.Value) error {
 			return fmt.Errorf("%q: the declaration is not an object", key)
 		}
 		seen[strings.ToLower(name)] = name
+	}
+	return nil
+}
+
+func checkPrograms(programs map[string]Program) error {
+	seen := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(programs)) {
+		key, program := "programs."+name, programs[name]
+		if err := store.CheckProgramName(name); err != nil {
+			return fmt.Errorf("%q: %w", key, err)
+		}
+		if other, ok := seen[strings.ToLower(name)]; ok {
+			return fmt.Errorf("%q: %q has the same name in other letter case", key, other)
+		}
+		seen[strings.ToLower(name)] = name
+		if program.Source == "" {
+			return fmt.Errorf("%q is missing", key+".source")
+		}
+		if ref, err := ParseRef(program.Package); err != nil || ref.Own() || ref.Kind != "" {
+			return fmt.Errorf("%q: %q is not <package>@<marketplace>", key+".package", program.Package)
+		}
+		if len(program.Command) == 0 || program.Command[0] == "" {
+			return fmt.Errorf("%q has no program", key+".command")
+		}
 	}
 	return nil
 }

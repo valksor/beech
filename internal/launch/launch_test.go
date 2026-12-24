@@ -117,27 +117,6 @@ func TestVersionOfAProgramThatHangs(t *testing.T) {
 	}
 }
 
-func TestInterpreter(t *testing.T) {
-	for first, want := range map[string]string{
-		"#!/bin/sh":                          "/bin/sh",
-		"#!/usr/bin/env node":                "node",
-		"#!/usr/bin/env -S bun run":          "bun",
-		"#! /usr/bin/env A=1 python3 -u":     "python3",
-		"#!/usr/bin/env":                     "",
-		"#!":                                 "",
-		"# node":                             "",
-		"#!" + strings.Repeat(" ", 600) + "": "",
-	} {
-		file := filepath.Join(t.TempDir(), "f")
-		if err := os.WriteFile(file, []byte(first+"\nrest\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := interpreter(file); got != want || err != nil {
-			t.Errorf("%q: %q %v, want %q", first, got, err, want)
-		}
-	}
-}
-
 func TestHookCommands(t *testing.T) {
 	var found []string
 	hookCommands(map[string]any{"PreToolUse": []any{map[string]any{"matcher": "x", "hooks": []any{

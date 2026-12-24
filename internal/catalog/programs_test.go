@@ -133,6 +133,25 @@ func TestPackageRequires(t *testing.T) {
 	}
 }
 
+// The check of a server also works for a package that is off, and a relative folder on PATH would be in the project.
+func TestAMissingDependencyHasNoFolder(t *testing.T) {
+	testrepo.Isolate(t)
+	install(t, testrepo.New(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"m","plugins":[{"name":"a","source":"./a"},{"name":"b","source":"./b"}]}`,
+		"a/.claude-plugin/plugin.json":    `{"name":"a","dependencies":["gone","b"]}`,
+		"a/.mcp.json":                     `{"mcpServers":{"s":{"command":"x"}}}`,
+		"b/x":                             "",
+	}))
+	view := resolve(testrepo.Dir(t), scope.DefaultRole)
+	if len(view.Servers) != 1 {
+		t.Fatalf("%+v", view.Servers)
+	}
+	found := view.ServerPackage(view.Servers[0])
+	if len(found.Requires) != 1 || !filepath.IsAbs(found.Requires[0]) || len(found.Snapshots) != 1 {
+		t.Errorf("%q %q", found.Requires, found.Snapshots)
+	}
+}
+
 func TestRunLine(t *testing.T) {
 	beech := testrepo.Isolate(t)
 	repo := testrepo.New(t, map[string]string{

@@ -45,10 +45,16 @@ func ServerRef(pkg, market, name string) string { return pkg + "@" + market + se
 func OwnRef(name string) string { return ownMark + name }
 
 // CheckOwnName refuses a name that a server which a person adds cannot have. The name is its public name.
-func CheckOwnName(name string) error {
+func CheckOwnName(name string) error { return checkGivenName("server", name) }
+
+// CheckProgramName refuses a name that a program which a person declares cannot have. Its tool is "program_<name>",
+// so without "__" no tool of a server can have that name.
+func CheckProgramName(name string) error { return checkGivenName("program", name) }
+
+func checkGivenName(what, name string) error {
 	if len(name) > maxPublicName || !ownForm.MatchString(name) || strings.Contains(name, "__") {
-		return fmt.Errorf("%q cannot be the name of a server: use letters, digits, '_' and '-', at most %d characters, "+
-			"no \"__\", and no '_' at the start or the end", name, maxPublicName)
+		return fmt.Errorf("%q cannot be the name of a %s: use letters, digits, '_' and '-', at most %d characters, "+
+			"no \"__\", and no '_' at the start or the end", name, what, maxPublicName)
 	}
 	return nil
 }

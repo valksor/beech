@@ -11,7 +11,8 @@ import (
 )
 
 // Needing says which rules turn on a package that needs target. A source that cannot be read is an error.
-func Needing(home store.Store, rules []config.Rule, target string) ([]string, error) {
+func Needing(home store.Store, settings config.Config, target string) ([]string, error) {
+	rules := settings.Rules
 	sources, err := home.Sources()
 	if err != nil {
 		return nil, err
@@ -32,6 +33,7 @@ func Needing(home store.Store, rules []config.Rule, target string) ([]string, er
 	for _, rule := range rules {
 		rule.Off = slices.Concat(rule.Off, everywhere)
 		r := newResolution(packages)
+		r.programs = settings.Programs
 		r.apply([]config.Rule{rule})
 		on := maps.Clone(r.on)
 		for text := range r.items {
@@ -77,5 +79,12 @@ func installedPackages(
 	return packages, order
 }
 
-// has reports whether what the reference names in its package is installed.
-func (r *resolution) has(ref config.Ref) bool { return Has(r.packages[ref.PackageRef()].pkg, ref) }
+// has reports whether what the reference names in its package is installed, or declared for its source.
+func (r *resolution) has(ref config.Ref) bool {
+	entry := r.packages[ref.PackageRef()]
+	if ref.Kind == config.KindProgram {
+		declared, ok := r.programs[ref.Name]
+		return ok && declared.Package == ref.PackageRef() && declared.Source == entry.source
+	}
+	return Has(entry.pkg, ref)
+}

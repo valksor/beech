@@ -37,6 +37,10 @@ const usage = `usage:
   beech source remove <marketplace>           remove the marketplace, its snapshots and its data
   beech package remove <package>@<marketplace>
                                               remove a package from the rules and roles, and its data
+  beech program add <name> <package> [--description <text>] [--arguments] -- <command> [<argument>...]
+                                              declare a program of a package as read-only, or change it
+  beech program remove <name>                 remove that, also from the rules and roles
+  beech program list [--json]                 the declared programs
   beech run [--role <name>] [--project <directory>] <package> -- <command> [<argument>...]
                                               a program with the environment of a package
   beech secret set <package>:<server> <VARIABLE> [--expires <YYYY-MM-DD>]
@@ -70,8 +74,8 @@ const usage = `usage:
   beech show [<directory>] [--role <name>] [--json]
                                               what a caller gets there, and why not the rest
 
-<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server>/<name> or server/<name> for a server
-that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
+<p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program>/<name> or server/<name> for a
+server that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
 config.json is a plain file, so a secret does not belong in --env or --header: store it with "beech secret set",
 and write ${NAME} in the declaration of the server`
 
@@ -105,6 +109,8 @@ func run(ctx context.Context, args []string) error {
 			return runShow(args[1:])
 		case "run":
 			return runProgram(ctx, args[1:])
+		case "program":
+			return runPrograms(ctx, args[1:])
 		case "secret":
 			return runSecret(ctx, args[1:])
 		case "server":

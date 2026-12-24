@@ -83,7 +83,13 @@ func describeWith(view catalog.View, servers []entry, width int) (string, int) {
 			labels = append(labels, server.Package)
 		}
 	}
-	total += len(servers)
+	var programs []entry
+	for _, program := range offeredPrograms(view) {
+		name, _, _ := strings.Cut(program.Package, "@")
+		labels = append(labels, name)
+		programs = append(programs, entry{"- " + program.Tool() + ": " + short(programDescription(program), width), 1})
+	}
+	total += len(servers) + len(programs)
 	if total == 0 {
 		return basicIntro + "\nNothing is available here.", 0
 	}
@@ -113,6 +119,9 @@ func describeWith(view catalog.View, servers []entry, width int) (string, int) {
 	}
 	if len(servers) > 0 {
 		entries = append(append(entries, entry{line: "MCP servers:"}), servers...)
+	}
+	if len(programs) > 0 {
+		entries = append(append(entries, entry{line: "Programs:"}), programs...)
 	}
 	full := intro
 	for _, e := range entries {

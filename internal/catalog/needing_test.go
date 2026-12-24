@@ -49,7 +49,7 @@ func TestNeeding(t *testing.T) {
 			global("r", top, nil, nil), {Name: "stop", Directory: "/w", Off: []string{"middle@m"}},
 		}, both},
 	} {
-		got, err := Needing(home, test.rules, "base@m")
+		got, err := Needing(home, config.Config{Rules: test.rules}, "base@m")
 		if err != nil || !slices.Equal(got, test.want) {
 			t.Errorf("%s: %v %v, want %v", name, got, err, test.want)
 		}

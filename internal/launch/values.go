@@ -24,7 +24,7 @@ func scriptValues(
 	if err != nil {
 		return nil, nil, fmt.Errorf("find the working directory: %w", err)
 	}
-	checked, notOfPackage := programOf(pkg, fromWorkingDir(dir, command))
+	checked, notOfPackage := catalog.ProgramOf(pkg, fromWorkingDir(dir, command))
 	if notOfPackage != nil {
 		return command, nil, nil
 	}
@@ -52,13 +52,13 @@ func scriptValues(
 	return checked, given, nil
 }
 
-// fromWorkingDir makes the word that names a file absolute. programOf reads a relative one from the package, and
+// fromWorkingDir makes the word that names a file absolute. ProgramOf reads a relative one from the package, and
 // "beech run" starts it where the caller is.
 func fromWorkingDir(dir string, command []string) []string {
 	result := slices.Clone(command)
 	word := 0
 	if !strings.Contains(command[0], "/") {
-		if len(command) < 2 || !slices.Contains(interpreters, command[0]) {
+		if len(command) < 2 || !slices.Contains(catalog.Interpreters, command[0]) {
 			return result
 		}
 		word = 1

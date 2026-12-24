@@ -27,6 +27,8 @@ type shown struct {
 	NotOffered    []shownItem `json:"not_offered"`
 	// Servers are the offered MCP servers, and those that a matching rule names.
 	Servers []shownServer `json:"servers"`
+	// Programs are those that a person declared as read-only.
+	Programs []shownProgram `json:"programs"`
 	// Values are what the rules give the programs of packages and servers.
 	Values []shownValue `json:"values"`
 	// Profiles are the connected client profiles. They do not depend on the directory.
@@ -47,6 +49,14 @@ type shownServer struct {
 	Server    string   `json:"server"`
 	Transport string   `json:"transport,omitempty"`
 	Missing   []string `json:"missing"`
+	Reason    string   `json:"reason,omitempty"`
+}
+
+type shownProgram struct {
+	Name      string   `json:"name"`
+	Package   string   `json:"package"`
+	Command   []string `json:"command"`
+	Arguments bool     `json:"arguments"`
 	Reason    string   `json:"reason,omitempty"`
 }
 
@@ -93,6 +103,7 @@ func runShow(args []string) error {
 	view := catalog.Resolve(caller)
 	out := shownFrom(view)
 	addServers(&out, view)
+	addPrograms(&out, view)
 	addValues(&out, view)
 	addProfiles(&out, view.Home)
 	if *asJSON {
@@ -108,7 +119,7 @@ func shownFrom(view catalog.View) shown {
 		Rules:    append([]string{}, view.Rules...),
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
 		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Values: []shownValue{},
-		Profiles: []connect.State{},
+		Programs: []shownProgram{}, Profiles: []connect.State{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -137,14 +148,15 @@ func addServers(out *shown, view catalog.View) {
 	}
 }
 
-// addValues lists the values for the packages and the servers that a matching rule names or that are offered.
-func addValues(out *shown, view catalog.View) {
-	add := func(env, from map[string]string, of shownValue) {
-		for _, name := range slices.Sorted(maps.Keys(env)) {
-			of.Name, of.Value, of.Rule = name, env[name], from[name]
-			out.Values = append(out.Values, of)
-		}
+func addPrograms(out *shown, view catalog.View) {
+	for _, p := range view.Programs {
+		out.Programs = append(out.Programs, shownProgram{p.Name, p.Package, p.Command, p.Arguments, p.Reason})
 	}
+}
+
+// valuedPackages are the packages whose values show: of an item or a server that a matching rule names or that is
+// offered, and of an offered program.
+func valuedPackages(view catalog.View) []string {
 	packages := map[string]bool{}
 	for _, item := range view.Items {
 		if item.Offered() || item.Matched {
@@ -156,7 +168,23 @@ func addValues(out *shown, view catalog.View) {
 			packages[server.PackageName()] = true
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(packages)) {
+	for _, program := range view.Programs {
+		if program.Offered() {
+			packages[program.Package] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(packages))
+}
+
+// addValues lists the values for the packages and the servers that a matching rule names or that are offered.
+func addValues(out *shown, view catalog.View) {
+	add := func(env, from map[string]string, of shownValue) {
+		for _, name := range slices.Sorted(maps.Keys(env)) {
+			of.Name, of.Value, of.Rule = name, env[name], from[name]
+			out.Values = append(out.Values, of)
+		}
+	}
+	for _, key := range valuedPackages(view) {
 		env, from := view.PackageValues(key)
 		add(env, from, shownValue{Package: key})
 	}
@@ -200,6 +228,19 @@ func printShownServers(out io.Writer, servers []shownServer) {
 	}
 }
 
+func printShownPrograms(out io.Writer, programs []shownProgram) {
+	if len(programs) > 0 {
+		line(out, "programs:")
+	}
+	for _, p := range programs {
+		text := fmt.Sprintf("  %s (%s): %s", p.Name, p.Package, commandText(p.Command, p.Arguments))
+		if p.Reason != "" {
+			text += ", not offered: " + p.Reason
+		}
+		line(out, "%s", text)
+	}
+}
+
 func printShown(out io.Writer, view shown) {
 	line(out, "directory: %s", view.Directory)
 	if view.MainDirectory != "" {
@@ -223,6 +264,7 @@ func printShown(out io.Writer, view shown) {
 		line(out, "  %s %s (%s): %s", item.Kind, item.Name, item.Package, item.Reason)
 	}
 	printShownServers(out, view.Servers)
+	printShownPrograms(out, view.Programs)
 	if len(view.Values) > 0 {
 		line(out, "values from rules:")
 	}

@@ -40,35 +40,52 @@ type runOutput struct {
 
 func (s *session) run(ctx context.Context, _ *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, runOutput, error) {
 	view := catalog.Resolve(s.caller)
-	seconds := defaultSeconds
-	if in.Timeout != nil {
-		seconds = *in.Timeout
-	}
-	if seconds < 1 || seconds > maxSeconds {
-		return nil, runOutput{}, fmt.Errorf("timeout_seconds is %d: use 1 to %d", seconds, maxSeconds)
+	limit, err := timeLimit(in.Timeout)
+	if err != nil {
+		return nil, runOutput{}, err
 	}
 	found, err := launch.Run(ctx, s.ending, view, os.Environ(), launch.Call{
-		Package: in.Package, Command: in.Command, Directory: in.Directory, Input: in.Input,
-		Timeout: time.Duration(seconds) * time.Second,
+		Package: in.Package, Command: in.Command, Directory: in.Directory, Input: in.Input, Timeout: limit,
 	})
 	if found == nil {
 		return nil, runOutput{}, withProblems(err, view)
 	}
+	result, out, err := programResult(found, err)
+	// Without an error, the SDK makes the answer from the output.
+	if err != nil || !result.IsError {
+		return nil, out, err
+	}
+	return result, out, nil
+}
+
+// timeLimit is the time that a call gives its program.
+func timeLimit(given *int) (time.Duration, error) {
+	seconds := defaultSeconds
+	if given != nil {
+		seconds = *given
+	}
+	if seconds < 1 || seconds > maxSeconds {
+		return 0, fmt.Errorf("timeout_seconds is %d: use 1 to %d", seconds, maxSeconds)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+// programResult is the answer for a program that was not refused: its output, also when it failed.
+func programResult(found *launch.Result, failed error) (*mcp.CallToolResult, runOutput, error) {
 	out := runOutput{
 		ExitCode: found.ExitCode, Stdout: found.Stdout, Stderr: found.Stderr,
 		Warnings: found.Warnings, DroppedBytes: found.Dropped,
-	}
-	if err == nil && out.ExitCode == 0 {
-		return nil, out, nil
 	}
 	// The SDK leaves the output out of a tool error, so it is set here.
 	data, encodeErr := json.Marshal(out)
 	if encodeErr != nil {
 		return nil, runOutput{}, fmt.Errorf("encode the result: %w", encodeErr)
 	}
-	result := &mcp.CallToolResult{IsError: true, StructuredContent: json.RawMessage(data)}
-	if err != nil {
-		result.Content = append(result.Content, &mcp.TextContent{Text: err.Error()})
+	result := &mcp.CallToolResult{
+		IsError: failed != nil || out.ExitCode != 0, StructuredContent: json.RawMessage(data),
+	}
+	if failed != nil {
+		result.Content = append(result.Content, &mcp.TextContent{Text: failed.Error()})
 	}
 	result.Content = append(result.Content, &mcp.TextContent{Text: string(data)})
 	return result, out, nil

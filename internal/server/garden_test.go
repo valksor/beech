@@ -217,6 +217,7 @@ type lab struct {
 	rule, roles string
 	own         string            // the members of "own_servers"
 	approvals   map[string]string // the approved tools as JSON, by declared server name, or "server/<name>"
+	programs    string            // the members of "programs"
 }
 
 // program is the declaration of a test server.
@@ -295,7 +296,7 @@ func (l *lab) configure() {
 	config := func(servers string) {
 		testrepo.Write(l.t, l.beech, map[string]string{"config.json": `{"version":1,"secret_store":"file",` +
 			`"rules":[{"name":"r","global":true,` + rule + `}],"roles":{` + l.roles + `},"servers":{` + servers + `},` +
-			`"own_servers":{` + l.own + `}}`})
+			`"own_servers":{` + l.own + `},"programs":{` + l.programs + `}}`})
 	}
 	config("")
 	var approved []string

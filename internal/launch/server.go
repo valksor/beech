@@ -64,7 +64,7 @@ func PrepareServer(view catalog.View, client []string, program ServerProgram) (C
 		// Programs such as npx, uvx and bun run what a file of their working folder names. An agent can write that
 		// file in the project, so only a program of the package starts there.
 		result.Dir = paths.Data
-		if _, notOfPackage := programOf(program.Package, program.Command); !own && notOfPackage == nil {
+		if _, notOfPackage := catalog.ProgramOf(program.Package, program.Command); !own && notOfPackage == nil {
 			result.Dir = view.Directory
 		}
 	}

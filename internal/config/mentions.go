@@ -42,7 +42,7 @@ func (c Config) Mentions(fits func(Ref) bool) []Mention {
 	return result
 }
 
-// Without is a copy of the configuration in which no rule, role or approval has a reference that fits.
+// Without is a copy of the configuration in which no rule, role, approval or declared program fits.
 func (c Config) Without(fits func(Ref) bool) Config {
 	drop := func(refs []string) []string {
 		return slices.DeleteFunc(slices.Clone(refs), func(text string) bool {
@@ -57,6 +57,11 @@ func (c Config) Without(fits func(Ref) bool) Config {
 	c.Servers = maps.Clone(c.Servers)
 	maps.DeleteFunc(c.Servers, func(text string, _ Server) bool {
 		ref, err := ParseRef(text)
+		return err == nil && fits(ref)
+	})
+	c.Programs = maps.Clone(c.Programs)
+	maps.DeleteFunc(c.Programs, func(name string, program Program) bool {
+		ref, err := ParseRef(program.Ref(name))
 		return err == nil && fits(ref)
 	})
 	c.Roles = maps.Clone(c.Roles)

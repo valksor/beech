@@ -94,17 +94,33 @@ func outputSchema(tool *mcp.Tool) any {
 	return nil
 }
 
-// directTool is one tool of Beech that is a tool of a server.
+// directTool is one tool of Beech that is a tool of a server, or a declared program.
 type directTool struct {
-	server, tool string // the reference of the server, and the name of the tool there
+	server, tool string // the reference of the server, and the name of the tool there; empty for a program
 	listed       *mcp.Tool
 	// form is the listed tool as JSON, which shows a change.
 	form string
 }
 
-// directTools are the tools of the saved lists that the caller can know about, by their names in Beech.
+// addDirect keeps the tool under its name.
+func addDirect(result map[string]directTool, server, tool string, listed *mcp.Tool) {
+	data, err := json.Marshal(listed)
+	if err != nil {
+		return // reason: unservable has written the schemas already, and those of programs are plain
+	}
+	result[listed.Name] = directTool{server: server, tool: tool, listed: listed, form: string(data)}
+}
+
+// directTools are the declared programs and the tools of the saved lists that the caller can know about, by their
+// names in Beech.
 func directTools(view catalog.View) map[string]directTool {
 	result := map[string]directTool{}
+	for _, program := range offeredPrograms(view) {
+		addDirect(result, "", "", &mcp.Tool{
+			Name: program.Tool(), Description: programDescription(program), InputSchema: programSchema(program),
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		})
+	}
 	for _, server := range offered(view) {
 		// reason: search reports a list that cannot be read
 		tools, readOnly, _, _ := savedTools(view, server)
@@ -123,11 +139,7 @@ func directTools(view catalog.View) map[string]directTool {
 			if slices.Contains(readOnly, tool.Name) {
 				listed.Annotations = tool.Annotations
 			}
-			data, err := json.Marshal(listed)
-			if err != nil {
-				continue // reason: unservable has written the schemas already
-			}
-			result[form.name] = directTool{server: server.Ref(), tool: tool.Name, listed: listed, form: string(data)}
+			addDirect(result, server.Ref(), tool.Name, listed)
 		}
 	}
 	return result
@@ -212,6 +224,9 @@ func (s *session) callDirect(ctx context.Context, request *mcp.CallToolRequest) 
 		return answered(view, nil, err), nil
 	}
 	defer in.drop()
+	if program, ok := view.Program(name); ok {
+		return s.runDeclared(ctx, view, program, in.arguments), nil
+	}
 	servers := offered(view)
 	i := slices.IndexFunc(servers, func(server catalog.Server) bool { return server.Ref() == direct.server })
 	if !listed || i < 0 {

@@ -55,6 +55,12 @@ func removeSource(ctx context.Context, name string) error {
 	printValues(os.Stdout, values)
 	lists := savedFiles(os.Stdout, home, func(ref config.Ref) bool { return ref.Marketplace == name })
 	printLists(os.Stdout, lists)
+	settings, before, err := config.Read(home.Dir())
+	if err != nil {
+		line(os.Stdout, "problem: config.json cannot be read, so the programs that you declared stay: %v", err)
+	}
+	programs := declaredPrograms(settings, func(ref config.Ref) bool { return ref.Marketplace == name })
+	printPrograms(os.Stdout, programs)
 	for _, mention := range configured(os.Stdout, home).Mentions(func(ref config.Ref) bool { return ref.Marketplace == name }) {
 		line(os.Stdout, "  %s names %s", mention.Where(), strings.Join(mention.Refs, ", "))
 	}
@@ -87,6 +93,17 @@ func removeSource(ctx context.Context, name string) error {
 	}
 	if err := confirm(ctx, question); err != nil {
 		return err
+	}
+	// Before the source, so that no declaration comes back if the same source is added again.
+	if len(programs) > 0 {
+		next := settings
+		next.Programs = maps.Clone(next.Programs)
+		for _, program := range programs {
+			delete(next.Programs, program)
+		}
+		if err := config.Write(ctx, home, before, next); err != nil {
+			return err
+		}
 	}
 	err = home.RemoveSource(ctx, name, source)
 	err = errors.Join(err, dropValues(ctx, home, name, values, lists))
@@ -204,17 +221,19 @@ func removePackage(ctx context.Context, key string) error {
 		line(os.Stdout, "problem: its stored values cannot be listed, and they stay: %v", err)
 	}
 	approved := approvedServers(settings, fits)
+	programs := declaredPrograms(settings, fits)
 	lists := savedFiles(os.Stdout, home, fits)
-	if len(mentions)+len(data)+len(values)+len(approved)+len(lists) == 0 {
+	if len(mentions)+len(data)+len(values)+len(approved)+len(lists)+len(programs) == 0 {
 		if !installed {
-			return fmt.Errorf("no package %q is installed, and no rule, role, data folder or stored value has it", key)
+			return fmt.Errorf("no package %q is installed, and no rule, role, program, data folder or stored value has it",
+				key)
 		}
-		line(os.Stdout, "No rule, role, data folder or stored value has %s: there is nothing to remove.", key)
+		line(os.Stdout, "No rule, role, program, data folder or stored value has %s: there is nothing to remove.", key)
 		return nil
 	}
 	// The check is on the new rules: an "off" of this package goes with it.
 	next := settings.Without(fits)
-	needing, err := catalog.Needing(home, next.Rules, key)
+	needing, err := catalog.Needing(home, next, key)
 	if err != nil {
 		return fmt.Errorf("find the packages that need %s: %w", key, err)
 	}
@@ -227,6 +246,7 @@ func removePackage(ctx context.Context, key string) error {
 		line(os.Stdout, "  %s loses %s", mention.Where(), strings.Join(mention.Refs, ", "))
 	}
 	printApproved(os.Stdout, approved)
+	printPrograms(os.Stdout, programs)
 	printData(os.Stdout, data)
 	printValues(os.Stdout, values)
 	printLists(os.Stdout, lists)
@@ -240,7 +260,7 @@ func removePackage(ctx context.Context, key string) error {
 	if err := confirm(ctx, question); err != nil {
 		return err
 	}
-	if len(mentions)+len(approved) > 0 {
+	if len(mentions)+len(approved)+len(programs) > 0 {
 		if err := config.Write(ctx, home, before, next); err != nil {
 			return err
 		}

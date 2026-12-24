@@ -156,9 +156,15 @@ func TestDirectToolsOfEachServer(t *testing.T) {
 // of a short time, and a busy computer can take longer for one list.
 func changes(t *testing.T, l *lab) (*toolClient, func(want bool)) {
 	t.Helper()
-	var count atomic.Int32
 	caller := l.caller
 	caller.Direct = true
+	return counted(t, caller)
+}
+
+// counted is changes for any caller.
+func counted(t *testing.T, caller catalog.Caller) (*toolClient, func(want bool)) {
+	t.Helper()
+	var count atomic.Int32
 	c := connectAs(t, caller, &mcp.ClientOptions{
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { count.Add(1) },
 	}, oldVersion)

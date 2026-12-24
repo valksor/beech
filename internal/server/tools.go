@@ -255,6 +255,10 @@ func (s *session) callRead(ctx context.Context, request *mcp.CallToolRequest) (*
 		return answered(view, nil, err), nil
 	}
 	defer in.drop()
+	// The name of a tool of a server has "__", so it is never that of a program.
+	if program, ok := view.Program(in.name); ok {
+		return s.runDeclared(ctx, view, program, in.arguments), nil
+	}
 	found, err := oneTarget(view, in.name)
 	if err != nil {
 		return answered(view, nil, err), nil
@@ -360,21 +364,7 @@ func (s *session) registerCalls(view catalog.View, directs map[string]directTool
 		_, writes := writers[waiting.via]
 		return !slices.Contains(refs, waiting.target.Server) || waiting.via != callRead && !writes
 	})
-	if listed := len(refs) > 0; listed != s.reading {
-		s.reading = listed
-		if listed {
-			s.server.AddTool(&mcp.Tool{
-				Name: callRead,
-				Description: "Run a read-only tool of an MCP server. Find tools with search, and give the name " +
-					"<server>__<tool> with the arguments.",
-				InputSchema: callSchema,
-				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-				Meta:        alwaysLoad(),
-			}, s.callRead)
-		} else {
-			s.server.RemoveTools(callRead)
-		}
-	}
+	s.listCallRead(len(refs) > 0 || len(offeredPrograms(view)) > 0)
 	for name := range s.writers {
 		if _, ok := writers[name]; !ok {
 			s.server.RemoveTools(name)
@@ -387,4 +377,24 @@ func (s *session) registerCalls(view catalog.View, directs map[string]directTool
 		}
 	}
 	s.writers = writers
+}
+
+// listCallRead adds or removes call_read when that changes.
+func (s *session) listCallRead(listed bool) {
+	if listed == s.reading {
+		return
+	}
+	s.reading = listed
+	if !listed {
+		s.server.RemoveTools(callRead)
+		return
+	}
+	s.server.AddTool(&mcp.Tool{
+		Name: callRead,
+		Description: "Run a read-only tool of an MCP server, or a program that a person declared as read-only. " +
+			"Find them with search, and give the name <server>__<tool> or program_<name> with the arguments.",
+		InputSchema: callSchema,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		Meta:        alwaysLoad(),
+	}, s.callRead)
 }

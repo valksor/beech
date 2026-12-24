@@ -1,21 +1,17 @@
 package launch
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
 )
@@ -70,7 +66,7 @@ func Needs(snapshot store.Snapshot) ([]string, error) {
 		}
 		root := store.PackageDir(snapshot.Dir, market, pkg.Name, pkg.Version)
 		err := store.Executables(root, func(file string) error {
-			name, err := interpreter(file)
+			name, err := catalog.Interpreter(file)
 			need[name] = true
 			return err
 		})
@@ -116,33 +112,4 @@ func hookCommands(value any, need func(string)) {
 			hookCommands(inner, need)
 		}
 	}
-}
-
-// interpreter is the program in the first line of a script, also the one that env looks up.
-func interpreter(file string) (_ string, err error) {
-	opened, err := os.Open(file)
-	if err != nil {
-		return "", fmt.Errorf("read a program: %w", err)
-	}
-	defer func() { err = errors.Join(err, opened.Close()) }()
-	// No system reads a longer first line.
-	start, err := io.ReadAll(io.LimitReader(opened, 512))
-	if err != nil {
-		return "", fmt.Errorf("read a program: %w", err)
-	}
-	first, _, _ := bytes.Cut(start, []byte("\n"))
-	line, ok := strings.CutPrefix(string(first), "#!")
-	words := strings.Fields(line)
-	switch {
-	case !ok || len(words) == 0:
-		return "", nil
-	case filepath.Base(words[0]) != "env":
-		return words[0], nil
-	}
-	for _, word := range words[1:] {
-		if !strings.HasPrefix(word, "-") && !strings.Contains(word, "=") {
-			return word, nil
-		}
-	}
-	return "", nil
 }

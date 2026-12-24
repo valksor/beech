@@ -69,6 +69,8 @@ type View struct {
 	Items []Item
 	// Servers are the MCP servers of each installed package and those that a person added, by public name.
 	Servers []Server
+	// Programs are the programs that a person declared as read-only, by name.
+	Programs []Program
 	// Write means that the role lets the caller run programs.
 	Write bool
 	// Direct is that of the caller.
@@ -99,6 +101,8 @@ type resolution struct {
 	items   map[string]bool
 	named   map[string]bool
 	reasons map[string]string
+	// programs are the declared ones, by name.
+	programs map[string]config.Program
 }
 
 // Resolve reads the files again on each call, so a change applies at once.
@@ -139,6 +143,7 @@ func Resolve(caller Caller) View {
 
 	packages, order := installedPackages(home, sources, problem)
 	r := newResolution(packages)
+	r.programs = settings.Programs
 
 	role, known := settings.Roles[view.Role]
 	if !known && view.Role == scope.DefaultRole {
@@ -204,6 +209,7 @@ func Resolve(caller Caller) View {
 			view.Items = append(view.Items, item)
 		}
 	}
+	view.Programs = view.programs(&r, refusal)
 	view.Servers = r.servers(order, home, view.Directory, refusal)
 	own := r.own(settings, kept, home, view.Directory, refusal)
 	nameServers(view.Servers, kept)
@@ -426,10 +432,13 @@ func (r *resolution) absent(ref config.Ref, own map[string]jsontext.Value) strin
 		}
 		return ""
 	}
-	if pkg, ok := r.packages[ref.PackageRef()]; ok && Has(pkg.pkg, ref) {
-		return ""
+	if pkg, ok := r.packages[ref.PackageRef()]; !ok || !Has(pkg.pkg, ref) {
+		return "is not installed"
 	}
-	return "is not installed"
+	if ref.Kind == config.KindProgram && !r.has(ref) {
+		return "is not a program that you declared for this source of the package"
+	}
+	return ""
 }
 
 // Find returns the one item that the name means for this caller. kind can be empty.
@@ -489,6 +498,15 @@ func (v View) ShowCommand() string {
 		command += " --role " + ShellWord(v.Role)
 	}
 	return command
+}
+
+// ShellLine writes the words as a shell command.
+func ShellLine(words []string) string {
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = ShellWord(word)
+	}
+	return strings.Join(quoted, " ")
 }
 
 // ShellWord writes text as one word of a shell command.

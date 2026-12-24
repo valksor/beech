@@ -77,7 +77,10 @@ func (v View) complete(key string, result Package) Package {
 	keys, seen := []string{key}, map[string]bool{key: true}
 	// The list grows while it is read, so it also holds the indirect dependencies.
 	for i := 0; i < len(keys); i++ {
-		entry := v.packages[keys[i]]
+		entry, installed := v.packages[keys[i]]
+		if !installed {
+			continue // reason: it has no folder, and a path without one would be looked up in the project
+		}
 		if i > 0 {
 			result.Requires = append(result.Requires,
 				store.PackageDir(entry.dir, entry.market, entry.pkg.Name, entry.pkg.Version))
