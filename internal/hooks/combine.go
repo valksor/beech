@@ -22,6 +22,8 @@ type verdict struct {
 	input, permissions        jsontext.Value
 	interrupt                 bool
 	top, specific             map[string]jsontext.Value
+	// notes are the texts for the agent of a call that Beech makes itself.
+	notes []string
 }
 
 // decide runs the hooks and combines their answers.
@@ -37,6 +39,10 @@ func (r *runner) decide() (verdict, error) {
 		slices.ContainsFunc(jobs, func(j job) bool { return j.answer.decision == deny })
 	switch {
 	case denied || len(changed) == 0:
+	case r.fixed:
+		h := changed[0].hook
+		r.refuse(&result, fmt.Sprintf("Beech: the hook %s of %s changed the input, which would change what this call does, "+
+			"so Beech blocked the call", h.Name, h.Package), h.Open)
 	case len(changed) > 1:
 		first, second := changed[0].hook, changed[1].hook
 		r.refuse(&result, fmt.Sprintf("Beech: the hooks %s of %s and %s of %s both changed the input of the tool, so Beech "+
@@ -151,6 +157,7 @@ func (r *runner) combine(result *verdict, jobs []job, missing []catalog.Requirem
 		decide(from.decision, from.reason)
 		// A hook that ran for several files of a patch says the same thing more than once.
 		result.contexts = add(result.contexts, from.context...)
+		result.notes = add(result.notes, r.notes(j)...)
 		result.person = add(result.person, from.person...)
 		if from.stop {
 			result.stop = true

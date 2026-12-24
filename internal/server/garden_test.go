@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/secrets"
 	"github.com/valksor/beech/internal/store"
@@ -35,6 +36,13 @@ const marker = "beech-test-garden"
 func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == marker {
 		serveGarden(os.Args[2], os.Args[3])
+		os.Exit(0)
+	}
+	// The test binary is also the worker that an async hook starts.
+	if len(os.Args) == 3 && os.Args[1] == hooks.WorkerCommand {
+		if err := hooks.Work(context.Background(), os.Args[2]); err != nil {
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -159,6 +167,14 @@ func gardenServer(folder, name, key string) *mcp.Server {
 			return nil, ctx.Err()
 		}
 	})
+	if exists(filepath.Join(folder, "typed-"+name)) {
+		server.AddTool(&mcp.Tool{Name: "typed", Description: "Give rows", InputSchema: object, OutputSchema: object},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				result := answer("rows")
+				result.StructuredContent = json.RawMessage(`{"row":1}`)
+				return result, nil
+			})
+	}
 	// A test gives a server more tools: one name in each line of "more-<name>".
 	for tool := range strings.Lines(fileOrNothing(filepath.Join(folder, "more-"+name))) {
 		tool = strings.TrimSuffix(tool, "\n")
@@ -402,22 +418,10 @@ func (c *toolClient) names() []string {
 
 func (c *toolClient) invoke(name string, arguments any) *mcp.CallToolResult {
 	c.t.Helper()
-	result, err := c.session.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: arguments})
-	if err != nil {
-		c.t.Fatalf("%s: %v", name, err)
-	}
-	return result
+	return c.with(nil, name, arguments)
 }
 
-func said(result *mcp.CallToolResult) string {
-	var texts []string
-	for _, content := range result.Content {
-		if block, ok := content.(*mcp.TextContent); ok {
-			texts = append(texts, block.Text)
-		}
-	}
-	return strings.Join(texts, "\n")
-}
+func said(result *mcp.CallToolResult) string { return textOf(result.Content) }
 
 // use calls a tool of a server through one tool of Beech, and expects a result with the parts.
 func (c *toolClient) use(beech, tool string, parts ...string) string {

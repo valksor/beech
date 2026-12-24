@@ -225,7 +225,7 @@ func (s *session) callDirect(ctx context.Context, request *mcp.CallToolRequest) 
 	}
 	defer in.drop()
 	if program, ok := view.Program(name); ok {
-		return s.runDeclared(ctx, view, program, in.arguments), nil
+		return s.runDeclared(ctx, view, request, program, in.arguments), nil
 	}
 	servers := offered(view)
 	i := slices.IndexFunc(servers, func(server catalog.Server) bool { return server.Ref() == direct.server })
@@ -233,22 +233,24 @@ func (s *session) callDirect(ctx context.Context, request *mcp.CallToolRequest) 
 		return answered(view, nil, view.Unavailable(name)), nil
 	}
 	server := servers[i]
-	return s.perform(ctx, view, server, in, func(connection *upstream.Session) (*mcp.Tool, error) {
-		tools, err := in.tools(ctx, connection)
-		if err != nil {
-			return nil, err
-		}
+	stale := false
+	all := func(connection *upstream.Session) ([]*mcp.Tool, error) { return in.tools(ctx, connection) }
+	result := s.perform(ctx, view, server, in, all, func(tools []*mcp.Tool) (*mcp.Tool, error) {
 		readOnly := marked(view, server, tools)
 		known := visible(view, tools, readOnly)
 		j := slices.IndexFunc(known, func(tool *mcp.Tool) bool { return tool.Name == direct.tool })
 		if j < 0 {
 			return nil, view.Unavailable(name)
 		}
-		if !slices.Contains(readOnly, direct.tool) && !s.gotAsWrite(name) {
-			s.announce(name)
+		if stale = !slices.Contains(readOnly, direct.tool) && !s.gotAsWrite(name); stale {
 			return nil, fmt.Errorf("%q can change something now: fetch the tool list of Beech again, then call it. "+
 				"If your client does not fetch it, start the client again (asked %s)", name, view.Where())
 		}
 		return known[j], nil
-	}), nil
+	})
+	// Not in the choice, which also reads the saved list.
+	if stale {
+		s.announce(name)
+	}
+	return result, nil
 }
