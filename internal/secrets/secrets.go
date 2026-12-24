@@ -35,7 +35,9 @@ type Binding struct {
 	// Server is empty for the scripts of the package, and Origin too, as for a stdio server.
 	Server   string `json:"server,omitempty"`
 	Origin   string `json:"origin,omitempty"`
-	Variable string `json:"variable"`
+	Variable string `json:"variable,omitempty"`
+	// Login marks the login to the server, which has no variable and is never given as a value.
+	Login bool `json:"login,omitzero"`
 }
 
 // Own reports whether the value is for a server that a person added.
@@ -54,7 +56,9 @@ type Entry struct {
 	Binding
 	Set time.Time `json:"set"`
 	// Expires is a date, or empty.
-	Expires string  `json:"expires,omitempty"`
+	Expires string `json:"expires,omitempty"`
+	// Service is the origin of the login service of a login.
+	Service string  `json:"service,omitempty"`
 	Value   *string `json:"value,omitzero"`
 	Sealed  []byte  `json:"sealed,omitempty"`
 }
@@ -112,7 +116,11 @@ func (s Store) Entries() ([]Entry, error) {
 	}
 	seen := map[Binding]bool{}
 	for i, entry := range read.Values {
-		if !entry.whole() || CheckName(entry.Variable) != nil ||
+		named := CheckName(entry.Variable) == nil
+		if entry.Login {
+			named = entry.Variable == "" && entry.Server != "" && entry.Origin != ""
+		}
+		if !entry.whole() || !named ||
 			(entry.Value == nil) == (entry.Sealed == nil) || seen[entry.Binding] {
 			return nil, fmt.Errorf("%s: entry %d is incomplete, has a refused name, or is there twice", file, i)
 		}
@@ -127,10 +135,11 @@ func (s Store) Mismatch(entries []Entry) error {
 		switch {
 		case s.plain && entry.Value == nil:
 			return fmt.Errorf("%s holds encrypted values, and the store is the plain file. "+
-				"Remove each value with \"beech secret remove\", and set it again", s.file())
+				"Remove each value with \"beech secret remove\" or \"beech server logout\", and set it again", s.file())
 		case !s.plain && entry.Value != nil:
 			return fmt.Errorf("%s holds plain values, and the store is the keychain. Remove each value with "+
-				"\"beech secret remove\" and set it again, or set \"secret_store\": \"file\" in config.json", s.file())
+				"\"beech secret remove\" or \"beech server logout\" and set it again, or set \"secret_store\": \"file\" "+
+				"in config.json", s.file())
 		}
 	}
 	return nil
@@ -152,11 +161,22 @@ func CheckName(name string) error {
 	return nil
 }
 
-// Set stores a value, and replaces the one of the same binding. A new key is made only here.
-func (s Store) Set(ctx context.Context, binding Binding, value, expires string) (err error) {
+// Set stores a value, and replaces the one of the same binding. A new key is made only here and by SetLogin.
+func (s Store) Set(ctx context.Context, binding Binding, value, expires string) error {
 	if err := CheckName(binding.Variable); err != nil {
 		return err
 	}
+	return s.put(ctx, Entry{Binding: binding, Set: time.Now().UTC().Truncate(time.Second), Expires: expires}, value)
+}
+
+// SetLogin stores the login to one server. service is the origin of the login service, which is no secret.
+func (s Store) SetLogin(ctx context.Context, binding Binding, service, value string) error {
+	binding.Variable, binding.Login = "", true
+	// The full time, because a connection is opened again when it changes.
+	return s.put(ctx, Entry{Binding: binding, Set: time.Now().UTC(), Service: service}, value)
+}
+
+func (s Store) put(ctx context.Context, entry Entry, value string) (err error) {
 	unlock, err := s.home.Lock(ctx)
 	if err != nil {
 		return err
@@ -170,7 +190,6 @@ func (s Store) Set(ctx context.Context, binding Binding, value, expires string) 
 	if err := s.Mismatch(entries); err != nil {
 		return err
 	}
-	entry := Entry{Binding: binding, Set: time.Now().UTC().Truncate(time.Second), Expires: expires}
 	if s.plain {
 		entry.Value = &value
 	} else {
@@ -182,14 +201,73 @@ func (s Store) Set(ctx context.Context, binding Binding, value, expires string) 
 		if err != nil {
 			return err
 		}
-		if entry.Sealed, err = seal(key, binding, value); err != nil {
+		if entry.Sealed, err = seal(key, entry.Binding, value); err != nil {
 			return err
 		}
 	}
-	if i := slices.IndexFunc(entries, func(e Entry) bool { return e.Binding == binding }); i >= 0 {
+	if i := slices.IndexFunc(entries, func(e Entry) bool { return e.Binding == entry.Binding }); i >= 0 {
 		entries[i] = entry
 	} else {
 		entries = append(entries, entry)
+	}
+	return store.WriteJSON(s.file(), content{version, entries})
+}
+
+// Login reads the login to one server. found is false without one, and then the keychain is not touched.
+func (s Store) Login(ctx context.Context, of Binding) (entry Entry, value string, found bool, err error) {
+	of.Variable, of.Login = "", true
+	entries, err := s.Entries()
+	if err != nil {
+		return Entry{}, "", false, err
+	}
+	i := slices.IndexFunc(entries, func(e Entry) bool { return e.Binding == of })
+	if i < 0 {
+		return Entry{}, "", false, nil
+	}
+	entry = entries[i]
+	if err := s.Mismatch(entries[i : i+1]); err != nil {
+		return Entry{}, "", false, err
+	}
+	if s.plain {
+		return entry, *entry.Value, true, nil
+	}
+	key, err := s.readKey(ctx)
+	if err != nil {
+		return Entry{}, "", false, err
+	}
+	if value, err = open(key, entry); err != nil {
+		return Entry{}, "", false, err
+	}
+	return entry, value, true, nil
+}
+
+// Renew replaces the content of a login that Login gave. It does nothing when a person removed the login or logged in
+// again since, so that a refresh never brings a login back.
+func (s Store) Renew(ctx context.Context, old Entry, value string) (err error) {
+	unlock, err := s.home.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	entries, err := s.Entries()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(entries, func(e Entry) bool { return e.Binding == old.Binding && e.Set.Equal(old.Set) })
+	if i < 0 {
+		return nil
+	}
+	if s.plain {
+		entries[i].Value = &value
+	} else {
+		key, err := s.readKey(ctx)
+		if err != nil {
+			return err
+		}
+		if entries[i].Sealed, err = seal(key, old.Binding, value); err != nil {
+			return err
+		}
 	}
 	return store.WriteJSON(s.file(), content{version, entries})
 }
@@ -280,8 +358,12 @@ func open(key []byte, entry Entry) (string, error) {
 	}
 	value, err := gcm.Open(nil, nil, entry.Sealed, data)
 	if err != nil {
-		return "", fmt.Errorf("the stored value of %q cannot be decrypted, because the entry was changed or moved, or "+
-			"the key is another one. Remove it with \"beech secret remove\", and set it again: %w", entry.Variable, err)
+		what, way := fmt.Sprintf("the stored value of %q", entry.Variable), `Remove it with "beech secret remove", and set it again`
+		if entry.Login {
+			what, way = fmt.Sprintf("the stored login of the server %q", entry.Server), `Remove it with "beech server logout", and log in again`
+		}
+		return "", fmt.Errorf("%s cannot be decrypted, because the entry was changed or moved, or the key is another one. "+
+			"%s: %w", what, way, err)
 	}
 	return string(value), nil
 }

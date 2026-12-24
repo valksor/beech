@@ -52,22 +52,11 @@ func confirm(ctx context.Context, question string) error {
 // readHidden reads one line without an echo. The terminal is raw, because a line of the normal mode ends at about
 // 1 KB on macOS, and a token can be longer.
 func readHidden(ctx context.Context, question string) (_ string, err error) {
-	fd := int(os.Stdin.Fd())
-	state, err := term.MakeRaw(fd)
+	restore, err := hideInput(question)
 	if err != nil {
-		return "", fmt.Errorf("hide the input: %w", err)
+		return "", err
 	}
-	defer func() {
-		if restored := term.Restore(fd, state); restored != nil {
-			err = errors.Join(err, fmt.Errorf("restore the terminal: %w", restored))
-		}
-		// reason: a terminal that is gone cannot get an error either
-		_, _ = fmt.Println()
-	}()
-	// After the mode, so that no answer to this question is shown.
-	if _, err := fmt.Print(question); err != nil {
-		return "", fmt.Errorf("ask: %w", err)
-	}
+	defer func() { err = errors.Join(err, restore()) }()
 	type answer struct {
 		value string
 		err   error
@@ -84,6 +73,29 @@ func readHidden(ctx context.Context, question string) (_ string, err error) {
 	case <-ctx.Done():
 		return "", errNotApproved
 	}
+}
+
+// hideInput makes the terminal raw and asks. restore makes it as it was, and ends the line.
+func hideInput(question string) (restore func() error, err error) {
+	fd := int(os.Stdin.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return nil, fmt.Errorf("hide the input: %w", err)
+	}
+	restore = func() error {
+		restored := term.Restore(fd, state)
+		// reason: a terminal that is gone cannot get an error either
+		_, _ = fmt.Println()
+		if restored != nil {
+			return fmt.Errorf("restore the terminal: %w", restored)
+		}
+		return nil
+	}
+	// After the mode, so that no answer to this question is shown.
+	if _, err := fmt.Print(question); err != nil {
+		return nil, errors.Join(fmt.Errorf("ask: %w", err), restore())
+	}
+	return restore, nil
 }
 
 // hiddenLine edits the line as the normal mode of a terminal does. No error has a part of it.

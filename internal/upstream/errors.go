@@ -114,8 +114,11 @@ func (s *Session) lost(
 	if failed == nil {
 		return parent.Err()
 	}
-	// An answer of the server and a time limit leave the connection as it was.
-	if failed.Kind != Failed && limited.Err() == nil {
+	// An answer of the server, a time limit and a request that did not leave for its login leave the connection as it
+	// was. A refusal of the server ends the session of the SDK.
+	status, _, _, _ := seen.read()
+	_, _, loginErr := seen.authorization()
+	if unsent := loginErr != nil && !refusal(status); failed.Kind != Failed && limited.Err() == nil && !unsent {
 		s.broken.Store(true)
 	}
 	failed.gone = unreceived && errors.Is(err, mcp.ErrSessionMissing)
@@ -123,11 +126,15 @@ func (s *Session) lost(
 }
 
 // refused is the error for a 401 or a 403.
-func (s *Session) refused(status int, helper error) *Error {
-	sent := len(s.stored) > 0 || len(s.web.declared) > 0 || s.web.printedAny()
+func (s *Session) refused(status int, helper error, bearer bool, challenges []string) *Error {
+	if bearer {
+		if failed := s.loginRefused(status, challenges); failed != nil {
+			return failed
+		}
+	}
+	sent := bearer || len(s.stored) > 0 || len(s.web.declared) > 0 || s.web.printedAny()
 	if status == http.StatusUnauthorized && !sent {
-		return s.fail(LoginNeeded, "answered 401 Unauthorized, and no stored value or header goes to it: "+
-			"logins are not supported yet")
+		return s.noCredential()
 	}
 	var more strings.Builder
 	if helper != nil {
@@ -146,6 +153,24 @@ func (s *Session) refused(status int, helper error) *Error {
 		fmt.Fprintf(&more, ". To set it again: %s", setCommand(s.server, name))
 	}
 	return s.fail(CredentialRefused, "refused the request (%d %s)%s", status, http.StatusText(status), more.String())
+}
+
+// loginRefused is nil for a 403 that does not ask for other scopes.
+func (s *Session) loginRefused(status int, challenges []string) *Error {
+	if status == http.StatusUnauthorized {
+		return s.fail(LoginNeeded, "answered 401 Unauthorized to its login. A person logs in again with: %s",
+			loginCommand(s.server))
+	}
+	return s.scopesNeeded(challenges)
+}
+
+// noCredential is the error for a 401 to a request that had none.
+func (s *Session) noCredential() *Error {
+	way := "it declares an Authorization header, which gets no value"
+	if !s.server.Definition.DeclaresAuthorization() {
+		way = "a person can log in with: " + loginCommand(s.server)
+	}
+	return s.fail(LoginNeeded, "answered 401 Unauthorized, and no stored value, login or header goes to it: %s", way)
 }
 
 func (s *Session) storedNames() []string {
@@ -173,11 +198,14 @@ func (s *Session) explain(
 
 func (s *Session) classify(limited context.Context, limit time.Duration, seen *probe, err error) *Error {
 	status, unreached, redirected, helper := seen.read()
+	bearer, challenges, loginErr := seen.authorization()
 	closed := errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, mcp.ErrSessionMissing) || errors.Is(err, io.EOF)
 	var wire *jsonrpc.Error
 	switch {
+	case loginErr != nil:
+		return s.loginFailed(loginErr)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return s.refused(status, helper)
+		return s.refused(status, helper, bearer, challenges)
 	case redirected:
 		return s.fail(NotReachable, "redirects out of the origin %s, or changes the request, and Beech does not follow that",
 			servers.Origin(s.server.Definition.URL))

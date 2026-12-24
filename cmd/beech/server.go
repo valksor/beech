@@ -38,6 +38,7 @@ func runServer(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	var asJSON bool
 	var role *string
+	var options loginOptions
 	want := 1
 	switch args[0] {
 	case "list":
@@ -48,7 +49,12 @@ func runServer(ctx context.Context, args []string) error {
 			role = &value
 			return nil
 		})
-	case "approve", "remove":
+	case "login":
+		flags.BoolVar(&options.noBrowser, "no-browser", false, "")
+		flags.StringVar(&options.clientID, "client-id", "", "")
+		flags.BoolVar(&options.askSecret, "client-secret", false, "")
+		repeated(flags, "scope", &options.scopes)
+	case "approve", "remove", "logout":
 	default:
 		return errors.New("unknown command\n" + usage)
 	}
@@ -66,6 +72,10 @@ func runServer(ctx context.Context, args []string) error {
 		return checkServer(ctx, values[0], role)
 	case "remove":
 		return removeServer(ctx, values[0])
+	case "login":
+		return loginServer(ctx, values[0], options)
+	case "logout":
+		return logoutServer(ctx, values[0])
 	}
 	return approveServer(ctx, values[0])
 }
@@ -94,7 +104,28 @@ type listedServer struct {
 	Tools int       `json:"tools"`
 	Saved time.Time `json:"saved,omitzero"`
 	// Waiting are the tools that mark themselves as read-only, and that no person approved.
-	Waiting []string `json:"waiting_marks"`
+	Waiting []string     `json:"waiting_marks"`
+	Login   *serverLogin `json:"login,omitempty"`
+}
+
+type serverLogin struct {
+	Service string    `json:"service"`
+	Set     time.Time `json:"set"`
+	// Used means that the server still gets the login.
+	Used bool `json:"used"`
+}
+
+// loginOf is the stored login of a server, the one of its origin if there is one.
+func loginOf(entries []secrets.Entry, server catalog.Server) *serverLogin {
+	var found *serverLogin
+	for _, entry := range loginsOf(entries, server) {
+		used := entry.Origin == server.Definition.Origin() && server.Definition.Transport == servers.HTTP &&
+			!server.Definition.DeclaresAuthorization()
+		if found == nil || used {
+			found = &serverLogin{Service: entry.Service, Set: entry.Set.Truncate(time.Second), Used: used}
+		}
+	}
+	return found
 }
 
 type serverList struct {
@@ -120,6 +151,7 @@ func listServers(out io.Writer, asJSON bool) error {
 			Name: server.Name, Package: server.PackageName(), Server: server.Declared,
 			Transport: server.Definition.Transport, Problem: server.Broken,
 			Missing: append([]string{}, upstream.Missing(server, entries)...), Waiting: []string{},
+			Login: loginOf(entries, server),
 		}
 		if server.Definition.Transport == servers.SSE {
 			listed.Problem = "SSE is not supported yet"
@@ -159,6 +191,7 @@ func printServers(out io.Writer, list serverList) {
 		if len(server.Missing) > 0 {
 			line(out, "  missing: %s", strings.Join(server.Missing, ", "))
 		}
+		printServerLogin(out, server.Login)
 		if server.Saved.IsZero() {
 			line(out, "  tools: no saved list")
 		} else {
@@ -169,6 +202,17 @@ func printServers(out io.Writer, list serverList) {
 				strings.Join(server.Waiting, ", "), server.Name)
 		}
 	}
+}
+
+func printServerLogin(out io.Writer, found *serverLogin) {
+	if found == nil {
+		return
+	}
+	unused := ""
+	if !found.Used {
+		unused = ", not used by the server now"
+	}
+	line(out, "  login: at %s, made %s%s", found.Service, found.Set.Format(time.DateOnly), unused)
 }
 
 // Without a terminal, only an offered server starts, so an agent cannot get around a rule or a role.

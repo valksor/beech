@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/secrets"
@@ -201,6 +202,11 @@ func fingerprint(view catalog.View, server catalog.Server, modes Modes) (string,
 	if err != nil {
 		return "", newError(server, CredentialMissing, "has stored values that cannot be read: %v", err)
 	}
+	// A refresh changes the content of a login and not its date, so the connection stays.
+	var loggedIn time.Time
+	if i := slices.IndexFunc(entries, func(e secrets.Entry) bool { return e.Binding == LoginBinding(server) }); i >= 0 {
+		loggedIn = entries[i].Set
+	}
 	binding := bindingOf(server)
 	entries = slices.DeleteFunc(entries, func(e secrets.Entry) bool {
 		binding.Variable = e.Variable
@@ -211,9 +217,10 @@ func fingerprint(view catalog.View, server catalog.Server, modes Modes) (string,
 		Package             catalog.Package
 		Folders             servers.Folders
 		Values              []secrets.Entry
+		Login               time.Time
 		Env                 map[string]string
 		Modes               Modes
-	}{server.Source, server.Digest, view.ServerPackage(server), server.Folders, entries, server.Env, modes},
+	}{server.Source, server.Digest, view.ServerPackage(server), server.Folders, entries, loggedIn, server.Env, modes},
 		json.Deterministic(true))
 	if err != nil {
 		return "", fmt.Errorf("compare the connection of an MCP server: %w", err)

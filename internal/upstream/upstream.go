@@ -46,6 +46,7 @@ type Session struct {
 
 	server  catalog.Server
 	home    string
+	values  secrets.Store
 	stored  map[string]string
 	expires map[string]string // by variable, only for the values that have a date
 
@@ -83,6 +84,8 @@ type Events struct {
 	ListChanged func()
 	// Completed runs after a server said that a person is done at its address.
 	Completed func(*mcp.ElicitationCompleteParams)
+	// Problem gets what a person has to know, and what did not stop a call.
+	Problem func(error)
 }
 
 // link is what a connection has of its pool and of the client of Beech. The zero value has nothing.
@@ -103,41 +106,19 @@ func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Se
 func dial(ctx context.Context, view catalog.View, server catalog.Server, with link) (*Session, error) {
 	s := &Session{server: server, link: with, opened: make(chan struct{})}
 	s.life, s.end = context.WithCancel(context.Background())
-	definition := server.Definition
 	ready := false
 	defer func() {
 		if !ready {
 			s.end()
 		}
 	}()
-	switch {
-	case server.Broken != "":
-		return nil, s.fail(Failed, "is broken: %s", server.Broken)
-	case definition.Transport == servers.SSE:
-		return nil, s.fail(Failed, "uses SSE, which is not supported yet")
-	}
 	home, err := store.Open()
 	if err != nil {
 		return nil, err
 	}
-	s.home = home.Dir()
-	if err := s.readValues(ctx, view, home); err != nil {
-		return nil, s.fail(CredentialMissing, "has stored values that cannot be read: %v", err)
-	}
-	given := s.given()
-	lookup := func(name string) (string, bool) {
-		value, ok := given[name]
-		return value, ok
-	}
-	if missing := definition.Missing(func(name string) bool {
-		_, ok := given[name]
-		return ok
-	}); len(missing) > 0 {
-		return nil, MissingError(server, missing)
-	}
-	filled, err := definition.Fill(server.Folders, lookup)
+	filled, err := s.prepare(ctx, view, home)
 	if err != nil {
-		return nil, s.fail(Failed, "cannot be used: %v", err)
+		return nil, err
 	}
 
 	limit := s.startupLimit()
@@ -164,6 +145,38 @@ func dial(ctx context.Context, view catalog.View, server catalog.Server, with li
 	return s, nil
 }
 
+// prepare reads the stored values, and returns the definition with each value in place.
+func (s *Session) prepare(ctx context.Context, view catalog.View, home store.Store) (servers.Definition, error) {
+	var none servers.Definition
+	definition := s.server.Definition
+	switch {
+	case s.server.Broken != "":
+		return none, s.fail(Failed, "is broken: %s", s.server.Broken)
+	case definition.Transport == servers.SSE:
+		return none, s.fail(Failed, "uses SSE, which is not supported yet")
+	}
+	s.home = home.Dir()
+	if err := s.readValues(ctx, view, home); err != nil {
+		return none, s.fail(CredentialMissing, "has stored values that cannot be read: %v", err)
+	}
+	given := s.given()
+	lookup := func(name string) (string, bool) {
+		value, ok := given[name]
+		return value, ok
+	}
+	if missing := definition.Missing(func(name string) bool {
+		_, ok := given[name]
+		return ok
+	}); len(missing) > 0 {
+		return none, MissingError(s.server, missing)
+	}
+	filled, err := definition.Fill(s.server.Folders, lookup)
+	if err != nil {
+		return none, s.fail(Failed, "cannot be used: %v", err)
+	}
+	return filled, nil
+}
+
 func (s *Session) startupLimit() time.Duration {
 	if limit := s.server.Definition.StartupTimeout; limit > 0 {
 		return limit
@@ -185,13 +198,13 @@ func (s *Session) given() map[string]string {
 func (s *Session) readValues(ctx context.Context, view catalog.View, home store.Store) error {
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(view.Home)
-	values := secrets.Open(home, settings.SecretStore)
+	s.values = secrets.Open(home, settings.SecretStore)
 	binding := bindingOf(s.server)
 	var err error
-	if s.stored, err = values.Values(ctx, binding); err != nil {
+	if s.stored, err = s.values.Values(ctx, binding); err != nil {
 		return err
 	}
-	entries, err := values.Entries()
+	entries, err := s.values.Entries()
 	if err != nil {
 		return err
 	}
@@ -218,6 +231,9 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 	} else {
 		s.web = newWeb(filled.Headers)
 		s.web.progress = s.progressed
+		if err := s.useLogin(ctx, filled); err != nil {
+			return err
+		}
 		if filled.HeadersHelper != "" {
 			s.web.helper = func(ctx context.Context) (http.Header, error) { return s.helperHeaders(ctx, view, filled) }
 			if err := s.web.refresh(ctx); err != nil {

@@ -27,6 +27,9 @@ func (s *Session) secretTexts() []string {
 	}
 	if s.web != nil {
 		found = append(found, s.web.printedTexts()...)
+		if s.web.login != nil {
+			found = append(found, s.web.login.secrets()...)
+		}
 	}
 	found = slices.DeleteFunc(found, func(text string) bool { return len(text) < minSecret })
 	slices.SortFunc(found, func(a, b string) int { return cmp.Compare(len(b), len(a)) })

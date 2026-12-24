@@ -53,6 +53,8 @@ type Definition struct {
 	Variables []string
 	// Unread are the keys that Beech does not read.
 	Unread []string
+	// OAuth is what the declaration says about a login to the server.
+	OAuth OAuth
 
 	layout string
 }
@@ -154,6 +156,12 @@ func read(component pkgformat.Component, layout string) (Definition, error) {
 			failed = append(failed, errors.New(`"url" is empty`))
 		}
 	}
+	var unread []string
+	if codex && d.Transport != Stdio {
+		var problems []error
+		unread, problems = d.readOAuth(take)
+		failed = append(failed, problems...)
+	}
 	if codex {
 		var startup, tool *float64
 		take("startup_timeout_sec", &startup)
@@ -174,7 +182,7 @@ func read(component pkgformat.Component, layout string) (Definition, error) {
 		take("enabled_tools", &d.EnabledTools)
 		take("disabled_tools", &d.DisabledTools)
 	}
-	d.Unread = slices.Sorted(maps.Keys(keys))
+	d.Unread = slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(keys)), unread...)))
 	if len(failed) > 0 {
 		return d, errors.Join(failed...)
 	}

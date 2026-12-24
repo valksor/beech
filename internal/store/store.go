@@ -549,7 +549,7 @@ func (s Store) Lock(ctx context.Context) (func() error, error) {
 	if err := os.Chmod(s.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("protect %s: %w", s.dir, err)
 	}
-	unlock, err := s.flock(ctx)
+	unlock, err := Flock(ctx, filepath.Join(s.dir, "lock"))
 	if err != nil {
 		return nil, err
 	}
@@ -559,9 +559,9 @@ func (s Store) Lock(ctx context.Context) (func() error, error) {
 	return unlock, nil
 }
 
-// flock holds the lock until the file is closed, also after a crash.
-func (s Store) flock(ctx context.Context) (func() error, error) {
-	file, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+// Flock holds a lock on the file until it is closed, also after a crash. The folder of the file must be there.
+func Flock(ctx context.Context, name string) (func() error, error) {
+	file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open the lock: %w", err)
 	}

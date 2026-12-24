@@ -173,7 +173,7 @@ func TestCodexKeys(t *testing.T) {
 
 func TestUnreadKeys(t *testing.T) {
 	d := definition(t, claude, `{"url":"https://w.example.invalid","oauth":{},"scopes":[],"args":["a"],"cwd":"x"}`)
-	if !slices.Equal(d.Unread, []string{"args", "cwd", "oauth", "scopes"}) || d.Args != nil || d.Dir != "" {
+	if !slices.Equal(d.Unread, []string{"args", "cwd"}) || d.Args != nil || d.Dir != "" {
 		t.Errorf("%+v", d)
 	}
 	d = definition(t, claude, `{"command":"a","headers":{},"headersHelper":"h","timeout":5}`)

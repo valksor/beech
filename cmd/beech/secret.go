@@ -308,7 +308,8 @@ func removeSecret(ctx context.Context, name, server, variable string) error {
 		address = source.Address
 	}
 	entries = slices.DeleteFunc(entries, func(e secrets.Entry) bool {
-		return e.Package != pkg || e.Server != server || e.Variable != variable || (qualified && e.Source != address)
+		return e.Login || e.Package != pkg || e.Server != server || e.Variable != variable ||
+			(qualified && e.Source != address)
 	})
 	if len(entries) == 0 {
 		return fmt.Errorf("no value of %q is stored for that: \"beech secret list\" shows the values", variable)
@@ -336,7 +337,11 @@ func removeSecret(ctx context.Context, name, server, variable string) error {
 
 func printValues(out io.Writer, entries []secrets.Entry) {
 	for _, entry := range entries {
-		line(out, "  stored value %s for %s%s", entry.Variable, holder(entry.Package, entry.Binding), sourceText(entry.Binding))
+		what := "value " + entry.Variable
+		if entry.Login {
+			what = "login at " + entry.Service
+		}
+		line(out, "  stored %s for %s%s", what, holder(entry.Package, entry.Binding), sourceText(entry.Binding))
 	}
 }
 
@@ -410,6 +415,15 @@ type listedValue struct {
 	Used bool `json:"used"`
 }
 
+type listedLogin struct {
+	secrets.Binding
+	Marketplaces []string `json:"marketplaces"`
+	// Service is the origin of the login service.
+	Service string    `json:"service"`
+	Set     time.Time `json:"set"`
+	Used    bool      `json:"used"`
+}
+
 type missingValue struct {
 	Package  string `json:"package"`
 	Server   string `json:"server"`
@@ -422,8 +436,23 @@ type secretList struct {
 	// Store is "keychain" or "file".
 	Store    string         `json:"store"`
 	Values   []listedValue  `json:"values"`
+	Logins   []listedLogin  `json:"logins"`
 	Missing  []missingValue `json:"missing"`
 	Problems []string       `json:"problems"`
+}
+
+func (l *secretList) add(entry secrets.Entry, markets []string, used bool) {
+	if entry.Login {
+		l.Logins = append(l.Logins, listedLogin{
+			Binding: entry.Binding, Marketplaces: markets, Service: entry.Service,
+			Set: entry.Set.Truncate(time.Second), Used: used,
+		})
+		return
+	}
+	l.Values = append(l.Values, listedValue{
+		Binding: entry.Binding, Marketplaces: markets, Set: entry.Set, Expires: entry.Expires,
+		Expired: entry.Expired(), Used: used,
+	})
 }
 
 // listSecrets needs no terminal, because it shows no value.
@@ -432,7 +461,9 @@ func listSecrets(out io.Writer, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	list := secretList{Store: "keychain", Values: []listedValue{}, Missing: []missingValue{}, Problems: []string{}}
+	list := secretList{
+		Store: "keychain", Values: []listedValue{}, Logins: []listedLogin{}, Missing: []missingValue{}, Problems: []string{},
+	}
 	problem := func(err error) {
 		if err != nil {
 			list.Problems = append(list.Problems, err.Error())
@@ -457,16 +488,13 @@ func listSecrets(out io.Writer, asJSON bool) error {
 	sources, err := home.Sources()
 	problem(err)
 	for _, entry := range entries {
-		listed := listedValue{
-			Binding: entry.Binding, Marketplaces: []string{}, Set: entry.Set, Expires: entry.Expires,
-			Expired: entry.Expired(), Used: used(packages, settings, entry.Binding),
-		}
+		markets := []string{}
 		for _, market := range slices.Sorted(maps.Keys(sources)) {
 			if sources[market].Address == entry.Source {
-				listed.Marketplaces = append(listed.Marketplaces, market)
+				markets = append(markets, market)
 			}
 		}
-		list.Values = append(list.Values, listed)
+		list.add(entry, markets, used(packages, settings, entry.Binding))
 	}
 	missing, problems := missingValues(packages, entries, view)
 	added, broken := addedMissing(view, entries)
@@ -509,6 +537,17 @@ func printSecrets(out io.Writer, list secretList) {
 		}
 		line(out, "%s", text)
 	}
+	if len(list.Logins) > 0 {
+		line(out, "logins:")
+	}
+	for _, found := range list.Logins {
+		text := fmt.Sprintf("  %s%s: at %s, made %s", holder(found.Package, found.Binding), sourceText(found.Binding),
+			found.Service, found.Set.Format(time.DateOnly))
+		if !found.Used {
+			text += ", not used by the active version"
+		}
+		line(out, "%s", text)
+	}
 	printMissingValues(out, list.Missing)
 }
 
@@ -534,8 +573,13 @@ func printMissingValues(out io.Writer, missing []missingValue) {
 func used(packages []installedPackage, settings config.Config, binding secrets.Binding) bool {
 	reads := func(definition servers.Definition, err error) bool {
 		// reason: a server that cannot be read gets nothing, and the list of problems says why
-		return err == nil && definition.Origin() == binding.Origin &&
-			(definition.ReadsUndeclared() || slices.Contains(definition.Variables, binding.Variable))
+		if err != nil || definition.Origin() != binding.Origin {
+			return false
+		}
+		if binding.Login {
+			return definition.Transport == servers.HTTP && !definition.DeclaresAuthorization()
+		}
+		return definition.ReadsUndeclared() || slices.Contains(definition.Variables, binding.Variable)
 	}
 	if binding.Own() {
 		return reads(ownDefinition(settings, binding.Server))

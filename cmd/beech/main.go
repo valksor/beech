@@ -61,6 +61,9 @@ const usage = `usage:
   beech server check <server> [--role <name>]
                                               connect to a server, and show and save its tools
   beech server approve <server>               check it, and approve the read-only marks of its tools
+  beech server login <server> [--no-browser] [--client-id <id> [--client-secret]] [--scope <scope>]...
+                                              log in to an HTTP server, for each client of Beech
+  beech server logout <server>                remove that login
   beech runtime list [--json]                 the runtimes, and their versions now
   beech runtime set <name> <path> [--minimum <version>]
   beech runtime remove <name>

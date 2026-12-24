@@ -30,6 +30,8 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if os.Getenv(runAsMain) != "" {
+		// No test ever opens a browser.
+		openAddress = standInBrowser
 		main()
 		os.Exit(0)
 	}

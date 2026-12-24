@@ -121,7 +121,9 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	s.seen = watched(caller)
 	view := catalog.Resolve(caller)
 	// A server that changed its tools changes the count in the catalog.
-	s.pool = upstream.NewPool(upstream.Events{ListChanged: func() { s.look() }, Completed: s.completed})
+	// Standard error is the log of the client.
+	problem := func(err error) { fmt.Fprintln(os.Stderr, "beech:", err) }
+	s.pool = upstream.NewPool(upstream.Events{ListChanged: func() { s.look() }, Completed: s.completed, Problem: problem})
 	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, &mcp.ServerOptions{
 		Instructions: describe(view),
 		// A server that starts with no prompts can get some later.

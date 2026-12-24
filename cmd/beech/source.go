@@ -93,6 +93,14 @@ func showSource(out io.Writer, home store.Store, name string, asJSON bool) error
 		return err
 	}
 	if asJSON {
+		// This copy is only shown.
+		for _, pkg := range snapshot.Marketplace.Packages {
+			for i := range pkg.Components {
+				if declared := pkg.Components[i].Declaration; declared != nil {
+					pkg.Components[i].Declaration = servers.Shown(declared)
+				}
+			}
+		}
 		return printJSON(out, shownSource{
 			Snapshot: snapshot, Previous: source.Previous, Follow: source.Follow, Paused: source.Paused,
 			LastCheck: source.LastCheck, LastError: source.LastError, Waiting: source.Waiting, Applied: source.Applied,
@@ -371,7 +379,7 @@ func describeComponent(component pkgformat.Component) string {
 		text += " (" + component.File + ")"
 	}
 	if component.Declaration != nil {
-		text += ": " + string(component.Declaration)
+		text += ": " + string(servers.Shown(component.Declaration))
 	}
 	return text
 }

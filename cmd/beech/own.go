@@ -142,14 +142,14 @@ func addServer(ctx context.Context, args []string) error {
 	// gone are the saved tool lists of another declaration.
 	var gone map[string]string
 	err = apply(ctx, func(settings *config.Config) (change, error) {
-		result := change{title: "server " + name + " that you added", new: declared}
+		result := change{title: "server " + name + " that you added", new: servers.Shown(declared)}
 		var old jsontext.Value
 		if _, exists := settings.OwnServers[name]; exists {
 			var err error
 			if old, err = settings.Declaration(name); err != nil {
 				return result, err
 			}
-			result.old = old
+			result.old = servers.Shown(old)
 		}
 		result.notes = runs(home, name, definition)
 		if !bytes.Equal(old, declared) {
@@ -224,12 +224,16 @@ func valueNotes(home store.Store, view catalog.View, name string, definition ser
 	server := catalog.Server{Name: name, Declared: name, Definition: definition}
 	server.Env, _ = view.ServerValues(server)
 	var stored []string
+	var lines []string
 	for _, entry := range entries {
-		if entry.Own() && entry.Server == name && entry.Origin == definition.Origin() {
+		switch {
+		case !entry.Own() || entry.Server != name || entry.Origin != definition.Origin():
+		case !entry.Login:
 			stored = append(stored, entry.Variable)
+		case definition.Transport == servers.HTTP && !definition.DeclaresAuthorization():
+			lines = append(lines, "It gets the stored login of "+entry.Service)
 		}
 	}
-	var lines []string
 	if len(stored) > 0 {
 		slices.Sort(stored)
 		lines = append(lines, "It gets the stored values of: "+strings.Join(stored, ", "))

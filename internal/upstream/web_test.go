@@ -174,7 +174,7 @@ func TestHTTPFailures(t *testing.T) {
 	}
 	keep(t, view, "expired", "TOKEN", planted, "2020-01-01")
 
-	_ = failure(t, view, "login", LoginNeeded, "401", "logins are not supported yet")
+	_ = failure(t, view, "login", LoginNeeded, "401", "a person can log in with: beech server login login")
 	_ = failure(t, view, "expired", CredentialRefused, "401", "TOKEN expired on 2020-01-01",
 		"beech secret set 'beds@shed:expired' TOKEN")
 	_ = failure(t, view, "literal", CredentialRefused, "401")
