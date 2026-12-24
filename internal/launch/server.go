@@ -53,13 +53,13 @@ func PrepareServer(view catalog.View, client []string, program ServerProgram) (C
 		return Command{}, errRelativeProgram
 	}
 	client = trustedPath(client, view.Directory, view.MainDirectory)
-	env, paths, identity, err := environment(view, program.Package, client)
+	result, paths, identity, err := environment(view, program.Package, client)
 	if err != nil {
 		return Command{}, err
 	}
-	result := Command{
-		Path: program.Command[0], Args: program.Command, Snapshots: program.Package.Snapshots, Dir: program.Dir,
-	}
+	env := result.Env
+	result.Path, result.Args = program.Command[0], program.Command
+	result.Snapshots, result.Dir = program.Package.Snapshots, program.Dir
 	if result.Dir == "" {
 		// Programs such as npx, uvx and bun run what a file of their working folder names. An agent can write that
 		// file in the project, so only a program of the package starts there.
@@ -76,6 +76,7 @@ func PrepareServer(view catalog.View, client []string, program ServerProgram) (C
 				if result.Path, err = Find(program.Command[0], path); err != nil {
 					return Command{}, err
 				}
+				result.found = result.Path
 			}
 		}
 	case !filepath.IsAbs(result.Path):
@@ -142,6 +143,10 @@ type Process struct {
 
 // Start starts the command. The caller has to call Stop.
 func (c Command) Start() (_ *Process, err error) {
+	inner, box, err := c.inside()
+	if err != nil {
+		return nil, err
+	}
 	var pipes [3]struct{ read, write *os.File }
 	closeAll := func() (err error) {
 		for _, p := range pipes {
@@ -149,7 +154,7 @@ func (c Command) Start() (_ *Process, err error) {
 				err = errors.Join(err, closePipe(p.read), closePipe(p.write))
 			}
 		}
-		return err
+		return errors.Join(err, box.Close())
 	}
 	for i := range pipes {
 		if pipes[i].read, pipes[i].write, err = os.Pipe(); err != nil {
@@ -158,13 +163,14 @@ func (c Command) Start() (_ *Process, err error) {
 	}
 	input, output, problems := pipes[0], pipes[1], pipes[2]
 	command := &exec.Cmd{
-		Path: c.Path, Args: c.Args, Env: c.Env, Dir: c.Dir,
+		Path: inner.Path, Args: inner.Args, Env: inner.Env, Dir: c.Dir,
 		Stdin: input.read, Stdout: output.write, Stderr: problems.write,
 		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
 	}
-	release := c.hold()
+	held := c.hold()
+	release := func() error { return errors.Join(held(), box.Close()) }
 	if err := command.Start(); err != nil {
-		return nil, errors.Join(err, closeAll(), release())
+		return nil, errors.Join(err, closeAll(), held())
 	}
 	process := &Process{
 		Stdin: input.write, Stdout: output.read, group: command.Process.Pid,

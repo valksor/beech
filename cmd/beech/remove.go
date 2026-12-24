@@ -223,7 +223,8 @@ func removePackage(ctx context.Context, key string) error {
 	approved := approvedServers(settings, fits)
 	programs := declaredPrograms(settings, fits)
 	lists := savedFiles(os.Stdout, home, fits)
-	if len(mentions)+len(data)+len(values)+len(approved)+len(lists)+len(programs) == 0 {
+	_, granted := settings.Grants[key]
+	if !granted && len(mentions)+len(data)+len(values)+len(approved)+len(lists)+len(programs) == 0 {
 		if !installed {
 			return fmt.Errorf("no package %q is installed, and no rule, role, program, data folder or stored value has it",
 				key)
@@ -247,6 +248,9 @@ func removePackage(ctx context.Context, key string) error {
 	}
 	printApproved(os.Stdout, approved)
 	printPrograms(os.Stdout, programs)
+	if granted {
+		line(os.Stdout, "  its grant of the sandbox")
+	}
 	printData(os.Stdout, data)
 	printValues(os.Stdout, values)
 	printLists(os.Stdout, lists)
@@ -260,7 +264,7 @@ func removePackage(ctx context.Context, key string) error {
 	if err := confirm(ctx, question); err != nil {
 		return err
 	}
-	if len(mentions)+len(approved)+len(programs) > 0 {
+	if granted || len(mentions)+len(approved)+len(programs) > 0 {
 		if err := config.Write(ctx, home, before, next); err != nil {
 			return err
 		}

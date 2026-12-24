@@ -43,6 +43,8 @@ type Config struct {
 	OwnServers map[string]jsontext.Value `json:"own_servers,omitzero"`
 	// Programs are the programs of packages that a person declared as read-only, by name.
 	Programs map[string]Program `json:"programs,omitzero"`
+	// Grants are what a person approved for the sandboxed programs of a package, by "<package>@<marketplace>".
+	Grants map[string]Grant `json:"grants,omitzero"`
 }
 
 // Program is a program of a package that an agent can run without write access.
@@ -82,6 +84,8 @@ type Rule struct {
 	Env map[string]string `json:"env,omitzero"`
 	// Required are hooks that block when they cannot run.
 	Required []Required `json:"required,omitzero"`
+	// Sandbox are the packages whose programs run in the sandbox, or "*" for all that the rule turns on.
+	Sandbox []string `json:"sandbox,omitzero"`
 }
 
 // Role limits what a caller gets from what the rules turn on.
@@ -174,6 +178,7 @@ func (c Config) Validate() error {
 			checkRefs(key+".off", rule.Off, true, true),
 			checkEnv(key+".env", rule.Env),
 			checkRequired(key, rule),
+			checkSandbox(key+".sandbox", rule.Sandbox),
 		); err != nil {
 			return err
 		}
@@ -201,6 +206,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := checkPrograms(c.Programs); err != nil {
+		return err
+	}
+	if err := checkGrants(c.Grants); err != nil {
 		return err
 	}
 	if err := checkProfiles(c.Profiles); err != nil {

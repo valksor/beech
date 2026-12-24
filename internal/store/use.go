@@ -74,7 +74,12 @@ func Hold(snapshot string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	// The copy of the descriptor keeps the lock, and it has no close-on-exec mark.
+	return KeepOpen(file)
+}
+
+// KeepOpen copies the descriptor of a locked file, so that the lock stays in the program which replaces this process.
+func KeepOpen(file *os.File) error {
+	// The copy has no close-on-exec mark.
 	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, file.Fd(), syscall.F_DUPFD, heldFrom); errno != 0 {
 		return fmt.Errorf("keep the lock of %s: %w", file.Name(), errno)
 	}

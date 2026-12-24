@@ -1,0 +1,81 @@
+package launch
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A new start of a process must go through inside(), or be listed here with what it starts.
+func TestEveryStartIsKnown(t *testing.T) {
+	want := map[string]bool{
+		// The programs of packages: each goes into the sandbox.
+		"internal/launch/launch.go Exec": true, "internal/launch/tool.go wait": true,
+		"internal/launch/server.go Start": true,
+		// The sandbox itself, tried with a program of the system.
+		"internal/sandbox/sandbox.go Check": false,
+		// Programs that Beech starts for itself: runtimes, git, the keychain, the browser, its worker and test tools.
+		"internal/launch/runtimes.go Version": false, "internal/store/git.go gitCommand": false,
+		"internal/secrets/keychain.go security": false, "cmd/beech/login.go (outside a function)": false,
+		"internal/hooks/queue.go startWorker": false, "cmd/beech-record/main.go wrap": false,
+		"internal/testrepo/testrepo.go Git": false,
+	}
+	starts := map[string]string{"exec": "Command CommandContext Cmd", "syscall": "Exec ForkExec StartProcess",
+		"os": "StartProcess"}
+	got := map[string]bool{}
+	root := filepath.Join("..", "..")
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		for _, declared := range file.Decls {
+			var starting, confined bool
+			ast.Inspect(declared, func(node ast.Node) bool {
+				var used ast.Expr
+				switch node := node.(type) {
+				case *ast.CallExpr:
+					used = node.Fun
+				case *ast.CompositeLit:
+					used = node.Type
+				}
+				if selector, ok := used.(*ast.SelectorExpr); ok {
+					if from, ok := selector.X.(*ast.Ident); ok {
+						starting = starting || slices.Contains(strings.Fields(starts[from.Name]), selector.Sel.Name)
+					}
+					confined = confined || selector.Sel.Name == "inside"
+				}
+				return true
+			})
+			if starting {
+				// A start outside a function has no name, and no listed one is like that.
+				function, _ := declared.(*ast.FuncDecl)
+				in := "(outside a function)"
+				if function != nil {
+					in = function.Name.Name
+				}
+				got[filepath.ToSlash(name)+" "+in] = confined
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the starts of processes are %v, want %v", got, want)
+	}
+}

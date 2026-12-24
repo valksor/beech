@@ -45,8 +45,9 @@ type found struct {
 type runner struct {
 	request Request
 	event   event
-	// project is the view of the project directory.
+	// project is the view of the project directory, and views has it and that of the directory of the event.
 	project catalog.View
+	views   []catalog.View
 	// projectDir is the project directory, as the client names it.
 	projectDir   string
 	hooks        []*found
@@ -122,7 +123,7 @@ func (r *runner) find() {
 	if other := existing(r.event.directory); !scope.SameDir(other, existing(r.projectDir)) {
 		views = append(views, r.resolve(other))
 	}
-	r.project = views[0]
+	r.project, r.views = views[0], views
 	r.merge(views)
 }
 

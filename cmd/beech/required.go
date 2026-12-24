@@ -142,5 +142,10 @@ func ruleNotes(view catalog.View, rule config.Rule) []string {
 		notes = append(notes, "When a required hook cannot run or fails (not installed, turned off, a program that is "+
 			"missing, a time limit), Beech blocks what it guards. An \"off\" of another rule does not turn it off.")
 	}
+	if len(rule.Sandbox) > 0 {
+		notes = append(notes, "Sandbox: the programs of "+strings.Join(rule.Sandbox, ", ")+" run in the sandbox of "+
+			"Beech, also their hooks. \"*\" is each package that this rule turns on. They get more only with "+
+			"\"beech grant set\".")
+	}
 	return notes
 }

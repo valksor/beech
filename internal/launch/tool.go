@@ -203,6 +203,12 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 		}
 	}
 	notStarted := func(err error) (*Result, error) { return result, fmt.Errorf("%w: %w", ErrNotStarted, err) }
+	inner, box, err := c.inside()
+	if err != nil {
+		return notStarted(err)
+	}
+	// Not an error of the call, which has its result by then.
+	defer func() { warn(box.Close()) }()
 
 	var stdout, stderr stream
 	streams := []*stream{&stdout, &stderr}
@@ -215,7 +221,7 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 		defer func() { err = errors.Join(err, closePipe(s.read), closePipe(s.write)) }()
 	}
 	process := &exec.Cmd{
-		Path: c.Path, Args: c.Args, Env: c.Env, Dir: directory, Stdout: stdout.write, Stderr: stderr.write,
+		Path: inner.Path, Args: inner.Args, Env: inner.Env, Dir: directory, Stdout: stdout.write, Stderr: stderr.write,
 		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
 	}
 	if ctx.Err() != nil || ending.Err() != nil {
@@ -273,6 +279,12 @@ func (c Command) wait(ctx, ending context.Context, directory string, call Call) 
 		return result, stopped
 	}
 	result.ExitCode, err = exitCode(process.ProcessState, waitErr)
+	if box != nil && sandboxFailed(result.ExitCode, result.Stderr) {
+		code := result.ExitCode
+		result.ExitCode = -1
+		return notStarted(fmt.Errorf("%w: it ended with the exit code %d of its own. The program may be in a folder "+
+			"that is closed", ErrSandbox, code))
+	}
 	return result, err
 }
 
