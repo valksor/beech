@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -132,6 +133,9 @@ func grantNotes(grant config.Grant) []string {
 	add(grant.Network.All, "the network: they can send away everything that they can read")
 	add(len(grant.Network.Origins) > 0, "the network, only to %s: they can send these everything that they can read",
 		strings.Join(grant.Network.Origins, ", "))
+	// reason: no rule of sandbox-exec closes KERN_PROCARGS2, also not one that denies every sysctl and that call
+	add(runtime.GOOS == "darwin" && (grant.Network.All || len(grant.Network.Origins) > 0), "on macOS, that includes "+
+		"the environment and the command line of your other programs, which can hold passwords and keys")
 	add(grant.Decide, "answer \"allow\" and change the input and the results of tools, so they can run any command "+
 		"through the client")
 	add(grant.HereDocuments, "write here-documents in /tmp on macOS: they can then read and change the "+

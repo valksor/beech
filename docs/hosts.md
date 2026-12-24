@@ -160,6 +160,8 @@ Beech does not cut a grant down. If one part of the grant of a package is above 
 
 If a required hook is above, `new` fails with `needs_sandbox`. `data.hooks` lists `hook` and `above`, in the form of `max_grants`. If a person approves more later, the required hook fails, so its call is denied.
 
+On macOS, a confined program can still read the environment of other programs of the same user: see [the limits](sandbox.md#limits-on-macos). Keep secrets out of the environment of your own process, and be careful with `network` in `max_grants`.
+
 On a computer that cannot confine a program, `new` fails with `sandbox_not_ready`, and the message says why.
 
 ### Items that are off
