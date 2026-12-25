@@ -45,5 +45,5 @@ func runHost(ctx context.Context, args []string) error {
 	defer signal.Stop(broken)
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
-	return host.Run(ctx, os.Environ(), escapeLines, os.Stdin, os.Stdout)
+	return host.Run(ctx, os.Environ(), escapeLines, uiConfig(), os.Stdin, os.Stdout)
 }

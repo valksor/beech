@@ -109,7 +109,7 @@ func runConnect(ctx context.Context, args []string) error {
 			result.old, settings.Profiles[index] = settings.Profiles[index], profile
 		}
 		return result, nil
-	}, nil)
+	})
 }
 
 func printSetup(profile config.Profile) error {
@@ -194,7 +194,7 @@ func runDisconnect(ctx context.Context, args []string) error {
 		old = settings.Profiles[index]
 		settings.Profiles = slices.Delete(settings.Profiles, index, index+1)
 		return change{title: "profile " + old.ID(), old: old}, nil
-	}, nil)
+	})
 	if err != nil {
 		return err
 	}

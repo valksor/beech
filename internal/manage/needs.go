@@ -1,7 +1,6 @@
-package main
+package manage
 
 import (
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,9 +45,9 @@ var scripts = []string{".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".t
 // shellLine is the first line of a script that sh or bash runs.
 var shellLine = regexp.MustCompile(`^#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-\S+[ \t]+)*)?(?:\S*/)?(?:ba)?sh(?:[ \t\r]|$)`)
 
-// seemsToNeed are the grants that the commands and scripts of a package at root seem to need. It is a search for text,
+// SeemsToNeed are the grants that the commands and scripts of a package at root seem to need. It is a search for text,
 // so it can be wrong in both directions.
-func seemsToNeed(root string, pkg pkgformat.Package) []string {
+func SeemsToNeed(root string, pkg pkgformat.Package) []string {
 	found := map[string]bool{}
 	read := func(text string) {
 		for _, h := range hints {
@@ -127,11 +126,11 @@ func readFiles(root string, read func(text string, script bool)) {
 }
 
 // printNeeds says what a package seems to need, for a person who thinks of the sandbox or of a mirrored home.
-func printNeeds(out io.Writer, root string, pkg pkgformat.Package) {
-	if namesFixedPaths(root) {
-		line(out, "  it %s", mirrorsHint)
+func printNeeds(out *Lines, root string, pkg pkgformat.Package) {
+	if NamesFixedPaths(root) {
+		line(out, "  it %s", MirrorsHint)
 	}
-	if needs := seemsToNeed(root, pkg); len(needs) > 0 {
+	if needs := SeemsToNeed(root, pkg); len(needs) > 0 {
 		line(out, "  in the sandbox it seems to need: %s", strings.Join(needs, " "))
 	}
 }

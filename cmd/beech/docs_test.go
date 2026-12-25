@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// Other threads write these documents, so a link to them can lead nowhere for now.
-var laterDocuments = []string{"docs/dashboard.md"}
-
 var (
 	usageCommand = regexp.MustCompile(`(?m)^  beech ([a-z]+(?: [a-z]+)?)`)
 	documentLink = regexp.MustCompile(`\]\(([^)#\s]*)(?:#[^)\s]*)?\)`)
@@ -38,7 +35,7 @@ func deadLinks(root, document, text string) []string {
 			continue
 		}
 		target := filepath.Join(filepath.Dir(document), match[1])
-		if _, err := os.Stat(filepath.Join(root, target)); err != nil && !slices.Contains(laterDocuments, target) {
+		if _, err := os.Stat(filepath.Join(root, target)); err != nil {
 			result = append(result, document+": "+match[1])
 		}
 	}
@@ -85,7 +82,7 @@ func TestDocumentChecks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "there.md"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	text := "[a](there.md#part) [b](#part) [c](https://example.com) [d](docs/dashboard.md) [e](gone.md#part)"
+	text := "[a](there.md#part) [b](#part) [c](https://example.com) [d](gone.md#part)"
 	if got, want := deadLinks(root, "README.md", text), []string{"README.md: gone.md"}; !slices.Equal(got, want) {
 		t.Errorf("deadLinks = %q, want %q", got, want)
 	}

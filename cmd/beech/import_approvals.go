@@ -6,6 +6,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/projecthooks"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/transfer"
@@ -38,7 +39,7 @@ func (in *imported) keepApprovals() {
 		if err != nil {
 			in.left = append(in.left, fmt.Sprintf("The hooks of %s cannot be read: %v", project.Directory, err))
 		}
-		for _, hook := range supported(here) {
+		for _, hook := range manage.Supported(here) {
 			if projecthooks.Approved(project.Pinned, hook) && !projecthooks.Approved(kept, hook) {
 				kept.Hooks = append(kept.Hooks, hook.Pin)
 			}

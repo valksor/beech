@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -9,17 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
-	"os"
 	"slices"
 	"strings"
 
-	"github.com/valksor/beech/internal/catalog"
-	"github.com/valksor/beech/internal/config"
-	"github.com/valksor/beech/internal/secrets"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/servers"
-	"github.com/valksor/beech/internal/store"
-	"github.com/valksor/beech/internal/upstream"
 )
 
 // declaration has the keys of an entry in a .mcp.json that the flags of "server add" can give.
@@ -117,219 +110,9 @@ func addServer(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	if err := declared.Canonicalize(); err != nil {
-		return fmt.Errorf("the declaration is not valid JSON: %w", err)
-	}
-	if declared.Kind() != '{' {
-		return errors.New("the declaration is not a JSON object")
-	}
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
-	if err := home.CheckOwnServer(name); err != nil {
-		return err
-	}
-	definition, err := servers.ReadOwn(catalog.OwnComponent(name, declared))
-	if err != nil {
-		return err
-	}
-	view := catalog.Resolve(callerFrom(nil))
-	ref := store.OwnRef(name)
-	// gone are the saved tool lists of another declaration.
-	var gone map[string]string
-	err = apply(ctx, func(settings *config.Config) (change, error) {
-		result := change{title: "server " + name + " that you added", new: servers.Shown(declared)}
-		var old jsontext.Value
-		if _, exists := settings.OwnServers[name]; exists {
-			var err error
-			if old, err = settings.Declaration(name); err != nil {
-				return result, err
-			}
-			result.old = servers.Shown(old)
-		}
-		result.notes = runs(home, name, definition)
-		if !bytes.Equal(old, declared) {
-			gone = savedFiles(os.Stdout, home, func(other config.Ref) bool { return other.Own() && other.Name == name })
-			if marks, ok := settings.Servers[ref]; ok {
-				result.notes = append(result.notes, "Its approved read-only marks go, because the declaration is another one: "+
-					named(marks.ReadOnly))
-				delete(settings.Servers, ref)
-			}
-			if len(gone) > 0 {
-				result.notes = append(result.notes, "Its saved tool list goes, because the declaration is another one.")
-			}
-		}
-		values, err := valueNotes(home, view, name, definition)
-		if err != nil {
-			return result, err
-		}
-		result.notes = append(result.notes, values...)
-		if !slices.ContainsFunc(settings.Rules, func(r config.Rule) bool { return slices.Contains(r.Items, ref) }) {
-			result.notes = append(result.notes, "No rule names it, so no agent gets it. To turn it on: "+
-				"beech rule set <rule> (--dir <path> | --global) --item "+ref)
-		}
-		if settings.OwnServers == nil {
-			settings.OwnServers = map[string]jsontext.Value{}
-		}
-		settings.OwnServers[name] = declared
-		return result, nil
-	}, func(*config.Config) error { return home.ReserveName(ctx, name) })
-	if err != nil {
-		return err
-	}
-	if err := upstream.RemoveFiles(gone); err != nil {
-		return fmt.Errorf("the server is changed, but its saved tool list is not removed: %w", err)
-	}
-	return nil
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) { return m.AddServer(ctx, name, declared) })
 }
 
-// runs says what a declaration starts or contacts.
-func runs(home store.Store, name string, definition servers.Definition) []string {
-	var lines []string
-	if definition.Transport == servers.Stdio {
-		words := []string{catalog.ShellWord(definition.Command)}
-		for _, argument := range definition.Args {
-			words = append(words, catalog.ShellWord(argument))
-		}
-		folder := definition.Dir
-		if folder == "" {
-			folder = home.ServerDir(name)
-		}
-		lines = append(lines, "It starts: "+strings.Join(words, " "), "  in: "+folder)
-	} else {
-		lines = append(lines, "It contacts: "+definition.Origin())
-		if definition.HeadersHelper != "" {
-			lines = append(lines, "  and its headersHelper runs: "+definition.HeadersHelper)
-		}
-	}
-	if len(definition.Unread) > 0 {
-		lines = append(lines, "Beech does not read these keys: "+strings.Join(definition.Unread, ", "))
-	}
-	return lines
-}
-
-// valueNotes says which stored values the declaration gets, and which are missing here.
-func valueNotes(home store.Store, view catalog.View, name string, definition servers.Definition) ([]string, error) {
-	entries, err := secrets.Open(home, "").Entries()
-	if err != nil {
-		return nil, err
-	}
-	server := catalog.Server{Name: name, Declared: name, Definition: definition}
-	server.Env, _ = view.ServerValues(server)
-	var stored []string
-	var lines []string
-	for _, entry := range entries {
-		switch {
-		case !entry.Own() || entry.Server != name || entry.Origin != definition.Origin():
-		case !entry.Login:
-			stored = append(stored, entry.Variable)
-		case definition.Transport == servers.HTTP && !definition.DeclaresAuthorization():
-			lines = append(lines, "It gets the stored login of "+entry.Service)
-		}
-	}
-	if len(stored) > 0 {
-		slices.Sort(stored)
-		lines = append(lines, "It gets the stored values of: "+strings.Join(stored, ", "))
-	}
-	if missing := upstream.Missing(server, entries); len(missing) > 0 {
-		lines = append(lines, upstream.MissingError(server, missing).Error())
-	}
-	return lines, nil
-}
-
-// removeServer takes a server that a person added out of everything. Its name stays reserved.
 func removeServer(ctx context.Context, name string) error {
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
-	settings, before, err := config.Read(home.Dir())
-	if err != nil {
-		return err
-	}
-	_, declared := settings.OwnServers[name]
-	if !declared {
-		if err := notRemovable(settings, name); err != nil {
-			return err
-		}
-	}
-	ref := store.OwnRef(name)
-	fits := func(other config.Ref) bool { return other.Own() && other.Name == name }
-	mentions := settings.Mentions(fits)
-	approved := approvedServers(settings, fits)
-	lists := savedFiles(os.Stdout, home, fits)
-	data, err := home.ServerData(name)
-	if err != nil {
-		line(os.Stdout, "problem: %v", err)
-	}
-	entries, err := secrets.Open(home, "").Entries()
-	if err != nil {
-		line(os.Stdout, "problem: its stored values cannot be listed, and they stay: %v", err)
-	}
-	values := slices.DeleteFunc(entries, func(e secrets.Entry) bool { return !e.Own() || e.Server != name })
-	if !declared && len(mentions)+len(approved)+len(lists)+len(data)+len(values) == 0 {
-		return fmt.Errorf("no server that you added has the name %q: \"beech server list\" shows the servers", name)
-	}
-
-	line(os.Stdout, "Server %s that you added", name)
-	if declared {
-		line(os.Stdout, "  its declaration in config.json")
-	}
-	for _, mention := range mentions {
-		line(os.Stdout, "  %s loses %s", mention.Where(), strings.Join(mention.Refs, ", "))
-	}
-	printApproved(os.Stdout, approved)
-	printData(os.Stdout, data)
-	printValues(os.Stdout, values)
-	printLists(os.Stdout, lists)
-	line(os.Stdout, "The name stays reserved, so no other server gets it.")
-	if err := confirm(ctx, "Type yes to remove the server, its data and its stored values: "); err != nil {
-		return err
-	}
-	if declared || len(mentions)+len(approved) > 0 {
-		next := settings.Without(fits)
-		next.OwnServers = maps.Clone(next.OwnServers)
-		delete(next.OwnServers, name)
-		if err := config.Write(ctx, home, before, next); err != nil {
-			return err
-		}
-	}
-	var removal error
-	if len(data) > 0 {
-		removal = home.RemoveServerData(ctx, name)
-	}
-	if err := upstream.RemoveFiles(lists); err != nil {
-		return fmt.Errorf("%s is changed, but the saved tool list is not removed: %w", ref, err)
-	}
-	if removal != nil {
-		return fmt.Errorf("%s is changed, but its data is not removed: %w", ref, removal)
-	}
-	if err := removeValues(ctx, home, values); err != nil {
-		return fmt.Errorf("%s is removed, but its stored values are not: %w", ref, err)
-	}
-	line(os.Stdout, "Removed %s.", ref)
-	return nil
-}
-
-// notRemovable refuses a server of a package, and another spelling of a name, which some file systems would take for
-// the same data folder.
-func notRemovable(settings config.Config, name string) error {
-	if server, err := catalog.Resolve(callerFrom(nil)).Server(name, true); err == nil && !server.Own() {
-		return fmt.Errorf("%q is a server of %s, not one that you added. To turn it off, give it to a rule with --off: "+
-			"beech rule set <rule> (--dir <path> | --global) --off %s",
-			name, server.PackageName(), catalog.ShellWord(server.Ref()))
-	}
-	for other := range settings.OwnServers {
-		if strings.EqualFold(other, name) {
-			return fmt.Errorf("%q is written %s", name, other)
-		}
-	}
-	return store.CheckOwnName(name)
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) { return m.RemoveServer(ctx, name) })
 }

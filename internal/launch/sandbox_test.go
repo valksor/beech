@@ -26,7 +26,7 @@ func TestEveryStartIsKnown(t *testing.T) {
 		"internal/launch/worker.go StartWorker": false,
 		// Programs that Beech starts for itself: runtimes, git, the keychain, the browser, its worker, test and build tools.
 		"internal/launch/runtimes.go Version": false, "internal/store/git.go gitCommand": false,
-		"internal/secrets/keychain.go security": false, "cmd/beech/login.go (outside a function)": false,
+		"internal/secrets/keychain.go security": false, "internal/ui/link.go (outside a function)": false,
 		"internal/hooks/queue.go startWorker": false, "cmd/beech-record/main.go wrap": false,
 		"internal/testrepo/testrepo.go Git": false, "internal/tools/notices/main.go goTool": false,
 	}

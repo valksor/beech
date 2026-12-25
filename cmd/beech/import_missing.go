@@ -30,7 +30,7 @@ func printImportMissing(out io.Writer, home store.Store, file transfer.File) {
 		line(out, "problem: %v", err)
 	}
 	installed = slices.DeleteFunc(installed, func(p installedPackage) bool {
-		_, ok := file.Sources[p.market]
+		_, ok := file.Sources[p.Market]
 		return !ok
 	})
 

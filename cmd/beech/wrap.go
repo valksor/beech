@@ -13,7 +13,6 @@ import (
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/launch"
-	"github.com/valksor/beech/internal/mirror"
 	"github.com/valksor/beech/internal/projecthooks"
 	"github.com/valksor/beech/internal/store"
 )
@@ -124,15 +123,4 @@ func printWrapperRemoval(out io.Writer, profile config.Profile, file string) {
 		line(out, "If you added CLAUDE_CODE_SHELL_PREFIX, remove it from %s. Do that before you remove Beech: "+
 			"without the wrapper file, Claude Code starts no command.", file)
 	}
-}
-
-// tidy is the part of the cleanup that the store does not know: the mirrored homes and the shell wrapper.
-func tidy(home store.Store) error {
-	err := mirror.Cleanup(home.Dir())
-	// reason: Load also writes the valid copy, and a refused change must leave each file as it is
-	settings, _, _ := config.Read(home.Dir())
-	if slices.ContainsFunc(settings.Profiles, func(p config.Profile) bool { return p.Client == config.ClientClaude }) {
-		err = errors.Join(err, connect.WriteWrapper(home.Dir()))
-	}
-	return err
 }

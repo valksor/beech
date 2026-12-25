@@ -120,7 +120,16 @@ func runShow(args []string) error {
 		caller.Dir, caller.DirErr = values[0], nil
 	}
 
-	view := catalog.Resolve(caller)
+	out := shownAll(catalog.Resolve(caller))
+	if *asJSON {
+		return printJSON(os.Stdout, out)
+	}
+	printShown(os.Stdout, out)
+	return nil
+}
+
+// shownAll is all that "beech show" says about a view.
+func shownAll(view catalog.View) shown {
 	out := shownFrom(view)
 	out.NotChosen = notChosen(view)
 	out.NotRun = view.NotRun()
@@ -133,11 +142,7 @@ func runShow(args []string) error {
 	addCatalog(&out, view)
 	addSessions(&out, view.Home)
 	addSandbox(&out, view)
-	if *asJSON {
-		return printJSON(os.Stdout, out)
-	}
-	printShown(os.Stdout, out)
-	return nil
+	return out
 }
 
 func shownFrom(view catalog.View) shown {

@@ -16,6 +16,7 @@ import (
 	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
+	"github.com/valksor/beech/internal/ui"
 )
 
 // hostWord makes the test binary act as "beech host", for the sample host.
@@ -32,7 +33,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	case len(os.Args) == 2 && os.Args[1] == hostWord:
-		if err := Run(context.Background(), os.Environ(), clean, os.Stdin, os.Stdout); err != nil {
+		// No test ever opens a browser.
+		ui.OpenAddress = func(string) error { return errors.New("a test opens no browser") }
+		if err := Run(context.Background(), os.Environ(), clean, testPages(), os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -192,7 +195,7 @@ func silent(t *testing.T) *talk {
 	outRead, outWrite := io.Pipe()
 	c := &talk{t: t, in: inWrite, answers: make(chan string, 100), ended: make(chan error, 1), next: 100}
 	go func() {
-		c.ended <- Run(context.Background(), os.Environ(), clean, inRead, outWrite)
+		c.ended <- Run(context.Background(), os.Environ(), clean, testPages(), inRead, outWrite)
 		_ = outWrite.Close() // reason: a pipe never fails to close
 	}()
 	go func() {

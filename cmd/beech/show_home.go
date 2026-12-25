@@ -2,15 +2,11 @@ package main
 
 import (
 	"io"
-	"maps"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/mirror"
 	"github.com/valksor/beech/internal/projecthooks"
 )
@@ -18,32 +14,8 @@ import (
 const (
 	notWrapped  = "the wrapper does not cover this hook"
 	outsideBox  = "Claude Code runs it itself, outside the sandbox"
-	mirrorsHint = "names fixed paths of ~/.claude, so a mirrored home can help: --mirror-home"
+	mirrorsHint = manage.MirrorsHint
 )
-
-// fixedPaths finds a text that names a fixed path of the folder of Claude Code.
-var fixedPaths = regexp.MustCompile(`\.claude/plugins\b|(?:~|\$HOME|\$\{HOME\})/\.claude\b`)
-
-// namesFixedPaths reports whether a file of the folder has a fixed path of the folder of Claude Code.
-func namesFixedPaths(root string) bool {
-	found := false
-	readFiles(root, func(text string, _ bool) { found = found || fixedPaths.MatchString(text) })
-	return found
-}
-
-// projectNamesFixedPaths looks into the commands of the project hooks and into the files that they name.
-func projectNamesFixedPaths(directory string, project projecthooks.Project) bool {
-	return slices.ContainsFunc(project.Hooks, func(h projecthooks.Hook) bool {
-		if fixedPaths.MatchString(strings.Join(append([]string{h.Command}, h.Args...), " ")) {
-			return true
-		}
-		return slices.ContainsFunc(slices.Collect(maps.Keys(h.Pin.Files)), func(name string) bool {
-			// reason: a file that cannot be read gives no hint
-			data, err := os.ReadFile(filepath.Join(directory, name))
-			return err == nil && len(data) <= scannedSize && fixedPaths.Match(data)
-		})
-	})
-}
 
 // addHomes reports what is wrong in the mirrored homes, and lists what may need one.
 func addHomes(out *shown, view catalog.View, settings config.Config, project projecthooks.Project) {

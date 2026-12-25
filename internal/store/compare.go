@@ -234,6 +234,10 @@ func delta[T any](old, next []T, key func(T) string, same func(a, b T) bool) (re
 // repositories. Its paths are relative to the marketplace folder, and begin with the package name for those.
 func (c *Candidate) Diff(ctx context.Context, old Snapshot) ([]byte, error) {
 	market, packages := filepath.Join(c.temp, "diff"), filepath.Join(c.temp, "diff-remote")
+	// The page shows a candidate again before the apply, and a copy of the time before would be in the way.
+	if err := errors.Join(removeAll(market), removeAll(packages)); err != nil {
+		return nil, err
+	}
 	if err := copySides(old, c.Snapshot, market, packages); err != nil {
 		return nil, err
 	}

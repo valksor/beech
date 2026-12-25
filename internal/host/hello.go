@@ -46,7 +46,7 @@ func (c *connection) hello(params jsontext.Value) (any, error) {
 	c.greeted = true
 	return greeting{
 		Version: version, Beech: buildinfo.Version,
-		Methods: []string{"hello", "cancel", "session", "catalog", "hook", "command", "status", "login"},
+		Methods: []string{"hello", "cancel", "session", "catalog", "hook", "command", "status", "login", "open"},
 		Limits:  limits{LineBytes: lineLimit, ResultBytes: resultLimit, HookSeconds: hookSeconds},
 	}, nil
 }

@@ -9,15 +9,15 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/manage"
 )
 
 const (
 	hookOn = "on"
 	// blocksNote follows the state of a required hook that does not run.
-	blocksNote = ", so Beech blocks what it guards"
-	sendsData  = "Hooks and tools of this package can send data."
-	// commandStart is how much of a command names a hook that no file names.
-	commandStart = 60
+	blocksNote   = ", so Beech blocks what it guards"
+	sendsData    = manage.SendsData
+	commandStart = manage.CommandStart
 )
 
 type shownHook struct {
@@ -87,14 +87,6 @@ func addHooks(out *shown, view catalog.View) {
 		}
 	}
 	out.CanSendData = append(out.CanSendData, sending(view)...)
-}
-
-// unnamedCommand is the start of the command of a hook whose name does not come from a file.
-func unnamedCommand(hook catalog.Hook) string {
-	if !strings.HasPrefix(hook.File, "command-") {
-		return ""
-	}
-	return catalog.Short(hook.Command, commandStart)
 }
 
 func gaps(profiles []connect.State, event string) []shownGap {

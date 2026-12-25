@@ -9,6 +9,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/projecthooks"
 	"github.com/valksor/beech/internal/servers"
 	"github.com/valksor/beech/internal/store"
@@ -114,7 +115,7 @@ func (in *imported) serverChange(view catalog.View, name string) ([]string, erro
 			notes = append(notes, "Its approved read-only marks go: "+named(marks.ReadOnly))
 		}
 	}
-	values, err := valueNotes(in.home, view, name, definition)
+	values, err := manage.ValueNotes(in.home, view, name, definition)
 	if err != nil {
 		return nil, err
 	}

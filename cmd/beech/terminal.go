@@ -14,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/manage"
 )
 
 // requireTerminal is the one gate for each command that approves or changes something.
@@ -121,7 +122,7 @@ func hiddenLine(in io.Reader) (string, error) {
 				if strings.Trim(string(chunk[i:n]), "\r\n") != "" {
 					return "", errors.New("the value has more than one line: nothing changed")
 				}
-				return checkedLine(string(line))
+				return manage.CheckValue(string(line))
 			case c == 3 || c == 4 && len(line) == 0: // Ctrl-C, and Ctrl-D as the end of input
 				return "", errNotApproved
 			case c == 0x7f || c == '\b':
@@ -137,14 +138,6 @@ func hiddenLine(in io.Reader) (string, error) {
 			return "", fmt.Errorf("read the value: %w", err)
 		}
 	}
-}
-
-// checkedLine refuses what a key such as an arrow adds, and what the file cannot keep.
-func checkedLine(value string) (string, error) {
-	if !utf8.ValidString(value) || strings.ContainsFunc(value, func(c rune) bool { return c != '\t' && unicode.IsControl(c) }) {
-		return "", errors.New("the value has a control character or is not UTF-8: nothing changed")
-	}
-	return value, nil
 }
 
 // escape writes each character that is not printable, such as a terminal control code, as \x1b or \u009b.

@@ -264,6 +264,8 @@ func TestExportHasNoSecret(t *testing.T) {
 		own("web", `{"type":"http","url":"https://web.example.invalid/mcp?key=planted-query-value",`+
 			`"headers":{"Authorization":"Bearer planted-header-value","X-Garden":"planted-plain-header"},`+
 			`"oauth":{"clientId":"garden","client_secret":"planted-client-secret"},"note":"planted-unread"}`)
+		own("lane", `{"type":"http","url":"https://me:planted-url-password@lane.example.invalid/`+
+			`ghp_plantedplantedplanted654321/mcp"}`)
 		own("walk", `{"type":"http","url":"https://walk.example.invalid/mcp"}`)
 		own("helper", `{"type":"http","url":"https://help.example.invalid/mcp",`+
 			`"headersHelper":"print-headers --token planted-helper-value"}`)
