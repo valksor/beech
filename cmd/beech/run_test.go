@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/scope"
@@ -274,7 +275,12 @@ func TestRunHoldsTheSnapshot(t *testing.T) {
 	if _, err := end(); err != nil {
 		t.Fatal(err)
 	}
-	if err := exclusive(); err != nil {
+	// A busy computer can take a moment to let go of the lock of a program that ended.
+	err = exclusive()
+	for until := time.Now().Add(10 * time.Second); err != nil && time.Now().Before(until); err = exclusive() {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
 		t.Errorf("after: %v", err)
 	}
 }

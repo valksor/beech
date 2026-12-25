@@ -138,30 +138,3 @@ func removePackage(ctx context.Context, key string) error {
 	line(os.Stdout, "Removed %s.", key)
 	return nil
 }
-
-// isInstalled refuses another spelling of a package, which some file systems would take for its data folder.
-func isInstalled(home store.Store, ref config.Ref) (bool, error) {
-	sources, err := home.Sources()
-	if err != nil {
-		return false, err
-	}
-	for market, source := range sources {
-		if !strings.EqualFold(market, ref.Marketplace) {
-			continue
-		}
-		snapshot, err := home.Snapshot(market, source)
-		if err != nil {
-			return false, err
-		}
-		for _, pkg := range snapshot.Marketplace.Packages {
-			if !strings.EqualFold(pkg.Name, ref.Package) {
-				continue
-			}
-			if pkg.Name != ref.Package || market != ref.Marketplace {
-				return false, fmt.Errorf("%q is written %s@%s", ref.PackageRef(), pkg.Name, market)
-			}
-			return true, nil
-		}
-	}
-	return false, nil
-}

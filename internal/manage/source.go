@@ -240,7 +240,7 @@ func sourceBasis(s store.Source) string {
 
 // cleanup follows each change of the store. The change has succeeded, so a failure is only a warning.
 func (m Manager) cleanup(ctx context.Context, done *Report) {
-	if err := m.Home.Cleanup(ctx); err != nil {
+	if err := errors.Join(m.Home.Cleanup(ctx), Tidy(m.Home)); err != nil {
 		done.Warnings = append(done.Warnings, "the cleanup failed: "+err.Error())
 	}
 }

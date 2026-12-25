@@ -314,3 +314,57 @@ func TestChildOfASessionWithTheSandbox(t *testing.T) {
 		t.Errorf("%s", got.raw)
 	}
 }
+
+// Only the hooks of the project that Beech runs in a session are named as above the maximum.
+func TestProjectHooksAboveTheMaximum(t *testing.T) {
+	w := sandboxed(t)
+	testrepo.Write(t, w.dir, map[string]string{".claude/settings.json": `{"hooks":{` +
+		`"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"true"}]}],` +
+		`"PostToolUse":[{"hooks":[{"type":"unknown","command":"true"}]}]}}`})
+	project := func(more string) {
+		w.configure(`"projects":[{"directory":` + quoted(t, w.dir) + `,"sandbox":true,"grant":{"git":true}` + more + `}]`)
+	}
+	c := dial(t)
+	const above = ` does not start: the project needs more than "max_grants": --git`
+	named := func(session string) []string {
+		t.Helper()
+		got := c.call("session", `{"action":"new","directory":`+quoted(t, w.dir)+session+`}`)
+		s := made{got["handle"].(string), got["key"].(string)}
+		var result []string
+		for _, problems := range []any{got["problems"], c.call("catalog", s.of(""))["problems"]} {
+			for _, problem := range problems.([]any) {
+				if name, found := strings.CutSuffix(problem.(string), above); found {
+					result = append(result, name)
+				}
+			}
+		}
+		return result
+	}
+	codex := confined + `,"client":"codex"`
+	project(`,"hooks":"on"`)
+	for name, test := range map[string]struct {
+		session string
+		listed  bool
+	}{
+		"a client of Codex":      {session: codex, listed: true},
+		"no client":              {session: confined, listed: true},
+		"Claude Code runs it":    {session: confined + `,"client":"claude-code"`},
+		"within the maximum":     {session: codex + `,"max_grants":{"git":true}`},
+		"no sandbox is required": {session: covering + `,"client":"codex"`},
+	} {
+		got := named(test.session)
+		// Once for the new session, and once for its catalog. The hook of an unknown type is not one that would run.
+		if test.listed != (len(got) == 2 && strings.HasPrefix(got[0], "project/hook/PreToolUse")) ||
+			!test.listed && len(got) > 0 {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	project(`,"hooks":"pinned","pinned":{}`)
+	if got := named(codex); len(got) > 0 {
+		t.Errorf("not approved: %q", got)
+	}
+	w.configure(`"projects":[]`)
+	if got := named(codex); len(got) > 0 {
+		t.Errorf("not switched on: %q", got)
+	}
+}

@@ -2,14 +2,12 @@ package ui
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 	"maps"
 	"net/http"
 	"slices"
 
 	"github.com/valksor/beech/internal/catalog"
-	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/manage"
 )
 
@@ -34,145 +32,6 @@ type loginState struct {
 type runningLogin struct {
 	loginState
 	cancel context.CancelFunc
-}
-
-// look makes the preview of one action from the body of its request. The string is the server of a login.
-type look func(context.Context, *Server, *http.Request) (*manage.Change, string, error)
-
-// from reads the body of a preview as In.
-func from[In any](run func(context.Context, manage.Manager, In) (*manage.Change, error)) look {
-	return func(ctx context.Context, s *Server, r *http.Request) (*manage.Change, string, error) {
-		var in In
-		if err := decode(r, &in); err != nil {
-			return nil, "", err
-		}
-		change, err := run(ctx, s.manager(), in)
-		return change, "", err
-	}
-}
-
-type (
-	named struct {
-		Name string `json:"name"`
-	}
-	source struct {
-		Source string `json:"source"`
-	}
-	follow struct {
-		Source string `json:"source"`
-		Follow bool   `json:"follow"`
-	}
-	role struct {
-		Name string      `json:"name"`
-		Role config.Role `json:"role"`
-	}
-	option struct {
-		Package string `json:"package"`
-		Key     string `json:"key"`
-	}
-	program struct {
-		Name        string   `json:"name"`
-		Package     string   `json:"package"`
-		Command     []string `json:"command"`
-		Arguments   bool     `json:"arguments"`
-		Description string   `json:"description"`
-	}
-	ownServer struct {
-		Name        string         `json:"name"`
-		Declaration jsontext.Value `json:"declaration"`
-	}
-	server struct {
-		Server string `json:"server"`
-	}
-	secretValue struct {
-		manage.SecretTarget
-		Expires string `json:"expires"`
-	}
-	loginRequest struct {
-		Server       string   `json:"server"`
-		ClientID     string   `json:"client_id"`
-		ClientSecret string   `json:"client_secret"`
-		Scopes       []string `json:"scopes"`
-	}
-)
-
-var looks = map[string]look{
-	"source-add": from(func(ctx context.Context, m manage.Manager, in manage.NewSource) (*manage.Change, error) {
-		return m.AddSource(ctx, in, nil)
-	}),
-	"source-update": from(func(ctx context.Context, m manage.Manager, in source) (*manage.Change, error) {
-		return m.UpdateSource(ctx, in.Source)
-	}),
-	"source-follow": from(func(ctx context.Context, m manage.Manager, in follow) (*manage.Change, error) {
-		return m.FollowSource(ctx, in.Source, in.Follow)
-	}),
-	"source-rollback": from(func(ctx context.Context, m manage.Manager, in source) (*manage.Change, error) {
-		return m.RollbackSource(ctx, in.Source)
-	}),
-	"source-remove": from(func(ctx context.Context, m manage.Manager, in source) (*manage.Change, error) {
-		return m.RemoveSource(ctx, in.Source)
-	}),
-	"role-set": from(func(ctx context.Context, m manage.Manager, in role) (*manage.Change, error) {
-		return m.SetRole(ctx, in.Name, in.Role)
-	}),
-	"role-remove": from(func(ctx context.Context, m manage.Manager, in named) (*manage.Change, error) {
-		return m.RemoveRole(ctx, in.Name)
-	}),
-	"option-set": from(func(ctx context.Context, m manage.Manager, in option) (*manage.Change, error) {
-		return m.SetOption(ctx, in.Package, in.Key)
-	}),
-	"option-remove": from(func(ctx context.Context, m manage.Manager, in option) (*manage.Change, error) {
-		return m.RemoveOption(ctx, in.Package, in.Key)
-	}),
-	"program-add": from(func(ctx context.Context, m manage.Manager, in program) (*manage.Change, error) {
-		if len(in.Command) == 0 {
-			return nil, errors.New("a program needs a command")
-		}
-		return m.AddProgram(ctx, in.Name, in.Package,
-			config.Program{Command: in.Command, Arguments: in.Arguments, Description: in.Description})
-	}),
-	"program-remove": from(func(ctx context.Context, m manage.Manager, in named) (*manage.Change, error) {
-		return m.RemoveProgram(ctx, in.Name)
-	}),
-	"server-add": from(func(ctx context.Context, m manage.Manager, in ownServer) (*manage.Change, error) {
-		return m.AddServer(ctx, in.Name, in.Declaration)
-	}),
-	"server-remove": from(func(ctx context.Context, m manage.Manager, in named) (*manage.Change, error) {
-		return m.RemoveServer(ctx, in.Name)
-	}),
-	"server-approve": from(func(ctx context.Context, m manage.Manager, in server) (*manage.Change, error) {
-		return m.ApproveMarks(ctx, in.Server)
-	}),
-	"secret-set": from(func(ctx context.Context, m manage.Manager, in secretValue) (*manage.Change, error) {
-		return m.SetSecret(ctx, in.SecretTarget, in.Expires)
-	}),
-	"secret-remove": from(func(ctx context.Context, m manage.Manager, in manage.SecretTarget) (*manage.Change, error) {
-		return m.RemoveSecret(ctx, in)
-	}),
-	"logout": from(func(ctx context.Context, m manage.Manager, in server) (*manage.Change, error) {
-		return m.Logout(ctx, in.Server)
-	}),
-	"login": startLogin,
-}
-
-// startLogin starts an attempt, which lives as long as the server and not only as long as its request.
-func startLogin(_ context.Context, s *Server, r *http.Request) (*manage.Change, string, error) {
-	var in loginRequest
-	if err := decode(r, &in); err != nil {
-		return nil, "", err
-	}
-	options := manage.LoginOptions{ClientID: in.ClientID, Scopes: in.Scopes}
-	if in.ClientSecret != "" {
-		if in.ClientID == "" {
-			return nil, "", errors.New("a client secret needs the ID of its client")
-		}
-		options.Secret = func() (string, error) { return in.ClientSecret, nil }
-	}
-	started, err := s.manager().Login(s.base, catalog.Resolve(s.config.Caller), in.Server, options)
-	if err != nil {
-		return nil, "", err
-	}
-	return started.Change, started.Server.Name, nil
 }
 
 func (s *Server) manager() manage.Manager {

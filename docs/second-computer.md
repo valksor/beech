@@ -28,6 +28,7 @@ Where a name is here already with other content, you choose: `file`, `here`, or 
 
 - Each source with its address, its ref, its exact commits, its chosen packages, `follow` and the digest of its content.
 - Rules, roles, project hooks, grants, your own servers, declared programs, plain options and read-only marks.
+- The mirrored home of a rule, and the mirrored home, the sandbox and the grant of a project.
 - Each runtime with its name and minimum version.
 
 A path below your home folder is written with `~/`.

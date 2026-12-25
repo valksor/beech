@@ -167,6 +167,10 @@ func (h home) rule(rule config.Rule) Rule {
 // project leaves out a command that seems to hold a secret. It is only shown, and the digest is what counts.
 func (h home) project(project config.Project) config.Project {
 	project.Directory = h.short(project.Directory)
+	if project.Grant != nil {
+		grant := h.grant(*project.Grant)
+		project.Grant = &grant
+	}
 	if project.Pinned == nil {
 		return project
 	}

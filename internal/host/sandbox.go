@@ -6,6 +6,7 @@ import (
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/session"
 )
@@ -36,30 +37,38 @@ func (in sessionParams) confine(content *session.Session) error {
 	return nil
 }
 
-// aboveHook is a hook that the session would run, and whose package has a grant above the maximum.
+// aboveHook is a hook that the session would run, and whose package or project has a grant above the maximum.
 type aboveHook struct {
 	Hook  string       `json:"hook"`
 	Above config.Grant `json:"above"`
 
-	required bool
+	required, project bool
 }
 
-func hooksAbove(view catalog.View) []aboveHook {
+func hooksAbove(view catalog.View, client string) []aboveHook {
 	if view.Session.Maximum == nil {
 		return nil
 	}
 	requirements := view.Requirements()
 	var result []aboveHook
-	for _, hook := range view.Hooks() {
+	for _, hook := range slices.Concat(view.Hooks(), hooks.ProjectHooks(view, client)) {
 		if hook.Reason != "" || hook.Unsupported != "" {
 			continue
 		}
-		above := sandbox.Above(view.ProgramPackage(hook.Package), view.Directory)
+		// No package has a key without "@", so this is the project itself.
+		project := hook.Package == config.ProjectKey
+		var pkg catalog.Package
+		if project {
+			pkg = view.ProjectPackage()
+		} else {
+			pkg = view.ProgramPackage(hook.Package)
+		}
+		above := sandbox.Above(pkg, view.Directory)
 		if above.Flags() == "" {
 			continue
 		}
 		found := aboveHook{
-			Hook: hook.Package + "/" + config.KindHook + "/" + hook.Name, Above: above,
+			Hook: hook.Package + "/" + config.KindHook + "/" + hook.Name, Above: above, project: project,
 			required: slices.ContainsFunc(requirements, func(r catalog.Requirement) bool { return r.Fits(hook) }),
 		}
 		// Two handlers can have one name.
@@ -71,22 +80,26 @@ func hooksAbove(view catalog.View) []aboveHook {
 }
 
 // needsSandbox refuses a new session in which a required hook would not start.
-func needsSandbox(view catalog.View) error {
-	hooks := slices.DeleteFunc(hooksAbove(view), func(h aboveHook) bool { return !h.required })
-	if len(hooks) == 0 {
+func needsSandbox(view catalog.View, client string) error {
+	required := slices.DeleteFunc(hooksAbove(view, client), func(h aboveHook) bool { return !h.required })
+	if len(required) == 0 {
 		return nil
 	}
 	failed := refused(codeNeedsSandbox, `a required hook would not start: its package needs more than "max_grants"`)
-	failed.Data = map[string][]aboveHook{"hooks": hooks}
+	failed.Data = map[string][]aboveHook{"hooks": required}
 	return failed
 }
 
 // aboveProblems tell a person which hooks do not start, because nothing else lists a hook.
-func aboveProblems(view catalog.View) []string {
+func aboveProblems(view catalog.View, client string) []string {
 	var result []string
-	for _, hook := range hooksAbove(view) {
-		result = append(result, fmt.Sprintf(`%s does not start: its package needs more than "max_grants": %s`,
-			hook.Hook, hook.Above.Flags()))
+	for _, hook := range hooksAbove(view, client) {
+		owner := "its package"
+		if hook.project {
+			owner = "the project"
+		}
+		result = append(result, fmt.Sprintf(`%s does not start: %s needs more than "max_grants": %s`,
+			hook.Hook, owner, hook.Above.Flags()))
 	}
 	return result
 }

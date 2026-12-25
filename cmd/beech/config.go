@@ -42,7 +42,7 @@ func runRule(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	var rule config.Rule
 	var dir string
-	var env, required, programs, explicit []string
+	var env, required, programs, explicit, mirrored []string
 	var asJSON bool
 	want := 1
 	switch args[0] {
@@ -60,6 +60,7 @@ func runRule(ctx context.Context, args []string) error {
 		repeated(flags, "required-program", &programs)
 		repeated(flags, "required-explicit", &explicit)
 		repeated(flags, "sandbox", &rule.Sandbox)
+		repeated(flags, "mirror-home", &mirrored)
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -71,7 +72,7 @@ func runRule(ctx context.Context, args []string) error {
 	if args[0] == "list" {
 		return listRules(os.Stdout, asJSON)
 	}
-	rule.Name = values[0]
+	rule.Name, rule.Home = values[0], mirrorRules(mirrored)
 	if rule.Env, err = pairs("--env", "=", env, nil); err != nil {
 		return err
 	}
@@ -80,32 +81,18 @@ func runRule(ctx context.Context, args []string) error {
 			return fmt.Errorf("make %s absolute: %w", dir, err)
 		}
 	}
-	var notes []string
 	if args[0] == "set" {
-		view := installedView()
-		if rule.Required, err = requiredHooks(view, required, programs, explicit); err != nil {
+		// A wrong flag is reported also where there is no terminal to ask in.
+		if _, err := requiredHooks(installedView(), required, programs, explicit); err != nil {
 			return err
 		}
-		notes = ruleNotes(view, rule)
 	}
-	return apply(ctx, func(settings *config.Config) (change, error) {
-		result := change{title: "rule " + rule.Name, notes: notes}
-		index := slices.IndexFunc(settings.Rules, func(r config.Rule) bool { return r.Name == rule.Name })
-		if index >= 0 {
-			result.old = settings.Rules[index]
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) {
+		if args[0] == "remove" {
+			return m.RemoveRule(ctx, rule.Name)
 		}
-		switch {
-		case args[0] == "set" && index >= 0:
-			settings.Rules[index], result.new = rule, rule
-		case args[0] == "set":
-			settings.Rules, result.new = append(settings.Rules, rule), rule
-		case index >= 0:
-			settings.Rules = slices.Delete(settings.Rules, index, index+1)
-		default:
-			return result, fmt.Errorf("no rule has the name %q: \"beech rule list\" shows the names", rule.Name)
-		}
-		return result, nil
-	}, nil)
+		return m.SetRule(ctx, rule, manage.Requirement{Hooks: required, Programs: programs, Explicit: explicit})
+	})
 }
 
 func runRole(ctx context.Context, args []string) error {
@@ -176,11 +163,8 @@ func setRole(ctx context.Context, set bool, name string, role config.Role) error
 	return tell(change.Apply(ctx, answer))
 }
 
-// apply shows the old and the new form, asks, and writes. also is not used since the roles and own servers moved
-// to manage. It stays until the rules, projects and grants move too, so that their files change only once.
-func apply(
-	ctx context.Context, edit func(*config.Config) (change, error), _ func(*config.Config) error,
-) error {
+// apply shows the old and the new form, asks, and writes.
+func apply(ctx context.Context, edit func(*config.Config) (change, error)) error {
 	return decide(ctx, func(m manage.Manager) (*manage.Change, error) {
 		return m.Config(ctx, func(settings *config.Config) (manage.Edit, error) {
 			edited, err := edit(settings)
@@ -225,9 +209,9 @@ func listRules(out io.Writer, asJSON bool) error {
 		for _, entry := range rule.Required {
 			required = append(required, requiredText(entry))
 		}
-		line(out, "%s  %s%s%s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
+		line(out, "%s  %s%s%s%s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
 			listText("items", rule.Items), listText("off", rule.Off), listText("env", env), listText("required", required),
-			listText("sandbox", rule.Sandbox))
+			listText("sandbox", rule.Sandbox), listText("mirror-home", slices.Sorted(maps.Keys(rule.Home))))
 		for _, text := range hookLines(view, rule) {
 			line(out, "%s", text)
 		}

@@ -117,6 +117,8 @@ Some packages have commands that only a person may start. The hooks of such a pa
 
 A project can have hooks of its own in `.claude/settings.json`. They run only after a person turned them on with `beech project set`. With `client: "claude-code"`, Beech leaves them to the client, because Claude Code runs them itself. If you turned the hooks of Claude Code off, leave `client` out. Then Beech runs them with your events.
 
+In a session with `"sandbox": "required"`, the hooks that Beech runs are in the sandbox too, and the person does not have to ask for it. With `client: "claude-code"`, Claude Code runs them itself, outside the sandbox. Each project has its own private folders. A person gives the hooks a grant with `beech project set <directory> --hooks on --sandbox`, followed by the flags of `beech grant set`, for example `--git` or `--read <path>`. If that grant is above `max_grants`, no hook of the project starts: `problems` names them, and at its event each one counts as failed.
+
 Name only those events and tools that you really control. For a tool, this means: the client waits for your answer before it runs the call, together with its own hooks, and does not run the call if you are gone. An approval step that comes after the hooks is not enough.
 
 The result:
@@ -403,7 +405,20 @@ A tool of `beech mcp` that needs a login fails with `_meta` `beech/error`: `{"co
 
 ## `open`
 
-**Not built yet.** Opens one page of Beech in the browser of this computer.
+`{"page": "approval"}` opens a page of Beech in the browser of this computer. Only the person there can approve something on it. No method of `beech host` approves anything.
+
+| Param | Needed | Meaning |
+|---|---|---|
+| `page` | yes | `sources`, `packages`, `rules`, `roles` or `approval` |
+| `target` | no | what the page shows first, at most 200 bytes, for example the name of a source |
+
+The result is `{"opened": true}` and nothing else. You get no address, and you cannot use the page.
+
+`beech host` serves the page itself, on a port of `127.0.0.1`. A second `open` uses the same server, and opens it again. The server ends after 30 minutes without a request, when the person closes it there, and with `beech host`.
+
+See [dashboard.md](dashboard.md) for what the page does.
+
+If the person is at another computer, the page does not reach them. Show them the `command` of `status` then, to run in a terminal on this computer.
 
 ## Notice `changed`
 
@@ -417,21 +432,6 @@ A line without `id`. Beech looks for changes each second.
 - `logins` names logins that came, or that ended.
 
 A change that you make with `session` is in its answer, and not told again. One change can come in two notices.
-
-## `open`
-
-`{"page": "approval"}` opens a page of Beech in the browser of this computer. Only the person there can approve something on it. No method of `beech host` approves anything.
-
-| Param | Needed | Meaning |
-|---|---|---|
-| `page` | yes | `sources`, `packages`, `rules`, `roles` or `approval` |
-| `target` | no | what the page shows first, at most 200 bytes, for example the name of a source |
-
-The result is `{"opened": true}` and nothing else. You get no address, and you cannot use the page.
-
-`beech host` serves the page itself, on a port of `127.0.0.1`. A second `open` uses the same server, and opens it again. The server ends after 30 minutes without a request, when the person closes it there, and with `beech host`.
-
-If the person is at another computer, the page does not reach them. Show them the `command` of `status` then, to run in a terminal on this computer.
 
 ## Error codes
 

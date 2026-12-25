@@ -628,3 +628,54 @@ func TestImportTakesASourceFromAnotherPathWithItsChosenPackages(t *testing.T) {
 		t.Errorf("%+v %+v", source, grant)
 	}
 }
+
+// A mirrored home, and the sandbox and the grant of a project, go to the second computer with its paths.
+func TestImportTakesMirroredHomesAndTheSandboxOfAProject(t *testing.T) {
+	a := newGarden(t)
+	yes(t, "rule", "set", "garden", "--dir", a.beds, "--package", "seeds@garden", "--required", frostHook,
+		"--mirror-home", "seeds@garden=locks")
+	yes(t, "project", "set", a.beds, "--hooks", "on", "--mirror-home=locks", "--sandbox", "--read", a.notes,
+		"--write", "./out")
+	file, _ := exports(t)
+	lacks(t, file, a.home)
+	contains(t, file, `"sandbox": true`, `"~/garden/notes"`, `"./out"`, `"locks"`)
+	contains(t, imports(t, saved(t, file)), "Nothing to change")
+
+	b, beds, notes := second(t)
+	output := imports(t, saved(t, file), step{pathQuestion, beds}, step{pathQuestion, notes}, step{lastQuestion, "yes"})
+	contains(t, output, "the grant of the project hooks of ~/garden/beds", "Beech runs these hooks in its sandbox",
+		"In the sandbox", "read ~/work/notes", "Mirrored home: these hooks", "Mirrored home: the programs of seeds@garden")
+	got := settings(t, b.beech)
+	project := got.Projects[0]
+	if !project.Sandbox || project.Grant == nil || project.Home == nil ||
+		!slices.Equal(project.Grant.Read, []string{"~/work/notes"}) ||
+		!slices.Equal(project.Grant.Write, []string{"./out"}) || !slices.Equal(project.Home.Link, []string{"locks"}) ||
+		!slices.Equal(got.Rules[0].Home["seeds@garden"].Link, []string{"locks"}) {
+		t.Errorf("%+v %+v %+v", project, project.Grant, got.Rules)
+	}
+	contains(t, imports(t, saved(t, file), step{pathQuestion, beds}, step{pathQuestion, notes}), "Nothing to change")
+
+	// Another grant here is a conflict.
+	yes(t, "project", "set", beds, "--hooks", "on", "--sandbox")
+	output, err := converse(t, []string{"import", saved(t, file)}, step{pathQuestion, beds}, step{pathQuestion, notes},
+		step{whichOne, "here"}, step{lastQuestion, "yes"})
+	contains(t, output, "Not the same here and in the file: the project hooks of ~/work/beds")
+	if kept := settings(t, b.beech).Projects[0]; kept.Grant != nil {
+		t.Errorf("%v: %+v: %s", err, kept.Grant, output)
+	}
+
+	// A path that is left out goes from the grant, and one that cannot be granted stops the import.
+	c, bedsC, _ := second(t)
+	output = imports(t, saved(t, file), step{pathQuestion, bedsC}, step{pathQuestion, ""}, step{lastQuestion, "yes"})
+	contains(t, output, "Left out: the path ~/garden/notes of the grant of the project hooks of ~/garden/beds")
+	if left := settings(t, c.beech).Projects[0].Grant; len(left.Read) > 0 {
+		t.Errorf("%+v", left)
+	}
+	d, bedsD, notesD := second(t)
+	wide := edited(t, file, func(f *transfer.File) { f.Projects[0].Grant.Read = []string{"~/"} })
+	before := d.files(t)
+	output, err = converse(t, []string{"import", wide}, step{pathQuestion, bedsD}, step{pathQuestion, notesD})
+	if err == nil || !strings.Contains(output, "cannot be granted") || d.files(t) != before {
+		t.Errorf("%v: %s", err, output)
+	}
+}

@@ -171,13 +171,16 @@ func (f File) checkPaths() error {
 		}
 	}
 	for key, grant := range f.Grants {
-		for _, path := range slices.Concat(grant.Read, grant.Write) {
-			if err := config.CheckGrantPath(path); err != nil {
-				return fmt.Errorf("%q: %w", "grants."+key, err)
-			}
-			if slices.Contains(strings.Split(path, "/"), "..") {
-				return fmt.Errorf("%q: the path %q has \"..\"", "grants."+key, path)
-			}
+		if err := checkGrantPaths("grants."+key, grant); err != nil {
+			return err
+		}
+	}
+	for _, project := range f.Projects {
+		if project.Grant == nil {
+			continue
+		}
+		if err := checkGrantPaths("projects.grant", *project.Grant); err != nil {
+			return err
 		}
 	}
 	for name, source := range f.Sources {
@@ -185,6 +188,18 @@ func (f File) checkPaths() error {
 			if err := checkPath("sources."+name+".source", source.Address); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func checkGrantPaths(key string, grant config.Grant) error {
+	for _, path := range slices.Concat(grant.Read, grant.Write) {
+		if err := config.CheckGrantPath(path); err != nil {
+			return fmt.Errorf("%q: %w", key, err)
+		}
+		if slices.Contains(strings.Split(path, "/"), "..") {
+			return fmt.Errorf("%q: the path %q has \"..\"", key, path)
 		}
 	}
 	return nil
@@ -236,6 +251,14 @@ func (f File) Missing() []Need {
 			need(path, false, "the grant of "+key)
 		}
 	}
+	for _, project := range f.Projects {
+		if project.Grant == nil {
+			continue
+		}
+		for _, path := range slices.Concat(project.Grant.Read, project.Grant.Write) {
+			need(path, false, "the grant of the project hooks of "+project.Directory)
+		}
+	}
 	return result
 }
 
@@ -284,6 +307,22 @@ func (f File) Relocate(moved map[string]string) (File, []string) {
 		found, ok := f.Sources[ref.Marketplace]
 		return found.Address, ok
 	}
+	// movedPaths is a copy of the grant with each path in its new place.
+	movedPaths := func(grant config.Grant, of string) config.Grant {
+		drop := func(paths []string) []string {
+			var result []string
+			for _, path := range paths {
+				if to, kept := place(path); kept {
+					result = append(result, to)
+				} else {
+					leave("the path %s of the grant of %s", path, of)
+				}
+			}
+			return result
+		}
+		grant.Read, grant.Write = drop(grant.Read), drop(grant.Write)
+		return grant
+	}
 	f.Grants = maps.Clone(f.Grants)
 	for key, grant := range f.Grants {
 		source, ok := bound(key, grant.Source)
@@ -292,19 +331,7 @@ func (f File) Relocate(moved map[string]string) (File, []string) {
 			continue
 		}
 		grant.Source = source
-		drop := func(paths []string) []string {
-			var result []string
-			for _, path := range paths {
-				if to, kept := place(path); kept {
-					result = append(result, to)
-				} else {
-					leave("the path %s of the grant of %s", path, key)
-				}
-			}
-			return result
-		}
-		grant.Read, grant.Write = drop(grant.Read), drop(grant.Write)
-		f.Grants[key] = grant
+		f.Grants[key] = movedPaths(grant, key)
 	}
 	f.Options = maps.Clone(f.Options)
 	for key, options := range f.Options {
@@ -353,6 +380,10 @@ func (f File) Relocate(moved map[string]string) (File, []string) {
 		if !kept {
 			leave("the project hooks of %s", project.Directory)
 			continue
+		}
+		if project.Grant != nil {
+			grant := movedPaths(*project.Grant, "the project hooks of "+project.Directory)
+			project.Grant = &grant
 		}
 		project.Directory = to
 		f.Projects = append(f.Projects, project)

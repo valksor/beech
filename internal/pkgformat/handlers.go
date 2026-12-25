@@ -44,6 +44,8 @@ type Handler struct {
 	Command    string
 	// Args is nil when the command is a command of a shell.
 	Args []string
+	// Shell is that of the declaration, such as "powershell".
+	Shell string
 	// Digest is that of the declaration.
 	Digest string
 	// Timeout is in seconds, and 0 without one.
@@ -107,7 +109,7 @@ func handler(result Handler, raw jsontext.Value) Handler {
 		result.Unsupported = "its declaration cannot be read"
 		return result.named(raw, nil)
 	}
-	result.Type = value.Type
+	result.Type, result.Shell = value.Type, value.Shell
 	result.Command, result.Args, result.If, result.Timeout = value.Command, value.Args, value.If, value.Timeout
 	result.Async, result.Block = value.Async || value.AsyncRewake, value.OnFailure == "block"
 	words := slices.Concat([]string{value.Command}, value.Args)

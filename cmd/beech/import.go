@@ -313,12 +313,25 @@ func (in *imported) checkNew() error {
 				return err
 			}
 		case transfer.KindGrant:
-			grant := in.next.Grants[entry.Name]
-			for _, path := range slices.Concat(grant.Read, grant.Write) {
-				if err := sandbox.CheckPath(path, in.home.Dir()); err != nil {
-					return fmt.Errorf("the grant of %s: %q cannot be granted: %w", entry.Name, path, err)
+			if err := in.checkPaths(entry.Name, in.next.Grants[entry.Name]); err != nil {
+				return err
+			}
+		case transfer.KindProject:
+			project, ok := in.next.Project(transfer.Local(entry.Name), "")
+			if ok && project.Grant != nil {
+				if err := in.checkPaths("the project hooks of "+entry.Name, *project.Grant); err != nil {
+					return err
 				}
 			}
+		}
+	}
+	return nil
+}
+
+func (in *imported) checkPaths(of string, grant config.Grant) error {
+	for _, path := range slices.Concat(grant.Read, grant.Write) {
+		if err := sandbox.CheckPath(path, in.home.Dir()); err != nil {
+			return fmt.Errorf("the grant of %s: %q cannot be granted: %w", of, path, err)
 		}
 	}
 	return nil

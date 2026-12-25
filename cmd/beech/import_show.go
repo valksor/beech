@@ -150,7 +150,7 @@ func (in *imported) projectChange(entry transfer.Entry) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	notes := projectNotes(project.Entry.Hooks, project)
+	notes := projectNotes(project.Entry, project)
 	if pinned := project.Entry.Pinned; pinned != nil {
 		notes = append(notes, "The file approves these hooks:")
 		for _, hook := range pinned.Hooks {

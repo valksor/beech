@@ -15,10 +15,9 @@ import (
 const (
 	hookOn = "on"
 	// blocksNote follows the state of a required hook that does not run.
-	blocksNote = ", so Beech blocks what it guards"
-	sendsData  = manage.SendsData
-	// commandStart is how much of a command names a hook that no file names.
-	commandStart = 60
+	blocksNote   = ", so Beech blocks what it guards"
+	sendsData    = manage.SendsData
+	commandStart = manage.CommandStart
 )
 
 type shownHook struct {
@@ -88,14 +87,6 @@ func addHooks(out *shown, view catalog.View) {
 		}
 	}
 	out.CanSendData = append(out.CanSendData, sending(view)...)
-}
-
-// unnamedCommand is the start of the command of a hook whose name does not come from a file.
-func unnamedCommand(hook catalog.Hook) string {
-	if !strings.HasPrefix(hook.File, "command-") {
-		return ""
-	}
-	return catalog.Short(hook.Command, commandStart)
 }
 
 func gaps(profiles []connect.State, event string) []shownGap {
@@ -192,6 +183,12 @@ func printHookProfile(out io.Writer, profile connect.State) {
 	}
 	line(out, "    hooks: %s", status)
 	line(out, "    hook file: %s", profile.HookFile)
+	if wrapper := profile.WrapperStatus; wrapper != "" {
+		if profile.WrapperDetail != "" {
+			wrapper += ": " + profile.WrapperDetail
+		}
+		line(out, "    shell wrapper: %s", wrapper)
+	}
 	run := profile.LastHook
 	if run == nil {
 		line(out, "    last hook run: never seen")

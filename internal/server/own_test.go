@@ -41,7 +41,7 @@ func TestAnAddedServerAndAPackageServerOfTheSameName(t *testing.T) {
 	noWatch(t)
 
 	c := connect(t, l.caller)
-	listed(t, c, "call_read", "load", "search", "write_beds", "write_beds_beds")
+	listed(t, c, "call_read", "execute", "load", "search", "write_beds", "write_beds_beds")
 	c.use("call_read", "mcp__beds__look", "mine ran look")
 	c.use("write_beds", "mcp__beds__herb_pick", "mine ran herb.pick")
 	c.use("write_beds", "mcp__beds__seed_row", "mine ran seed_row")
@@ -50,7 +50,7 @@ func TestAnAddedServerAndAPackageServerOfTheSameName(t *testing.T) {
 	role := l.caller
 	role.Role = "their"
 	without := connect(t, role)
-	listed(t, without, "call_read", "load", "search", "write_beds_beds")
+	listed(t, without, "call_read", "execute", "load", "search", "write_beds_beds")
 	before := len(l.logged("call theirs"))
 	for _, name := range []string{"mcp__beds__look", "beds__look"} {
 		without.refuse("call_read", name, "is not available")

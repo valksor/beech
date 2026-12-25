@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/codemode"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/launch"
@@ -72,9 +73,14 @@ const usage = `usage:
   beech option set <package> <key>            store a value that a package asks for in "userConfig"
   beech option list [--json]                  those values, without the sensitive ones
   beech option remove <package> <key>
-  beech project set <directory> --hooks <on|off|pinned>
+  beech project set <directory> --hooks <on|off|pinned> [--mirror-home[=<name>,...]] [--sandbox
+                    [--git] [--read <path>]... [--write <path>]... [--program <name>]...
+                    [--network <origin>|all]... [--decide] [--here-documents]]
                                               run the hooks of the project itself in clients other than
-                                              Claude Code, with pinned only those that you approved
+                                              Claude Code, with pinned only those that you approved,
+                                              with --sandbox in the sandbox with that grant. In
+                                              Claude Code, the shell wrapper of "beech connect"
+                                              gives them the packages of Beech
   beech project approve <directory>           show what changed, ask, and approve it
   beech project list [--json]                 the projects whose hooks Beech runs
   beech project remove <directory>            run them no longer
@@ -101,9 +107,12 @@ const usage = `usage:
   beech rule list [--json]                    the rules, and their hooks
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
                  [--env <NAME>=<value>]... [--required <h>]... [--required-program <h>=<program>]...
-                 [--required-explicit <h>]... [--sandbox <p|*>]...
+                 [--required-explicit <h>]... [--sandbox <p|*>]... [--mirror-home <p>[=<name>,...]]...
                                               with --sandbox the programs of <p>, or of each package that
-                                              the rule turns on, run in a sandbox, and do not start without
+                                              the rule turns on, run in a sandbox, and do not start without,
+                                              with --mirror-home the programs of <p> get as HOME a folder
+                                              that links your home, and of ".claude" the folder of Beech
+                                              and the named items, for scripts with fixed paths
   beech grant set <p> [--git] [--read <path>]... [--write <path>]... [--program <name>]...
                   [--network <origin>|all]... [--decide] [--here-documents]
                                               what the programs of <p> get in the sandbox, in place of the
@@ -170,6 +179,10 @@ func run(ctx context.Context, args []string) error {
 			return runUI(ctx, args[1:])
 		case hooks.WorkerCommand: // not in the usage, because only "beech hook" starts it
 			return runHookWorker(ctx, args[1:])
+		case codemode.WorkerCommand: // not in the usage, because only "beech mcp" starts it
+			return runExecuteWorker(args[1:])
+		case wrapCommand:
+			return runWrapPlan(ctx)
 		case "role":
 			return runRole(ctx, args[1:])
 		case "show":

@@ -231,6 +231,7 @@ func (h *hookedCall) after(ctx context.Context, result *mcp.CallToolResult, resp
 		result = &mcp.CallToolResult{IsError: result.IsError || h.typed, Content: h.replaced}
 	}
 	if len(h.notes) > 0 {
+		keepNotes(ctx, h.notes)
 		next := *result
 		next.Content = append(append([]mcp.Content{}, result.Content...), blocks(h.notes)...)
 		result = &next

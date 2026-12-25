@@ -53,10 +53,15 @@ func (m Manager) edit(edit func(*config.Config) (Edit, error)) (*Change, error) 
 		line(&lines, "  %s: %s", side.label, text)
 	}
 	lines = append(lines, edited.Notes...)
+	// reason: the preview does not show all of an entry, such as the digests of an approval
+	after, err := json.Marshal(settings, json.Deterministic(true))
+	if err != nil {
+		return nil, fmt.Errorf("encode config.json: %w", err)
+	}
 	return &Change{
 		Preview: Preview{Lines: lines, Question: "Type yes to make this change: ", Offer: edited.Offer},
 		// A change of another part of config.json counts too, as for a command.
-		basis: []string{string(before)},
+		basis: []string{string(before), string(after)},
 		apply: func(ctx context.Context, answer Answer) (Report, error) {
 			if answer.Yes && edited.Take != nil {
 				edited.Take()

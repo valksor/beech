@@ -128,7 +128,7 @@ func TestADeclaredProgramRuns(t *testing.T) {
 	d := declaring(t)
 	noWatch(t)
 	reader := connect(t, d.caller("reader"))
-	listed(t, reader, "load", "search")
+	listed(t, reader, "execute", "load", "search")
 	if got := reader.find(map[string]any{"kind": "program"}); got.Total != 0 {
 		t.Errorf("without a declaration: %+v", got.Matches)
 	}
@@ -140,7 +140,7 @@ func TestADeclaredProgramRuns(t *testing.T) {
 		found.Matches[0].Package != "beds@shed" || found.Matches[0].InputSchema == nil || found.Matches[0].Kind != "program" {
 		t.Errorf("search: %+v", found.Matches)
 	}
-	listed(t, reader, "call_read", "load", "search")
+	listed(t, reader, "call_read", "execute", "load", "search")
 	contains(t, reader.toolList()["search"].Description, "Programs:\n- program_drip: A program of the package beds@shed",
 		"\n- program_hello: Greet the beds")
 	for _, arguments := range []map[string]any{{"name": "program_hello"}, {"name": "program_hello", "kind": "program"}} {
@@ -499,7 +499,7 @@ func TestCallReadWithPrograms(t *testing.T) {
 	shortWatch(t)
 
 	c, notified := counted(t, l.caller)
-	listed(t, c, "call_read", "load", "search", "write_program")
+	listed(t, c, "call_read", "execute", "load", "search", "write_program")
 	contains(t, said(c.invoke("call_read", map[string]any{"tool": "program_look"})), "the program looks")
 	c.use("call_read", "program__look", "beds ran look")
 	// write_<server> knows no programs.
@@ -519,17 +519,17 @@ func TestCallReadWithPrograms(t *testing.T) {
 
 	l.rule = `"items":["beds@shed/program/look"]`
 	l.configure()
-	waitFor(t, "only the program", func() bool { return slices.Equal(c.names(), []string{"call_read", "load", "search"}) })
+	waitFor(t, "only the program", func() bool { return slices.Equal(c.names(), []string{"call_read", "execute", "load", "search"}) })
 	notified(true)
 
 	l.rule = `"items":["beds@shed/skill/s"]`
 	l.configure()
-	waitFor(t, "neither", func() bool { return slices.Equal(c.names(), []string{"load", "search"}) })
+	waitFor(t, "neither", func() bool { return slices.Equal(c.names(), []string{"execute", "load", "search"}) })
 	notified(true)
 
 	l.rule = `"items":["beds@shed/program/look"]`
 	l.configure()
-	waitFor(t, "the program again", func() bool { return slices.Equal(c.names(), []string{"call_read", "load", "search"}) })
+	waitFor(t, "the program again", func() bool { return slices.Equal(c.names(), []string{"call_read", "execute", "load", "search"}) })
 	notified(true)
 	notified(false)
 }

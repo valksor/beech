@@ -125,8 +125,11 @@ func readFiles(root string, read func(text string, script bool)) {
 	})
 }
 
-// printNeeds says what a package seems to need, for a person who thinks of the sandbox.
+// printNeeds says what a package seems to need, for a person who thinks of the sandbox or of a mirrored home.
 func printNeeds(out *Lines, root string, pkg pkgformat.Package) {
+	if NamesFixedPaths(root) {
+		line(out, "  it %s", MirrorsHint)
+	}
 	if needs := SeemsToNeed(root, pkg); len(needs) > 0 {
 		line(out, "  in the sandbox it seems to need: %s", strings.Join(needs, " "))
 	}

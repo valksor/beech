@@ -78,6 +78,52 @@ func said(t *testing.T, says []string, args ...string) string {
 	return strings.ReplaceAll(output, "\r", "")
 }
 
+// uiStep is one change, as a command and as the page asks for it.
+type uiStep struct {
+	args         []string
+	says         []string
+	action, body string
+	value        string
+	yes          bool
+	before       func()
+}
+
+// sameChange makes a change with the command in one home and with the page in the other, and compares both.
+func (p *shownPage) sameChange(seen *[]string, commands, pages, dir string, one uiStep) {
+	t := p.t
+	t.Helper()
+	name := strings.Join(one.args, " ")
+	if one.before != nil {
+		one.before()
+	}
+	t.Setenv("BEECH_HOME", commands)
+	output := said(t, one.says, one.args...)
+	// The page runs with its own home.
+	found := p.preview(seen, one.action, one.body)
+	for _, text := range append(found.Preview.Diff, found.Preview.Lines...) {
+		if want := escape(strings.ReplaceAll(text, pages, commands)); !strings.Contains(output, want) {
+			t.Errorf("%s: the command does not show %q:\n%s", name, want, output)
+		}
+	}
+	if !strings.Contains(output, found.Preview.Question) {
+		t.Errorf("%s: the command does not ask %q", name, found.Preview.Question)
+	}
+	if status, text := p.apply(seen, found.ID, one.value, one.yes); status != http.StatusOK {
+		t.Fatalf("%s: %d %s", name, status, text)
+	}
+	byCommand, byPage := stateOf(t, commands), stateOf(t, pages)
+	if byCommand != byPage {
+		t.Fatalf("%s: the states differ\ncommand: %s\npage: %s", name, byCommand, byPage)
+	}
+	for _, path := range []string{"/api/state", "/api/directory?dir=" + url.QueryEscape(dir)} {
+		status, text := p.do(http.MethodGet, path, "")
+		if status != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, status, text)
+		}
+		*seen = append(*seen, text)
+	}
+}
+
 // Each change of the page shows what the command shows, and gives the state that the command gives.
 func TestUIChangesAsTheCommandsDo(t *testing.T) {
 	commands := testrepo.Isolate(t)
@@ -100,14 +146,7 @@ func TestUIChangesAsTheCommandsDo(t *testing.T) {
 	asked := func(answers ...string) []string { return answers }
 	address := `"address":` + quoted(t, repo)
 	var seen []string
-	for _, step := range []struct {
-		args         []string
-		says         []string
-		action, body string
-		value        string
-		yes          bool
-		before       func()
-	}{
+	for _, one := range []uiStep{
 		{args: []string{"source", "add", repo}, says: asked(yes, "yes"), action: "source-add", body: "{" + address + "}"},
 		{args: []string{"option", "set", "beds", "zone"}, says: asked("Value: ", "north-bed"),
 			action: "option-set", body: `{"package":"beds","key":"zone"}`, value: "north-bed"},
@@ -152,38 +191,7 @@ func TestUIChangesAsTheCommandsDo(t *testing.T) {
 		{args: []string{"source", "remove", "garden"}, says: asked(yes, "yes"),
 			action: "source-remove", body: `{"source":"garden"}`},
 	} {
-		name := strings.Join(step.args, " ")
-		if step.before != nil {
-			step.before()
-		}
-		t.Setenv("BEECH_HOME", commands)
-		output := said(t, step.says, step.args...)
-		// The page runs with its own home.
-		found := p.preview(&seen, step.action, step.body)
-		for _, text := range append(found.Preview.Diff, found.Preview.Lines...) {
-			if want := escape(strings.ReplaceAll(text, pages, commands)); !strings.Contains(output, want) {
-				t.Errorf("%s: the command does not show %q:\n%s", name, want, output)
-			}
-		}
-		if !strings.Contains(output, found.Preview.Question) {
-			t.Errorf("%s: the command does not ask %q", name, found.Preview.Question)
-		}
-		if status, text := p.apply(&seen, found.ID, step.value, step.yes); status != http.StatusOK {
-			t.Fatalf("%s: %d %s", name, status, text)
-		}
-		byCommand, byPage := stateOf(t, commands), stateOf(t, pages)
-		if byCommand != byPage {
-			t.Fatalf("%s: the states differ\ncommand: %s\npage: %s", name, byCommand, byPage)
-		}
-		status, text := p.do(http.MethodGet, "/api/state", "")
-		if status != http.StatusOK {
-			t.Fatalf("%s: %d %s", name, status, text)
-		}
-		seen = append(seen, text)
-		if status, text = p.do(http.MethodGet, "/api/directory?dir="+url.QueryEscape(dir), ""); status != http.StatusOK {
-			t.Fatalf("%s: %d %s", name, status, text)
-		}
-		seen = append(seen, text)
+		p.sameChange(&seen, commands, pages, dir, one)
 	}
 	p.end()
 	for _, text := range seen {

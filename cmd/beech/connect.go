@@ -97,6 +97,9 @@ func runConnect(ctx context.Context, args []string) error {
 	if err := printHookSetup(profile); err != nil {
 		return err
 	}
+	if err := printWrapperSetup(profile); err != nil {
+		return err
+	}
 	return apply(ctx, func(settings *config.Config) (change, error) {
 		result := change{title: "profile " + profile.ID(), new: profile}
 		index := slices.IndexFunc(settings.Profiles, func(p config.Profile) bool { return p.ID() == profile.ID() })
@@ -106,7 +109,7 @@ func runConnect(ctx context.Context, args []string) error {
 			result.old, settings.Profiles[index] = settings.Profiles[index], profile
 		}
 		return result, nil
-	}, nil)
+	})
 }
 
 func printSetup(profile config.Profile) error {
@@ -191,7 +194,7 @@ func runDisconnect(ctx context.Context, args []string) error {
 		old = settings.Profiles[index]
 		settings.Profiles = slices.Delete(settings.Profiles, index, index+1)
 		return change{title: "profile " + old.ID(), old: old}, nil
-	}, nil)
+	})
 	if err != nil {
 		return err
 	}
@@ -200,6 +203,7 @@ func runDisconnect(ctx context.Context, args []string) error {
 		return err
 	}
 	line(os.Stdout, "If you added the hook entry, remove the hooks of Beech from %s.", hookSetup.File)
+	printWrapperRemoval(os.Stdout, old, hookSetup.File)
 	if old.MCPFromHost {
 		line(os.Stdout, "The MCP entry of this profile comes from a host. Remove it there.")
 		return nil

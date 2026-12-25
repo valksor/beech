@@ -182,7 +182,7 @@ func (c *comparison) projects(file File, settings config.Config) {
 			here := c.h.project(settings.Projects[i])
 			entry.Here = here
 			here.Directory = c.h.short(project.Directory)
-			entry.Same = equal(here, entry.File)
+			entry.Same = equal(c.longProject(here), c.longProject(c.h.project(project)))
 		}
 		entry.apply = func(to *config.Config) {
 			next := project
@@ -245,16 +245,26 @@ func (c *comparison) programs(file File, settings config.Config, fits func(what,
 	}
 }
 
-func (c *comparison) grants(file File, settings config.Config, fits func(what, reference, source string) bool) {
-	long := func(grant config.Grant) config.Grant {
-		grant = c.h.grant(grant)
-		for _, paths := range [][]string{grant.Read, grant.Write} {
-			for i := range paths {
-				paths[i] = c.h.long(paths[i])
-			}
+// long is a copy of the grant in which each path is written in full, so that two ways of writing one path are equal.
+func (c *comparison) long(grant config.Grant) config.Grant {
+	grant = c.h.grant(grant)
+	for _, paths := range [][]string{grant.Read, grant.Write} {
+		for i := range paths {
+			paths[i] = c.h.long(paths[i])
 		}
-		return grant
 	}
+	return grant
+}
+
+func (c *comparison) longProject(project config.Project) config.Project {
+	if project.Grant != nil {
+		grant := c.long(*project.Grant)
+		project.Grant = &grant
+	}
+	return project
+}
+
+func (c *comparison) grants(file File, settings config.Config, fits func(what, reference, source string) bool) {
 	for _, key := range slices.Sorted(maps.Keys(file.Grants)) {
 		grant := file.Grants[key]
 		if !fits("the grant of "+key, key, grant.Source) {
@@ -263,7 +273,7 @@ func (c *comparison) grants(file File, settings config.Config, fits func(what, r
 		entry := Entry{Kind: KindGrant, Name: key, File: c.h.grant(grant)}
 		if here, ok := settings.Grants[key]; ok {
 			entry.Here = c.h.grant(here)
-			entry.Same = equal(long(here), long(grant))
+			entry.Same = equal(c.long(here), c.long(grant))
 		}
 		entry.apply = func(to *config.Config) { put(&to.Grants, key, grant) }
 		c.add(entry)

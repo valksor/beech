@@ -4,6 +4,8 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -603,6 +605,12 @@ func (s Store) DataDir(market, pkg string) string { return filepath.Join(s.dir, 
 // SandboxDir is the private folder of a confined package, or of a whole marketplace when pkg is empty.
 func SandboxDir(home, market, pkg string) string {
 	return filepath.Join(home, "sandbox", "package", market, pkg)
+}
+
+// ProjectSandboxDir is the private folder of the confined hooks of a project.
+func ProjectSandboxDir(home, directory string) string {
+	sum := sha256.Sum256([]byte(directory))
+	return filepath.Join(home, "sandbox", "project", hex.EncodeToString(sum[:16]))
 }
 
 // SandboxServerDir is the private folder of a confined server that a person added.

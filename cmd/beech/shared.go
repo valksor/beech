@@ -100,7 +100,22 @@ var (
 	seemsToNeed      = manage.SeemsToNeed
 	serverFrom       = manage.ServerFrom
 	sourceText       = manage.SourceText
+
+	grantNotes     = manage.GrantNotes
+	hookLines      = manage.HookLines
+	isInstalled    = manage.IsInstalled
+	loadProject    = manage.LoadProject
+	projectNotes   = manage.ProjectNotes
+	requiredHooks  = manage.RequiredHooks
+	requiredText   = manage.RequiredText
+	ruleNotes      = manage.RuleNotes
+	unnamedCommand = manage.UnnamedCommand
+
+	namesFixedPaths        = manage.NamesFixedPaths
+	projectNamesFixedPaths = manage.ProjectNamesFixedPaths
 )
+
+type shownProject = manage.ShownProject
 
 func describe(out io.Writer, snapshot store.Snapshot) {
 	show(out, func(l *manage.Lines) { manage.Describe(l, snapshot) })

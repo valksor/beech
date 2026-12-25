@@ -106,6 +106,13 @@ func ruleCommand(rule config.Rule, missing []string) string {
 		}
 	}
 	add("--sandbox", rule.Sandbox...)
+	for _, key := range slices.Sorted(maps.Keys(rule.Home)) {
+		value := key
+		if link := rule.Home[key].Link; len(link) > 0 {
+			value += "=" + strings.Join(link, ",")
+		}
+		add("--mirror-home", value)
+	}
 	return catalog.ShellLine(words)
 }
 

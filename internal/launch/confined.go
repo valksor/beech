@@ -5,6 +5,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/sandbox"
 )
 
@@ -13,8 +14,12 @@ func Refused(host string) string { return "the sandbox refused the network to " 
 
 // HereDocument says that the shell of a program failed at a here-document, and what a person can do.
 func (c Command) HereDocument() string {
+	set := "beech grant set " + c.key
+	if c.key == config.ProjectKey {
+		set = "beech project set <directory> --sandbox"
+	}
 	return "its shell could not write a here-document in the sandbox. A person can allow that with " +
-		"\"--here-documents\" in \"beech grant set " + c.key + "\""
+		"\"--here-documents\" in \"" + set + "\""
 }
 
 // watch looks for the message of the shell in the standard error of a confined program.

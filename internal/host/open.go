@@ -14,8 +14,7 @@ const targetLimit = 200
 // pageNames are the pages that a host can ask for.
 var pageNames = []string{"sources", "packages", "rules", "roles", "approval"}
 
-// showPage answers "open": it shows a page of Beech to the person at this computer. The answer has no address: the page approves what the
-// person says in it, and nothing that the host says.
+// showPage answers "open". The answer has no address: the page approves only what a person says in it, not the host.
 func (c *connection) showPage(_ context.Context, params jsontext.Value) (any, error) {
 	var in struct {
 		Page   string `json:"page"`

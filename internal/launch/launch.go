@@ -54,6 +54,9 @@ func Kept(client []string) []string {
 	return result
 }
 
+// cutEntry splits one entry of an environment.
+func cutEntry(entry string) (name, value string, ok bool) { return strings.Cut(entry, "=") }
+
 // Environment builds the environment of a package program from nothing. Only the listed values of client pass.
 func Environment(client []string, paths Paths) ([]string, error) {
 	values := map[string]string{}
@@ -145,8 +148,9 @@ type Command struct {
 	// by name.
 	limits     *sandbox.Limits
 	key, found string
-	// claude is what the Claude-shaped folder of a program that is not confined lists.
-	claude claudedir.Registry
+	// claude is what the Claude-shaped folder of a program that is not confined lists, and mirrored its mirrored home.
+	claude   claudedir.Registry
+	mirrored *mirrored
 }
 
 // Prepare builds the start of a command, if the caller may run programs of the package. client is its environment.
@@ -227,6 +231,7 @@ func environment(view catalog.View, pkg catalog.Package, client []string) (Comma
 	if result.limits == nil {
 		result.claude = registry(view, profile)
 	}
+	result.mirrorHome(view, pkg, paths, client)
 	return result, paths, identity, err
 }
 
@@ -259,6 +264,7 @@ func (c *Command) makeFolders(paths Paths, identity []byte) {
 		c.Warnings = append(c.Warnings, "cannot make the folders of the package, so it may fail to write there: "+
 			strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
+	c.useMirror()
 }
 
 // claudeProject says what a Claude-shaped folder belongs to, so that it can be removed later.

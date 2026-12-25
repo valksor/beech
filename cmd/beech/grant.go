@@ -5,16 +5,13 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"maps"
 	"os"
-	"runtime"
 	"slices"
-	"strings"
 
 	"github.com/valksor/beech/internal/config"
-	"github.com/valksor/beech/internal/sandbox"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -33,13 +30,7 @@ func runGrant(ctx context.Context, args []string) error {
 		flags.BoolVar(&asJSON, "json", false, "")
 		want = 0
 	case "set":
-		flags.BoolVar(&grant.Git, "git", false, "")
-		repeated(flags, "read", &grant.Read)
-		repeated(flags, "write", &grant.Write)
-		repeated(flags, "program", &grant.Programs)
-		repeated(flags, "network", &network)
-		flags.BoolVar(&grant.Decide, "decide", false, "")
-		flags.BoolVar(&grant.HereDocuments, "here-documents", false, "")
+		grantFlags(flags, &grant, &network)
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -48,102 +39,26 @@ func runGrant(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	switch args[0] {
-	case "list":
+	if args[0] == "list" {
 		return listGrants(os.Stdout, asJSON)
-	case "remove":
-		return apply(ctx, func(settings *config.Config) (change, error) {
-			old, ok := settings.Grants[values[0]]
-			if !ok {
-				return change{}, fmt.Errorf("%q has no grant: \"beech grant list\" shows them", values[0])
-			}
-			delete(settings.Grants, values[0])
-			return change{title: "grant " + values[0], old: old}, nil
-		}, nil)
 	}
-	return setGrant(ctx, values[0], grant, network)
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) {
+		if args[0] == "remove" {
+			return m.RemoveGrant(ctx, values[0])
+		}
+		return m.SetGrant(ctx, values[0], grant, network)
+	})
 }
 
-// setGrant replaces what is approved for a package, so that a person sees all of it at once.
-func setGrant(ctx context.Context, key string, grant config.Grant, network []string) error {
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	ref, err := config.ParseRef(key)
-	if err != nil || ref.Own() || ref.Kind != "" {
-		return fmt.Errorf("%q is not <package>@<marketplace>", key)
-	}
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
-	if installed, err := isInstalled(home, ref); err != nil {
-		return err
-	} else if !installed {
-		return fmt.Errorf("no package %q is installed", key)
-	}
-	source, err := home.Source(ref.Marketplace)
-	if err != nil {
-		return err
-	}
-	grant.Source = source.Address
-	if len(network) > 0 {
-		if grant.Network, err = config.ParseNetwork(network); err != nil {
-			return err
-		}
-	}
-	for _, origin := range grant.Network.Origins {
-		if _, err := config.ParseOrigin(origin); err != nil {
-			return err
-		}
-	}
-	for _, path := range slices.Concat(grant.Read, grant.Write) {
-		if err := config.CheckGrantPath(path); err != nil {
-			return err
-		}
-		if err := sandbox.CheckPath(path, home.Dir()); err != nil {
-			return fmt.Errorf("%q cannot be granted: %w", path, err)
-		}
-	}
-	return apply(ctx, func(settings *config.Config) (change, error) {
-		result := change{title: "grant " + key, new: grant, notes: grantNotes(grant)}
-		if old, ok := settings.Grants[key]; ok {
-			result.old = old
-		}
-		if settings.Grants == nil {
-			settings.Grants = map[string]config.Grant{}
-		}
-		settings.Grants[key] = grant
-		return result, nil
-	}, nil)
-}
-
-// grantNotes say what each part of a grant lets the package do.
-func grantNotes(grant config.Grant) []string {
-	notes := []string{"In the sandbox, the programs of the package also get:"}
-	add := func(given bool, format string, args ...any) {
-		if given {
-			notes = append(notes, "  "+fmt.Sprintf(format, args...))
-		}
-	}
-	add(grant.Git, "read the Git data of the project, with what its history and its settings hold")
-	add(len(grant.Read) > 0, "read %s", strings.Join(grant.Read, ", "))
-	add(len(grant.Write) > 0, "read and change %s", strings.Join(grant.Write, ", "))
-	add(len(grant.Programs) > 0, "read the folders of the programs %s", strings.Join(grant.Programs, ", "))
-	add(grant.Network.All, "the network: they can send away everything that they can read")
-	add(len(grant.Network.Origins) > 0, "the network, only to %s: they can send these everything that they can read",
-		strings.Join(grant.Network.Origins, ", "))
-	// reason: no rule of sandbox-exec closes KERN_PROCARGS2, also not one that denies every sysctl and that call
-	add(runtime.GOOS == "darwin" && (grant.Network.All || len(grant.Network.Origins) > 0), "on macOS, that includes "+
-		"the environment and the command line of your other programs, which can hold passwords and keys")
-	add(grant.Decide, "answer \"allow\" and change the input and the results of tools, so they can run any command "+
-		"through the client")
-	add(grant.HereDocuments, "write here-documents in /tmp on macOS: they can then read and change the "+
-		"here-documents that shells outside the sandbox keep there, and so what those shells run")
-	if len(notes) == 1 {
-		return []string{"This grant gives nothing beyond what is always open."}
-	}
-	return notes
+// grantFlags are the flags that say what a grant gives.
+func grantFlags(flags *flag.FlagSet, grant *config.Grant, network *[]string) {
+	flags.BoolVar(&grant.Git, "git", false, "")
+	repeated(flags, "read", &grant.Read)
+	repeated(flags, "write", &grant.Write)
+	repeated(flags, "program", &grant.Programs)
+	repeated(flags, "network", network)
+	flags.BoolVar(&grant.Decide, "decide", false, "")
+	flags.BoolVar(&grant.HereDocuments, "here-documents", false, "")
 }
 
 const otherSource = " (for another source of the marketplace, so it does not count)"
@@ -174,10 +89,16 @@ func listGrants(out io.Writer, asJSON bool) error {
 	}
 	for _, key := range slices.Sorted(maps.Keys(settings.Grants)) {
 		grant, note := settings.Grants[key], ""
-		if ref, err := config.ParseRef(key); err == nil && sources[ref.Marketplace].Address != grant.Source {
+		if forOtherSource(sources, key, grant) {
 			note = otherSource
 		}
 		line(out, "%s  %s%s", key, cmp.Or(grant.Flags(), "nothing"), note)
 	}
 	return nil
+}
+
+// forOtherSource reports a grant that was given to the package of another source, so it does not count.
+func forOtherSource(sources map[string]store.Source, key string, grant config.Grant) bool {
+	ref, err := config.ParseRef(key)
+	return err == nil && sources[ref.Marketplace].Address != grant.Source
 }

@@ -54,7 +54,7 @@ func runRuntime(ctx context.Context, args []string) error {
 		}
 		delete(settings.Runtimes, name)
 		return change{title: "runtime " + name, old: old}, nil
-	}, nil)
+	})
 }
 
 func setRuntime(ctx context.Context, name, path, minimum string) error {
@@ -84,7 +84,7 @@ func setRuntime(ctx context.Context, name, path, minimum string) error {
 			result.notes = []string{fmt.Sprintf("The version %s is below the minimum %s.", version, minimum)}
 		}
 		return result, nil
-	}, nil)
+	})
 }
 
 type listedRuntime struct {

@@ -27,23 +27,24 @@ func limits(
 	if pkg.Unconfinable != "" {
 		return nil, nil, fmt.Errorf("%w: %s", ErrSandbox, pkg.Unconfinable)
 	}
-	if pkg.Key == "" && pkg.Data == "" {
-		// Without a folder of its own it could write to those of others.
-		return nil, nil, fmt.Errorf("%w: a hook of the project has no private folder there", ErrSandbox)
-	}
 	// Before anything is made: a grant is not cut down, so the program does not start at all.
 	if above := sandbox.Above(pkg, view.Directory).Flags(); above != "" {
 		return nil, nil, fmt.Errorf("%w: it needs more than the host of the session accepts: %s", ErrSandbox, above)
 	}
 	name, market, _ := strings.Cut(pkg.Key, "@")
-	state := store.SandboxDir(view.Home, market, name)
-	if pkg.Key == "" {
+	state, data := store.SandboxDir(view.Home, market, name), pkg.Data
+	switch pkg.Key {
+	case config.ProjectKey:
+		// The hooks of a project are in no package, so each project has its own private folders.
+		state = store.ProjectSandboxDir(view.Home, view.Directory)
+		data = filepath.Join(state, "data")
+	case "":
 		// A server that a person added has no package, and its data folder has its name.
 		state = store.SandboxServerDir(view.Home, filepath.Base(pkg.Data))
 	}
 	result := &sandbox.Limits{
 		Home: view.Home, State: state, Root: pkg.Root, Requires: pkg.Requires,
-		Data: pkg.Data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
+		Data: data, Project: view.Directory, Grant: pkg.Grant, Identity: identity,
 		Fill: fillPrivate(view, pkg),
 	}
 	// reason: the view has reported a broken file, and the last valid copy applies here too

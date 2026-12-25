@@ -58,23 +58,23 @@ func uiConfig() ui.Config {
 // uiState is what the page reads at once. No part of it has a secret.
 type uiState struct {
 	// Sources have their packages, and what waits for an approval.
-	Sources  []shownSource           `json:"sources"`
-	Rules    []config.Rule           `json:"rules"`
-	Roles    map[string]config.Role  `json:"roles"`
-	Projects []config.Project        `json:"projects"`
-	Grants   map[string]config.Grant `json:"grants"`
-	Programs programList             `json:"programs"`
-	Servers  serverList              `json:"servers"`
-	Secrets  secretList              `json:"secrets"`
-	Options  optionList              `json:"options"`
-	Profiles []connect.State         `json:"profiles"`
-	Problems []string                `json:"problems"`
+	Sources  []shownSource          `json:"sources"`
+	Rules    []uiRule               `json:"rules"`
+	Roles    map[string]config.Role `json:"roles"`
+	Projects []uiProject            `json:"projects"`
+	Grants   map[string]uiGrant     `json:"grants"`
+	Programs programList            `json:"programs"`
+	Servers  serverList             `json:"servers"`
+	Secrets  secretList             `json:"secrets"`
+	Options  optionList             `json:"options"`
+	Profiles []connect.State        `json:"profiles"`
+	Problems []string               `json:"problems"`
 }
 
 func readState(caller catalog.Caller) (uiState, error) {
 	state := uiState{
-		Sources: []shownSource{}, Rules: []config.Rule{}, Roles: map[string]config.Role{}, Projects: []config.Project{},
-		Grants: map[string]config.Grant{}, Problems: []string{},
+		Sources: []shownSource{}, Rules: []uiRule{}, Roles: map[string]config.Role{}, Projects: []uiProject{},
+		Grants: map[string]uiGrant{}, Problems: []string{},
 	}
 	home, err := store.Open()
 	if err != nil {
@@ -85,15 +85,13 @@ func readState(caller catalog.Caller) (uiState, error) {
 	if err != nil {
 		state.Problems = append(state.Problems, err.Error())
 	}
-	state.Rules = append(state.Rules, settings.Rules...)
 	maps.Copy(state.Roles, settings.Roles)
-	state.Projects = append(state.Projects, settings.Projects...)
-	maps.Copy(state.Grants, settings.Grants)
 
 	sources, err := home.Sources()
 	if err != nil {
 		return state, err
 	}
+	state.readChoices(settings, sources)
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
 		snapshot, err := home.Snapshot(name, sources[name])
 		if err != nil {
