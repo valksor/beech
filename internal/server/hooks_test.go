@@ -713,7 +713,7 @@ func TestBrokenHooksLeaveTheStartAlone(t *testing.T) {
 	g.files["beds/hooks/hooks.json"] = "{"
 	g.publish()
 	c := connect(t, g.caller)
-	listed(t, c, "call_read", "load", "search", "write_beds", "write_mine")
+	listed(t, c, "call_read", "execute", "load", "search", "write_beds", "write_mine")
 	c.find(map[string]any{})
 	c.refuse("write_beds", "beds__dig", "is missing")
 }

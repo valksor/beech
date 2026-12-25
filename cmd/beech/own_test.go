@@ -227,7 +227,7 @@ func TestAnAddedServerIsCalled(t *testing.T) {
 
 	// Without a rule that names it, it is not there.
 	before := connectAgent(t, dir)
-	if names, _ := before.tools(); !slices.Equal(names, []string{"load", "search"}) {
+	if names, _ := before.tools(); !slices.Equal(names, []string{"execute", "load", "search"}) {
 		t.Errorf("%v", names)
 	}
 	before.refused("load", "name", "garden", `"garden" is not available`)
@@ -247,10 +247,10 @@ func TestAnAddedServerIsCalled(t *testing.T) {
 
 	a := connectAgent(t, dir)
 	names, descriptions := a.tools()
-	if want := []string{"call_read", "load", "search", "write_garden", "write_pond", "write_shed"}; !slices.Equal(names, want) {
+	if want := []string{"call_read", "execute", "load", "search", "write_garden", "write_pond", "write_shed"}; !slices.Equal(names, want) {
 		t.Fatalf("%v", names)
 	}
-	contains(t, descriptions[3], "Run a tool of the MCP server garden that you added")
+	contains(t, descriptions[4], "Run a tool of the MCP server garden that you added")
 	a.gets("search", "kind", "server", `"name":"garden"`, `"name":"shed"`, `"name":"pond"`,
 		`MCP server \"garden\" that you added`)
 	a.gets("load", "name", "garden", `MCP server "garden" that you added: 2 tools`)
@@ -272,11 +272,11 @@ func TestAnAddedServerIsCalled(t *testing.T) {
 		}
 	})
 	if names, _ = connectAgent(t, dir, "--role", "every").tools(); !slices.Equal(names,
-		[]string{"call_read", "load", "search", "write_garden", "write_pond", "write_shed"}) {
+		[]string{"call_read", "execute", "load", "search", "write_garden", "write_pond", "write_shed"}) {
 		t.Errorf("%v", names)
 	}
 	one := connectAgent(t, dir, "--role", "one")
-	if names, _ = one.tools(); !slices.Equal(names, []string{"call_read", "load", "search", "write_pond"}) {
+	if names, _ = one.tools(); !slices.Equal(names, []string{"call_read", "execute", "load", "search", "write_pond"}) {
 		t.Errorf("%v", names)
 	}
 	one.refused("call_read", "tool", "garden__report", `"garden__report" is not available`)
@@ -314,7 +314,7 @@ func TestDirectToolsOfTheProgram(t *testing.T) {
 	direct.gets("garden__report", "bed", "north", "garden ran report")
 	for _, args := range [][]string{nil, {"--tools", "search"}} {
 		if names, _ := connectAgent(t, dir, args...).tools(); !slices.Equal(names,
-			[]string{"call_read", "load", "search", "write_garden"}) {
+			[]string{"call_read", "execute", "load", "search", "write_garden"}) {
 			t.Errorf("%q: %v", args, names)
 		}
 	}

@@ -105,16 +105,7 @@ func (s *Started) bwrap(command Command, limits Limits, private private) error {
 		args = append(args, "--share-net")
 		files = append(slices.Clone(files), "/etc/resolv.conf")
 	}
-	for _, folder := range systemFolders {
-		if target, err := os.Readlink(folder); err == nil {
-			args = append(args, "--symlink", target, folder)
-		} else {
-			args = append(args, "--ro-bind-try", folder, folder)
-		}
-	}
-	for _, file := range files {
-		args = append(args, "--ro-bind-try", file, file)
-	}
+	args = append(args, systemMounts(files)...)
 	args = append(args, "--ro-bind", passwd, "/etc/passwd", "--ro-bind", group, "/etc/group",
 		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp")
 
@@ -143,6 +134,22 @@ func (s *Started) bwrap(command Command, limits Limits, private private) error {
 	}
 	s.Args = append(append(s.Args, "--", command.Path), command.Args...)
 	return nil
+}
+
+// systemMounts are the system folders, with their links as they are, and the files, each read-only.
+func systemMounts(files []string) []string {
+	var args []string
+	for _, folder := range systemFolders {
+		if target, err := os.Readlink(folder); err == nil {
+			args = append(args, "--symlink", target, folder)
+		} else {
+			args = append(args, "--ro-bind-try", folder, folder)
+		}
+	}
+	for _, file := range files {
+		args = append(args, "--ro-bind-try", file, file)
+	}
+	return args
 }
 
 // within reports whether one of the folders is the path or holds it.

@@ -22,6 +22,8 @@ func TestEveryStartIsKnown(t *testing.T) {
 		"internal/sandbox/sandbox.go Check": false, "internal/sandbox/bwrap.go tryBwrap": false,
 		// What runs inside the sandbox of Linux, and starts the program there.
 		"internal/sandbox/relay.go relay": false,
+		// The worker of "execute" is Beech itself, which sandbox.Alone confines with nothing of a package.
+		"internal/launch/worker.go StartWorker": false,
 		// Programs that Beech starts for itself: runtimes, git, the keychain, the browser, its worker, test and build tools.
 		"internal/launch/runtimes.go Version": false, "internal/store/git.go gitCommand": false,
 		"internal/secrets/keychain.go security": false, "cmd/beech/login.go (outside a function)": false,

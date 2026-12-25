@@ -64,6 +64,10 @@ func (s *session) answeredAsk(ctx context.Context, request *mcp.CallToolRequest)
 ) {
 	person := &asking{s: s, request: request}
 	state := request.Params.RequestState
+	// Nobody can be asked inside a program, so an "ask" of a hook is a deny there.
+	if ctx.Value(innerKey{}) != nil {
+		return ctx, request, nil
+	}
 	if !strings.HasPrefix(state, askState) {
 		return context.WithValue(ctx, personKey{}, person), request, nil
 	}

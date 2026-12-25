@@ -10,7 +10,7 @@ import (
 )
 
 // Other threads write these documents, so a link to them can lead nowhere for now.
-var laterDocuments = []string{"docs/code-mode.md", "docs/dashboard.md"}
+var laterDocuments = []string{"docs/dashboard.md"}
 
 var (
 	usageCommand = regexp.MustCompile(`(?m)^  beech ([a-z]+(?: [a-z]+)?)`)

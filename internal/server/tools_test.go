@@ -41,12 +41,12 @@ const off = `"packages":["beds@shed"],"off":["beds@shed/server/beds"]`
 func TestAgentToolsAreListed(t *testing.T) {
 	t.Run("no server", func(t *testing.T) {
 		l := newLab(t, func(*lab) map[string]any { return map[string]any{} })
-		listed(t, connect(t, l.caller), "load", "search")
+		listed(t, connect(t, l.caller), "execute", "load", "search")
 	})
 	t.Run("one server, and a role without write access", func(t *testing.T) {
 		l := oneServer(t)
 		c := connect(t, l.caller)
-		listed(t, c, "call_read", "load", "search", "write_beds")
+		listed(t, c, "call_read", "execute", "load", "search", "write_beds")
 		list, err := c.session.ListTools(context.Background(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -66,7 +66,7 @@ func TestAgentToolsAreListed(t *testing.T) {
 		l.configure()
 		reader := l.caller
 		reader.Role = "reader"
-		listed(t, connect(t, reader), "call_read", "load", "search")
+		listed(t, connect(t, reader), "call_read", "execute", "load", "search")
 		if len(l.logged("start")) != 0 {
 			t.Errorf("a list starts no server: %v", l.logged("start"))
 		}
@@ -88,14 +88,14 @@ func TestAgentToolsFollowAChange(t *testing.T) {
 		if got := c.find(map[string]any{"kind": "server"}); got.Total != 1 {
 			t.Fatalf("turned on again: %+v", got)
 		}
-		listed(t, c, "call_read", "load", "search", "write_beds")
+		listed(t, c, "call_read", "execute", "load", "search", "write_beds")
 		c.use("write_beds", "dig", "beds ran dig")
 	}
 	c.use("write_beds", "dig", "beds ran dig")
 
 	turn(off)
 	c.refuse("write_beds", "dig", `"dig" is not available`, "beech show "+l.dir+" --role default")
-	listed(t, c, "load", "search")
+	listed(t, c, "execute", "load", "search")
 	turnedOn()
 	turn(off)
 	c.refuse("call_read", "beds__look", `"beds__look" is not available`)
@@ -116,7 +116,7 @@ func TestAgentToolsFollowAChange(t *testing.T) {
 	l.roles = `"default":{"all":true}`
 	l.configure()
 	c.refuse("write_beds", "dig", `"dig" is not available`)
-	listed(t, c, "call_read", "load", "search")
+	listed(t, c, "call_read", "execute", "load", "search")
 	c.use("call_read", "beds__look", "beds ran look")
 	c.refuse("call_read", "beds__dig", `"beds__dig" is not available`)
 	if got := c.find(map[string]any{"kind": "tool"}); got.Total != 1 || got.Matches[0].Name != "beds__look" {
@@ -141,7 +141,7 @@ func TestConnectionClosesWithItsRule(t *testing.T) {
 
 	l.rule = off
 	l.configure()
-	waitFor(t, "the tool list", func() bool { return slices.Equal(c.names(), []string{"load", "search"}) })
+	waitFor(t, "the tool list", func() bool { return slices.Equal(c.names(), []string{"execute", "load", "search"}) })
 	gone(t, pids)
 }
 

@@ -337,9 +337,9 @@ func TestRecordedStartup(t *testing.T) {
 		for name, caller := range callers {
 			t.Run(file+"/"+name, func(t *testing.T) {
 				send := serve(t, caller(t))
-				tools := []string{"load", "search"}
+				tools := []string{"execute", "load", "search"}
 				if name == "valid" {
-					tools = []string{"call_read", "load", "search"}
+					tools = []string{"call_read", "execute", "load", "search"}
 				}
 				for _, req := range recorded(t, file) {
 					if req.Method == "subscriptions/listen" {

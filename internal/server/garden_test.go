@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/codemode"
 	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/secrets"
@@ -36,6 +38,17 @@ const marker = "beech-test-garden"
 func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == marker {
 		serveGarden(os.Args[2], os.Args[3])
+		os.Exit(0)
+	}
+	// The test binary is also the worker of "execute", which gets no variable.
+	if len(os.Args) == 2 && os.Args[1] == codemode.WorkerCommand {
+		if variables := os.Environ(); len(variables) != 0 {
+			_, _ = fmt.Fprintln(os.Stderr, "the worker has variables:", len(variables))
+			os.Exit(3)
+		}
+		if err := codemode.RunWorker(); err != nil {
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	// The test binary is also the worker that an async hook starts.
@@ -76,6 +89,14 @@ func serveGarden(folder, name string) {
 	note(folder, "start %s %d", name, os.Getpid())
 	if id := os.Getenv("CLAUDE_CODE_SESSION_ID"); id != "" {
 		note(folder, "session %s %s", name, id)
+	}
+	if exists(filepath.Join(folder, "child-"+name)) {
+		// A process of the server that outlives no end of its group.
+		child := exec.Command("/bin/sleep", "60")
+		if err := child.Start(); err != nil {
+			os.Exit(1)
+		}
+		note(folder, "start child %d", child.Process.Pid)
 	}
 	key := os.Getenv("GARDEN_KEY")
 	_, _ = fmt.Fprintln(os.Stderr, "stderr-of-the-garden "+key)
@@ -177,6 +198,9 @@ func gardenServer(folder, name, key string) *mcp.Server {
 				result.StructuredContent = json.RawMessage(`{"row":1}`)
 				return result, nil
 			})
+	}
+	if exists(filepath.Join(folder, "code-"+name)) {
+		codeTools(server, folder, name)
 	}
 	// A test gives a server more tools: one name in each line of "more-<name>".
 	for tool := range strings.Lines(fileOrNothing(filepath.Join(folder, "more-"+name))) {

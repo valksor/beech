@@ -145,6 +145,10 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		Meta:        alwaysLoad(),
 	}, s.load)
+	// Not in the direct form, where a client approves or limits single tools, and a program would go around that.
+	if !caller.Direct {
+		s.addExecute()
+	}
 	s.register(view)
 	s.server.AddReceivingMiddleware(s.endCalls)
 	s.server.AddReceivingMiddleware(s.personPrompts)
