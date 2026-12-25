@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -88,7 +89,7 @@ func TestShowProjectHooks(t *testing.T) {
 	testrepo.Write(t, dir, map[string]string{
 		".claude/settings.json": `{"enabledPlugins":{"elsewhere@shed":true},"hooks":{"PreToolUse":[` +
 			`{"matcher":"Bash","hooks":[{"type":"command","command":"true"}]},` +
-			`{"matcher":"mcp__plugin_.*","hooks":[{"type":"command","command":"false"}]}]}}`,
+			`{"matcher":"mcp__almanac__.*","hooks":[{"type":"command","command":"false"}]}]}}`,
 		".claude/settings.local.json": "{",
 	})
 	folder(t, filepath.Join(claude.Directory, "plugins"))
@@ -106,6 +107,8 @@ func TestShowProjectHooks(t *testing.T) {
 
 	current := settings(t, beech)
 	current.Projects = []config.Project{{Directory: dir, Hooks: config.HooksOn}}
+	current.OwnServers = map[string]jsontext.Value{"almanac": jsontext.Value(`{"command":"true"}`)}
+	current.Rules[0].Items = []string{"server/almanac"}
 	data, err := json.Marshal(current)
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +120,11 @@ func TestShowProjectHooks(t *testing.T) {
 	want := []shownGap{{codex.ID(), "no hook entry"}}
 	if on[0].State != hookOn || !slices.Equal(on[0].NotEnforced, want) {
 		t.Errorf("%+v", on[0])
+	}
+	// Claude Code does not run a hook around a tool of Beech, and the other hook gets no such line.
+	unseen := shownGap{claude.ID(), "Claude Code does not see the tools of Beech by this name"}
+	if on[1].State != hookOn || !slices.Contains(on[1].NotEnforced, unseen) {
+		t.Errorf("%+v", on[1])
 	}
 
 	// Nothing is approved, and Claude Code does not ask about that.
@@ -131,6 +139,23 @@ func TestShowProjectHooks(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 
+	// A change after an approval is reported, although Claude Code runs the hook.
+	if err := os.Remove(filepath.Join(dir, ".claude", "settings.local.json")); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := inTerminal(t, "yes\n", "project", "approve", dir); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	if got := shownIn(t, dir).ProjectHooks[0]; got.State != hookOn {
+		t.Errorf("approved: %+v", got)
+	}
+	file := filepath.Join(dir, ".claude", "settings.json")
+	changed := strings.Replace(testrepo.Read(t, file), `"command":"true"`, `"command":"exit 0"`, 1)
+	testrepo.Write(t, dir, map[string]string{".claude/settings.json": changed})
+	if got := shownIn(t, dir).ProjectHooks[0]; got.Command != "exit 0" || !strings.HasPrefix(got.State, "not approved") {
+		t.Errorf("changed: %+v", got)
+	}
+
 	// What a program put in the way in the Claude-shaped folder is reported.
 	if output, err := plain(t, "", "run", "--project", dir, "shed@garden", "--", "sh", "-c",
 		`rm "$CLAUDE_CONFIG_DIR/settings.json" && echo '[]' >"$CLAUDE_CONFIG_DIR/settings.json"`); err != nil {
@@ -138,5 +163,58 @@ func TestShowProjectHooks(t *testing.T) {
 	}
 	if got := strings.Join(shownIn(t, dir).Problems, "\n"); !strings.Contains(got, "is not a JSON object") {
 		t.Errorf("%s", got)
+	}
+}
+
+// The local file of the main checkout does not reach a worktree, so its hooks are no guard there.
+func TestShowTheLocalHookOfTheMainCheckout(t *testing.T) {
+	isolate(t)
+	dir := testrepo.Dir(t)
+	declared := `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"true"}]}]}}`
+	testrepo.Write(t, dir, map[string]string{".claude/settings.json": declared})
+	testrepo.Commit(t, dir)
+	testrepo.Write(t, dir, map[string]string{".claude/settings.local.json": strings.Replace(declared, "true", "false", 1)})
+	tree := filepath.Join(testrepo.Dir(t), "tree")
+	testrepo.Git(t, dir, "", "worktree", "add", "-q", tree)
+
+	unenforced := func(where string) []string {
+		var result []string
+		for _, hook := range shownIn(t, where).ProjectHooks {
+			if strings.HasPrefix(hook.State, "not enforced here") {
+				result = append(result, hook.Command)
+			}
+		}
+		return result
+	}
+	if got := unenforced(tree); !slices.Equal(got, []string{"false"}) {
+		t.Errorf("the worktree: %q", got)
+	}
+	if got := unenforced(dir); got != nil {
+		t.Errorf("the main checkout: %q", got)
+	}
+}
+
+// Only a plugin that Claude Code and Beech both load is there twice.
+func TestShowAPluginThatIsThereTwice(t *testing.T) {
+	_, dir, claude, _ := shownMarket(t)
+	installed := func(name string) string {
+		return `"` + name + `":[{"scope":"user","installPath":"` + claude.Directory + `","version":"1"}]`
+	}
+	testrepo.Write(t, claude.Directory, map[string]string{
+		"plugins/installed_plugins.json": `{"version":2,"plugins":{` + installed("bed@garden") + `,` +
+			installed("other@shed") + `}}`,
+	})
+	testrepo.Write(t, dir, map[string]string{
+		".claude/settings.json": `{"enabledPlugins":{"bed@garden":true,"other@shed":true}}`,
+	})
+	var twice []string
+	for _, problem := range shownIn(t, dir).Problems {
+		if strings.Contains(problem, "there twice") {
+			twice = append(twice, problem)
+		}
+	}
+	// "other" is only in Claude Code, and "shed" only in Beech.
+	if len(twice) != 1 || !strings.Contains(twice[0], "bed@garden") {
+		t.Errorf("%q", twice)
 	}
 }

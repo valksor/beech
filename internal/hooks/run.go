@@ -176,8 +176,12 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 	path := value(command.Env, "PATH")
 	for _, need := range h.needs {
 		for _, program := range need.Programs {
-			if _, err := launch.Find(program, path); err != nil {
+			found, err := launch.Find(program, path)
+			if err != nil {
 				return answer{}, "", fmt.Errorf("the program %q is not on its PATH", program)
+			}
+			if err := tooOld(r.project.Home, program, found); err != nil {
+				return answer{}, "", err
 			}
 		}
 	}

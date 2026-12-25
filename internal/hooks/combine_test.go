@@ -1,10 +1,15 @@
 package hooks
 
 import (
+	"context"
+	"encoding/json/v2"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/scope"
 )
 
 func TestCombination(t *testing.T) {
@@ -183,6 +188,40 @@ func TestAsyncHookAndTotalLimit(t *testing.T) {
 	w.settle()
 	if w.count("later") != 1 {
 		t.Errorf("the async hook ran %d times", w.count("later"))
+	}
+}
+
+// A required hook that is still running at the total limit is a deny, and Beech answers before the client gives up.
+func TestRequiredHookAtTheTotalLimit(t *testing.T) {
+	for _, client := range []string{ClaudeCode, Codex} {
+		for _, event := range Events(client) {
+			if limit := Limits(client, event); limit.Total <= 0 || limit.Total >= limit.Entry {
+				t.Errorf("%s %s: Beech has %v of the %v of the client", client, event, limit.Total, limit.Entry)
+			}
+		}
+	}
+	w := newWorld(t, map[string]plugin{"a": pre(t, "slow")})
+	rule := w.rule("a")
+	rule.Required = []config.Required{required(key("a") + "/hook/slow.sh")}
+	w.rules(rule)
+	w.does("slow", "sleep 30")
+	input, err := json.Marshal(w.event("PreToolUse", bash("ls")), json.Deterministic(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The limit of the client is minutes long, so the test gives the run a shorter one.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	out, err := Run(ctx, Request{
+		Client: ClaudeCode, Input: input, Env: w.env, Clean: func(text string) string { return text },
+		Caller: catalog.Caller{Dir: w.dir, Role: scope.DefaultRole},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(out); !strings.Contains(got, `"permissionDecision":"deny"`) ||
+		!strings.Contains(got, "the time limit of all hooks was reached") {
+		t.Errorf("%q", got)
 	}
 }
 

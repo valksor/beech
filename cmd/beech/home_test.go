@@ -9,6 +9,7 @@ import (
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/connect"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -116,5 +117,46 @@ func TestConnectAndShowTheWrapper(t *testing.T) {
 	output, err = inTerminal(t, "yes\n", "disconnect", "claude-code", "--profile", claude)
 	if err != nil || !strings.Contains(output, "remove it from "+filepath.Join(claude, "settings.json")) {
 		t.Errorf("%v: %s", err, output)
+	}
+}
+
+// The sandbox has its own home: no mirrored one is made, and a linked item of the real home needs a grant.
+func TestNoMirroredHomeInTheSandbox(t *testing.T) {
+	if err := sandbox.Available(); err != nil {
+		t.Skip(err)
+	}
+	beech, home := isolate(t)
+	dir := testrepo.Dir(t)
+	testrepo.Write(t, home, map[string]string{".claude/locks/one": "planted"})
+	install(t, testrepo.Example(t))
+	item := filepath.Join(home, ".claude", "locks", "one")
+	rule := config.Rule{
+		Name: "beds", Directory: dir, Packages: []string{"seeds@garden"}, Sandbox: []string{"seeds@garden"},
+		Home: map[string]config.Mirror{"seeds@garden": {Link: []string{"locks"}}},
+	}
+	for name, test := range map[string]struct {
+		grants map[string]config.Grant
+		want   string
+	}{
+		"no grant": {},
+		"granted": {
+			grants: map[string]config.Grant{"seeds@garden": {
+				Source: sourceOf(t, "garden").Address, Read: []string{filepath.Dir(item)},
+			}},
+			want: "planted",
+		},
+	} {
+		writeConfig(t, beech, config.Config{
+			Version: 1, SecretStore: "file", Rules: []config.Rule{rule}, Grants: test.grants,
+		})
+		stdout, stderr, err := beechIn(t, dir, "run", "seeds", "--", "cat", item)
+		if stdout != test.want || (err == nil) != (test.want != "") ||
+			!strings.Contains(stderr, "there is no mirrored home for package seeds@garden") {
+			t.Errorf("%s: %v: %q %q", name, err, stdout, stderr)
+		}
+		stdout, stderr, err = beechIn(t, dir, "run", "seeds", "--", "printenv", "HOME")
+		if err != nil || strings.HasPrefix(stdout, filepath.Join(beech, "homes")) || strings.TrimSpace(stdout) == home {
+			t.Errorf("%s: HOME is %q: %v: %s", name, stdout, err, stderr)
+		}
 	}
 }

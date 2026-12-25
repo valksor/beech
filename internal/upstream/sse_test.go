@@ -70,7 +70,16 @@ func growing(server *mcp.Server) {
 }
 
 func TestSSECalls(t *testing.T) {
-	garden := events(t, nil, growing)
+	started, ended := make(chan struct{}), make(chan struct{})
+	garden := events(t, nil, growing, func(server *mcp.Server) {
+		server.AddTool(&mcp.Tool{Name: "hold", InputSchema: map[string]any{"type": "object"}},
+			func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				close(started)
+				<-ctx.Done()
+				close(ended)
+				return nil, ctx.Err()
+			})
+	})
 	view := shed(t, declarations{"almanac": sseRemote(garden.URL+"/sse", map[string]any{
 		"headers": map[string]any{"Authorization": "Bearer ${TOKEN}", "X-Garden": "beds"},
 	})}, nil)
@@ -113,10 +122,16 @@ func TestSSECalls(t *testing.T) {
 		t.Fatalf("%v %v %+v", err, waiting, result)
 	}
 
-	cancelled := session.Start(Request{Tool: "slow"}, nil)
+	cancelled := session.Start(Request{Tool: "hold"}, nil)
+	<-started
 	cancelled.Cancel()
 	if _, _, err := cancelled.Next(context.Background()); err == nil {
 		t.Error("a cancelled call has a result")
+	}
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		t.Error("the server did not get the cancel")
 	}
 	if got := call(t, session, "report"); got == "" {
 		t.Error("the session does not work after a cancel")

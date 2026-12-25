@@ -109,6 +109,25 @@ func TestAProjectHookSeesThePackages(t *testing.T) {
 	}
 }
 
+func TestAPromptGuardFollowsThePackage(t *testing.T) {
+	w := newWorld(t, map[string]plugin{"seeds": versioned("1.0.0")})
+	testrepo.Write(t, w.dir, map[string]string{".claude/guard.sh": installedGuard})
+	w.declare(w.dir, "settings.json", map[string]any{"hooks": map[string]any{"UserPromptSubmit": []any{map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": `sh "$CLAUDE_PROJECT_DIR/.claude/guard.sh"`}},
+	}}}})
+	for i, on := range []bool{true, false, true} {
+		var rules []config.Rule
+		if on {
+			rules = []config.Rule{w.rule("seeds")}
+		}
+		w.switched(config.HooksOn, nil, rules...)
+		got := w.ask(options{client: Codex}, w.event("UserPromptSubmit", map[string]any{"prompt": "dig"}))
+		if (got.Decision == "block") == on {
+			t.Errorf("prompt %d, package on %v: %q", i, on, got.raw)
+		}
+	}
+}
+
 // update approves the next commit of the source with the files.
 func (w *world) update(files map[string]string, activate bool) {
 	w.t.Helper()
@@ -182,7 +201,7 @@ func TestTheRegistryListsWhatIsOn(t *testing.T) {
 	w := newWorld(t, map[string]plugin{
 		"whole": skill("whole", "needed"), "needed": skill("needed"), "single": skill("single", "under"),
 		"under": skill("under"), "off": skill("off"), "lonely": skill("lonely", "nowhere"),
-		"after": skill("after", "off"), "unnamed": skill("unnamed"),
+		"after": skill("after", "off"), "unnamed": skill("unnamed"), "everywhere": skill("everywhere"),
 		// Its own files are broken.
 		"torn": {".claude-plugin/plugin.json": "{", "skills/torn/SKILL.md": "Text.\n"},
 	})
@@ -195,7 +214,9 @@ cp "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json" "$HOME/markets"`,
 	rule.Items = []string{key("single") + "/skill/single"}
 	rule.Off = []string{key("off")}
 	w.configure(config.Config{
-		Rules: []config.Rule{rule}, Roles: map[string]config.Role{"narrow": {}},
+		// A global rule and the rule of the directory add up.
+		Rules:    []config.Rule{rule, {Name: "all", Global: true, Packages: []string{key("everywhere")}}},
+		Roles:    map[string]config.Role{"narrow": {}},
 		Projects: []config.Project{{Directory: w.dir, Hooks: config.HooksOn}},
 	})
 	listed := func(role string) []string {
@@ -218,7 +239,7 @@ cp "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json" "$HOME/markets"`,
 		}
 		return slices.Sorted(maps.Keys(found.Plugins))
 	}
-	want := []string{key("needed"), key("single"), key("under"), key("whole")}
+	want := []string{key("everywhere"), key("needed"), key("single"), key("under"), key("whole")}
 	for _, role := range []string{"", "narrow"} {
 		if got := listed(role); !slices.Equal(got, want) {
 			t.Errorf("role %q: %v", role, got)

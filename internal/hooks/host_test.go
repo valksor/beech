@@ -11,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/session"
 	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/testrepo"
 )
 
 // stored makes a session of the project of the world, and returns its handle and folder.
@@ -150,6 +152,7 @@ func TestEachEventOfAHost(t *testing.T) {
 			want: HostAnswer{Decision: noResult, Context: "dry"}},
 		"start": {event: "SessionStart", does: "echo dry", members: map[string]any{"source": "startup"},
 			want: HostAnswer{Decision: noResult, Context: "dry"}},
+		"silent stop":   {event: "Stop", want: HostAnswer{Decision: noResult}},
 		"stop":          {event: "Stop", does: block, want: HostAnswer{Decision: noResult, Reason: "no", Continue: true}},
 		"stop of all":   {event: "Stop", does: stop, want: HostAnswer{Decision: noResult, EndTurn: true, Message: "enough"}},
 		"subagent stop": {event: "SubagentStop", does: block, want: HostAnswer{Decision: noResult, Reason: "no", Continue: true}},
@@ -304,6 +307,48 @@ func TestSessionIDOfTheHost(t *testing.T) {
 	w.end(handle)
 	if got := seen(handle); got != nil {
 		t.Errorf("an ended handle: %v", got)
+	}
+}
+
+// A handle that does not work takes no guard away: a required hook still denies, and still only when it says so.
+func TestRequiredHookWithAHandleThatDoesNotWork(t *testing.T) {
+	w := newWorld(t, map[string]plugin{"beds": pre(t, "guard")})
+	rule := w.rule("beds")
+	rule.Required = []config.Required{required(key("beds") + "/hook/guard.sh")}
+	w.rules(rule)
+	ended, _ := w.stored(session.Session{ID: "spring"})
+	w.end(ended)
+	// As one that is copied into the settings of another project.
+	home, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, _, _, err := session.New(home, session.Session{Directory: testrepo.Dir(t), ID: "autumn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := json.Marshal(w.event("PreToolUse", bash("ls")), json.Deterministic(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, handle := range map[string]string{
+		"ended": ended, "unknown": "bs_unknown", "empty": "", "of another directory": elsewhere,
+	} {
+		for do, want := range map[string]string{says(deny, "frost"): deny, "": ""} {
+			w.does("guard", do)
+			caller := session.Bind(catalog.Caller{Dir: w.dir, Role: scope.DefaultRole}, nil, &handle)
+			out, err := Run(t.Context(), Request{
+				Client: ClaudeCode, Caller: caller, Env: w.env, Input: input,
+				Clean: func(text string) string { return text },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			denied := strings.Contains(string(out), `"permissionDecision":"deny"`)
+			if denied != (want == deny) || w.count("guard") != 1 {
+				t.Errorf("%s: denied %v after %d runs: %q", name, denied, w.count("guard"), out)
+			}
+		}
 	}
 }
 

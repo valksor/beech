@@ -15,9 +15,9 @@ import (
 )
 
 // Each way that Beech starts a program for a session that requires the sandbox is confined, also without a rule, and
-// none starts when the grant is above what the host accepts. The same session without the option reads the key.
+// none starts when the grant is above what the host accepts. The same session without the option reaches all.
 func TestSessionThatRequiresTheSandbox(t *testing.T) {
-	beech, dir := attempting(t)
+	beech, dir, all := attempting(t)
 	data := filepath.Join(beech, "data", "garden", "seeds")
 	own := filepath.Join(beech, "servers", "shed", "own")
 	source := sourceOf(t, "garden").Address
@@ -70,13 +70,13 @@ func TestSessionThatRequiresTheSandbox(t *testing.T) {
 		name    string
 		session sessions.Session
 		grant   *config.Grant
-		// want is what each program says, or empty when it does not start.
+		// want is what each program of the package reaches, or empty when it does not start.
 		want string
 	}{
-		{name: "without the option", want: "open"},
-		{name: "required", session: sessions.Session{Sandbox: sessions.Required}, want: "closed"},
+		{name: "without the option", want: all},
+		{name: "required", session: sessions.Session{Sandbox: sessions.Required}, want: " nothing"},
 		{name: "above the maximum", session: sessions.Session{Sandbox: sessions.Required}, grant: &config.Grant{Git: true}},
-		{name: "within the maximum", want: "closed", grant: &config.Grant{Git: true},
+		{name: "within the maximum", want: " git", grant: &config.Grant{Git: true},
 			session: sessions.Session{Sandbox: sessions.Required, MaxGrants: config.Grant{Git: true}}},
 	} {
 		settings.Grants = nil
@@ -90,9 +90,12 @@ func TestSessionThatRequiresTheSandbox(t *testing.T) {
 		t.Setenv(sessions.Env, handle)
 		for _, way := range ways {
 			want := test.want
-			// A grant is that of a package, so it does not stop the server of a person.
-			if way.files[0] == own && want == "" {
+			// The server of a person only tries the key, and the grant of a package does not reach it.
+			if way.files[0] == own {
 				want = "closed"
+				if test.session.Sandbox != sessions.Required {
+					want = "open"
+				}
 			}
 			for _, file := range way.files {
 				if err := os.RemoveAll(file); err != nil {
