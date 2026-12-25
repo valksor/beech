@@ -9,9 +9,13 @@ Beech can show a page in your browser. There you can read what a change does, an
 
 The browser gets a link that works once, for one minute. Beech listens only on `127.0.0.1`, on a port that changes.
 
-## What you can change
+## What you see
 
-The server behind the page can do these changes:
+The page has four views: Sources, Packages, Rules and projects, and Roles. What waits for your answer is at the top of each one.
+
+In each view you can give a directory and a role. The page then shows what an agent gets there, why it does not get the rest, which hooks run, and what a client profile does not enforce.
+
+## What you can change
 
 - sources: add, update, follow, roll back and remove
 - rules, roles, projects and grants
@@ -20,9 +24,11 @@ The server behind the page can do these changes:
 - secrets: set, test and remove
 - logins: start and end
 
-The page itself is still plain. It shows your setup as text, and has one button, "Close Beech". The forms for the changes come later. Until then, use the commands.
+Each change first shows what it does. Then one button with the name of the change approves it. For a marketplace, the page shows what the change newly lets run or reach, and the full difference of the files. If something changed since you looked, Beech refuses the change.
 
-Before each change the page gets the same text that the command shows. If something changed since then, Beech refuses the change.
+The page does not choose packages of a source that you added already. Use `beech source choose` for that.
+
+A change of a rule, a role, a project or a grant keeps its name. For an entry with a value that the page cannot keep, such as a value with a line break, the page has no change form and says what to use.
 
 ## Who can approve
 

@@ -42,6 +42,8 @@ const (
 
 // Preview is all that a person sees of a change before the yes.
 type Preview struct {
+	// Access is what a change of a marketplace newly lets run or reach. The page shows it first.
+	Access Lines `json:"access,omitzero"`
 	// Diff is the whole difference of the files of a marketplace.
 	Diff  Lines `json:"diff,omitzero"`
 	Lines Lines `json:"lines"`

@@ -60,8 +60,12 @@ func (m Manager) added(ctx context.Context, candidate *store.Candidate, unchosen
 	if tooMany {
 		question = "Type yes to add the marketplace without them: "
 	}
+	access, err := accessLines(m.Home, addedSnapshot(name), candidate.Snapshot)
+	if err != nil {
+		return nil, err
+	}
 	return &Change{
-		Preview: Preview{Lines: lines, Question: question},
+		Preview: Preview{Access: access, Lines: lines, Question: question},
 		basis:   []string{candidate.Snapshot.ID, candidate.Snapshot.Digest},
 		apply: func(ctx context.Context, _ Answer) (Report, error) {
 			var done Report
@@ -128,9 +132,15 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 		return nil, err
 	}
 	PrintWaiting(&lines, before)
+	access, err := accessLines(m.Home, old, candidate.Snapshot)
+	if err != nil {
+		return nil, err
+	}
 	return &Change{
-		Preview: Preview{Diff: diff, Lines: lines, Question: "Type yes to approve and activate this snapshot: "},
-		basis:   basis,
+		Preview: Preview{
+			Access: access, Diff: diff, Lines: lines, Question: "Type yes to approve and activate this snapshot: ",
+		},
+		basis: basis,
 		apply: func(ctx context.Context, _ Answer) (Report, error) {
 			var done Report
 			if err := m.Home.Activate(ctx, candidate); err != nil {
@@ -166,8 +176,12 @@ func (m Manager) RollbackSource(ctx context.Context, name string) (*Change, erro
 			line(&lines, "")
 			line(&lines, "The marketplace is followed. A yes also pauses that, until \"beech source follow %s\".", name)
 		}
+		access, err := accessLines(m.Home, active, previous)
+		if err != nil {
+			return nil, err
+		}
 		return &Change{
-			Preview: Preview{Lines: lines, Question: "Type yes to go back to the previous snapshot: "},
+			Preview: Preview{Access: access, Lines: lines, Question: "Type yes to go back to the previous snapshot: "},
 			basis:   []string{sourceBasis(source)},
 			apply: func(ctx context.Context, _ Answer) (Report, error) {
 				var done Report

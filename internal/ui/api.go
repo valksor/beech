@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
 	"path/filepath"
 )
 
@@ -14,9 +15,7 @@ type opened struct{ Token, Page, Target string }
 func (s *Server) newRoutes() *http.ServeMux {
 	routes := http.NewServeMux()
 	routes.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { s.show(w, opened{}) })
-	routes.HandleFunc("GET /app.js", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, assets, "assets/app.js")
-	})
+	routes.HandleFunc("GET /{file}", serveAsset)
 	routes.HandleFunc("GET /open", s.openLink)
 	s.api(routes, "GET /api/state", s.state)
 	s.api(routes, "GET /api/directory", s.directory)
@@ -25,6 +24,16 @@ func (s *Server) newRoutes() *http.ServeMux {
 	s.api(routes, "POST /api/check", s.check)
 	s.api(routes, "POST /api/close", s.close)
 	return routes
+}
+
+// serveAsset gives a script or a style sheet of the page. index.html is a template, and is not one of them.
+func serveAsset(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("file")
+	if kind := path.Ext(name); kind != ".js" && kind != ".css" {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFileFS(w, r, assets, "assets/"+name)
 }
 
 func (s *Server) show(w http.ResponseWriter, data opened) {
