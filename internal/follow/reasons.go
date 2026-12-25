@@ -48,6 +48,7 @@ func Reasons(old, next store.Snapshot, settings config.Config, unread error) []s
 			}
 		}
 	}
+	movedMarkReasons(old.Marketplace, next.Marketplace, add)
 	if unread != nil {
 		add("config.json cannot be read, so the rules and roles are not known: %v", unread)
 		return reasons
@@ -269,18 +270,41 @@ func bundleReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
 	}
 }
 
+// marked is true for a name that only a person can run.
+func marked(p pkgformat.Package) map[[2]string]bool {
+	result := map[[2]string]bool{}
+	for _, item := range p.Items {
+		key := [2]string{item.Kind, item.Name}
+		only, seen := result[key]
+		result[key] = item.PersonOnly && (!seen || only)
+	}
+	return result
+}
+
+// movedMarkReasons looks for an item that only a person could run, and that another package of the source has now
+// without the mark.
+func movedMarkReasons(old, next pkgformat.Marketplace, add func(string, ...any)) {
+	before, after := byName(old), byName(next)
+	for _, was := range old.Packages {
+		left := marked(after[was.Name])
+		for _, item := range was.Items {
+			key := [2]string{item.Kind, item.Name}
+			if _, stays := left[key]; stays || !item.PersonOnly {
+				continue
+			}
+			for _, other := range next.Packages {
+				only, has := marked(other)[key]
+				if _, had := marked(before[other.Name])[key]; has && !only && !had && other.Name != was.Name {
+					add("the %s %s:%s that only a person can run is gone, and %s has a new one of that name without the mark",
+						item.Kind, was.Name, item.Name, other.Name)
+				}
+			}
+		}
+	}
+}
+
 // markReasons looks for what an agent could start now and only a person could before.
 func markReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
-	// marked is true for a name that only a person can run.
-	marked := func(p pkgformat.Package) map[[2]string]bool {
-		result := map[[2]string]bool{}
-		for _, item := range p.Items {
-			key := [2]string{item.Kind, item.Name}
-			only, seen := result[key]
-			result[key] = item.PersonOnly && (!seen || only)
-		}
-		return result
-	}
 	before, after := marked(was), marked(pkg)
 	var added []string
 	for _, item := range pkg.Items {

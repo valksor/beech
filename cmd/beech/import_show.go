@@ -34,6 +34,21 @@ func (in *imported) show(ctx context.Context, out io.Writer) error {
 			line(out, "The marketplace %s is no longer followed.", name)
 		}
 	}
+	if err := in.showChanges(out); err != nil {
+		return err
+	}
+	in.showRequired(out)
+	if len(in.left) > 0 {
+		line(out, "")
+	}
+	for _, text := range in.left {
+		line(out, "%s", text)
+	}
+	return nil
+}
+
+// showChanges shows each entry of the file that changes what is here, with what it does.
+func (in *imported) showChanges(out io.Writer) error {
 	view := installedView()
 	for _, entry := range in.changes {
 		line(out, "")
@@ -45,16 +60,13 @@ func (in *imported) show(ctx context.Context, out io.Writer) error {
 		if err := printSides(out, entry.Here, entry.File); err != nil {
 			return err
 		}
-		for _, note := range in.notes(view, entry) {
+		notes, err := in.notes(view, entry)
+		if err != nil {
+			return err
+		}
+		for _, note := range notes {
 			line(out, "  %s", note)
 		}
-	}
-	in.showRequired(out)
-	if len(in.left) > 0 {
-		line(out, "")
-	}
-	for _, text := range in.left {
-		line(out, "%s", text)
 	}
 	return nil
 }
@@ -82,7 +94,34 @@ func (in *imported) showSource(ctx context.Context, out io.Writer, candidate *st
 }
 
 // notes say what an entry does, in the words of the command that makes such a change.
-func (in *imported) notes(view catalog.View, entry transfer.Entry) []string {
+func (in *imported) notes(view catalog.View, entry transfer.Entry) ([]string, error) {
+	if entry.Kind == transfer.KindServer {
+		return in.serverChange(view, entry.Name)
+	}
+	return in.otherNotes(view, entry), nil
+}
+
+// serverChange says what a server starts or contacts, and what it gets of what is stored here.
+func (in *imported) serverChange(view catalog.View, name string) ([]string, error) {
+	definition, err := servers.ReadOwn(catalog.OwnComponent(name, in.next.OwnServers[name]))
+	if err != nil {
+		return nil, err
+	}
+	notes := runs(in.home, name, definition)
+	ref := store.OwnRef(name)
+	if marks, ok := in.settings.Servers[ref]; ok {
+		if _, kept := in.next.Servers[ref]; !kept {
+			notes = append(notes, "Its approved read-only marks go: "+named(marks.ReadOnly))
+		}
+	}
+	values, err := valueNotes(in.home, view, name, definition)
+	if err != nil {
+		return nil, err
+	}
+	return append(notes, values...), nil
+}
+
+func (in *imported) otherNotes(view catalog.View, entry transfer.Entry) []string {
 	switch entry.Kind {
 	case transfer.KindRule:
 		return in.ruleChange(view, entry.Name)
@@ -96,19 +135,6 @@ func (in *imported) notes(view catalog.View, entry transfer.Entry) []string {
 		}
 	case transfer.KindProject:
 		return in.projectChange(entry)
-	case transfer.KindServer:
-		definition, err := servers.ReadOwn(catalog.OwnComponent(entry.Name, in.next.OwnServers[entry.Name]))
-		if err != nil {
-			return []string{err.Error()}
-		}
-		notes := runs(in.home, entry.Name, definition)
-		ref := store.OwnRef(entry.Name)
-		if marks, ok := in.settings.Servers[ref]; ok {
-			if _, kept := in.next.Servers[ref]; !kept {
-				notes = append(notes, "Its approved read-only marks go: "+named(marks.ReadOnly))
-			}
-		}
-		return notes
 	case transfer.KindProgram:
 		declared := in.next.Programs[entry.Name]
 		return programNotes(declared.Command, declared.Arguments)
@@ -141,6 +167,7 @@ func (in *imported) ruleChange(view catalog.View, name string) []string {
 	differ("No longer turned off", old.Off, next.Off)
 	differ("Removes the required hook", old.RequiredHooks(), next.RequiredHooks())
 	differ("No longer in the sandbox", old.Sandbox, next.Sandbox)
+	notes = append(notes, requiredChanges(old, next)...)
 	return append(notes, ruleNotes(view, next)...)
 }
 
@@ -155,6 +182,9 @@ func (in *imported) projectChange(entry transfer.Entry) []string {
 		notes = append(notes, "The file approves these hooks:")
 		for _, hook := range pinned.Hooks {
 			notes = append(notes, "  "+projecthooks.Text(hook))
+		}
+		if len(pinned.Hooks) == 0 {
+			notes = append(notes, "  none")
 		}
 	}
 	return notes

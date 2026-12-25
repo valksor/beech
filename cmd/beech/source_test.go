@@ -127,6 +127,7 @@ type talk struct {
 	shown   screen
 	copied  chan struct{}
 	ended   chan error
+	process *os.Process
 	read    int
 	over    bool
 	failure error
@@ -140,7 +141,7 @@ func startTalk(t *testing.T, args ...string) *talk {
 	if err := run.Start(); err != nil {
 		t.Fatal(err)
 	}
-	c := &talk{t: t, master: master, copied: make(chan struct{}), ended: make(chan error, 1)}
+	c := &talk{t: t, master: master, copied: make(chan struct{}), ended: make(chan error, 1), process: run.Process}
 	go func() {
 		defer close(c.copied)
 		if !c.shown.copy(master) {

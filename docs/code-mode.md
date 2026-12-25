@@ -38,7 +38,9 @@ depend on each other can run at the same time with `Promise.all`.
 | `sleep(ms)` | waits |
 
 A call that fails throws an error with the message that the tool would give. `await` each call: the program ends when
-its function returns, and Beech then stops the calls that still run.
+its function returns. Beech then waits, inside the time limit, for the calls that already run, so their hooks after the
+call run, and does not start the others. When the time limit ends or the client cancels, Beech stops the calls, and
+their hooks after the call do not run.
 
 The program has the JavaScript language and these functions, and nothing else. There is no `require`, `import`,
 `fetch`, `process`, timer, file or network.

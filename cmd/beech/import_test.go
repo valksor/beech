@@ -150,6 +150,15 @@ func second(t *testing.T) (c computer, beds, notes string) {
 	return c, beds, notes
 }
 
+// pathsOfTheSecond turns the paths of the first computer into those of the second one.
+func pathsOfTheSecond(t *testing.T, a garden, b computer, beds, notes string) *strings.Replacer {
+	t.Helper()
+	return strings.NewReplacer(
+		resolved(t, a.beds), resolved(t, beds), resolved(t, a.notes), resolved(t, notes), a.beds, beds, a.notes, notes,
+		a.beech, b.beech, resolved(t, a.beech), resolved(t, b.beech),
+	)
+}
+
 func resolved(t *testing.T, path string) string {
 	t.Helper()
 	result, err := filepath.EvalSymlinks(path)
@@ -197,10 +206,7 @@ func TestImportGivesTheSameCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, shownB)
 	}
-	want := strings.NewReplacer(
-		resolved(t, a.beds), resolved(t, beds), resolved(t, a.notes), resolved(t, notesB), a.beds, beds, a.notes, notesB,
-		a.beech, b.beech, resolved(t, a.beech), resolved(t, b.beech),
-	).Replace(shownA)
+	want := pathsOfTheSecond(t, a, b, beds, notesB).Replace(shownA)
 	if shownB != want {
 		t.Errorf("another catalog:\n%s\nwant:\n%s", shownB, want)
 	}
@@ -252,7 +258,9 @@ func TestExportHasNoSecret(t *testing.T) {
 		own("feed", `{"command":"feed-mcp","env":{"FEED_TOKEN":"planted-env-value","HOME":"planted-home-value"},`+
 			`"args":["--api-key","planted-arg-value","--token=planted-flag-value","ghp_plantedplantedplanted123456",`+
 			`"-H","Authorization: Bearer planted-header-arg","--db","postgres://me:planted-password@db.example.invalid/x",`+
-			`"--password","planted-word","${NAME:-planted-defaultplanted123456}"]}`)
+			`"--password","planted-word","${NAME:-planted-defaultplanted123456}",`+
+			`"--header=Authorization: Bearer planted-after-flag","--env=API_KEY=planted-assigned",`+
+			`"Server=db;Password=planted-in-parts","-u","me:planted-user"]}`)
 		own("web", `{"type":"http","url":"https://web.example.invalid/mcp?key=planted-query-value",`+
 			`"headers":{"Authorization":"Bearer planted-header-value","X-Garden":"planted-plain-header"},`+
 			`"oauth":{"clientId":"garden","client_secret":"planted-client-secret"},"note":"planted-unread"}`)
@@ -398,6 +406,42 @@ func TestImportNamesEachChangeByHand(t *testing.T) {
 		step{pathQuestion, beds}, step{pathQuestion, notes}, keep, keep, keep, keep, step{lastQuestion, "no"})
 	contains(t, output, "here, and the file does not: it stays.")
 	lacks(t, output, "is followed", "Wider than here", "Turns off")
+}
+
+func TestImportSaysInWordsWhatChangesForARequiredHook(t *testing.T) {
+	a := newGarden(t)
+	yes(t, "rule", "set", "garden", "--dir", a.beds, "--package", "seeds@garden", "--required", frostHook,
+		"--required-program", frostHook+"=sh", "--required-explicit", frostHook, "--sandbox", "seeds@garden")
+	file, _ := exports(t)
+	b, beds, notes := second(t)
+	other := folder(t, filepath.Join(b.home, "other"))
+	imports(t, saved(t, file), step{pathQuestion, beds}, step{pathQuestion, notes}, step{lastQuestion, "yes"})
+
+	shown := func(change func(*config.Rule), first ...step) string {
+		changed := edited(t, file, func(f *transfer.File) { change(&f.Rules[0].Rule) })
+		steps := append(first, step{pathQuestion, beds}, step{pathQuestion, notes}, step{whichOne, "file"},
+			step{lastQuestion, "no"})
+		output, err := converse(t, []string{"import", changed}, steps...)
+		if err == nil || !strings.Contains(output, "not approved") {
+			t.Fatalf("%v: %s", err, output)
+		}
+		return output
+	}
+	output := shown(func(r *config.Rule) {
+		r.Directory = "~/elsewhere"
+		r.Required[0].Events = []config.HookEvent{{Event: "PreToolUse", Matcher: "Write"}}
+		r.Required[0].Programs, r.Required[0].Answer = nil, ""
+	}, step{pathQuestion, other})
+	required := "The required hook " + frostHook + " now has "
+	contains(t, output,
+		"The required hooks of this rule now guard ~/other, and not ~/work/beds.",
+		required+"the events PreToolUse Write, and not PreToolUse Bash.",
+		required+"the needed programs none, and not sh.",
+		required+"the answer none, and not explicit.")
+
+	// A change of something else of the rule says nothing of the required hook.
+	output = shown(func(r *config.Rule) { r.Sandbox = []string{"*"} })
+	lacks(t, output, "now guard", "now has")
 }
 
 func TestImportConflicts(t *testing.T) {

@@ -23,6 +23,7 @@ var (
 	knownToken = regexp.MustCompile(
 		`(sk-|sk_live_|sk_test_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|eyJ)[A-Za-z0-9_.-]{8,}`)
 	longRun     = regexp.MustCompile(`^[A-Za-z0-9_+=-]{20,}$`)
+	number      = regexp.MustCompile(`^[0-9]+$`)
 	headerValue = regexp.MustCompile(`^([A-Za-z0-9-]+):\s*(.*)$`)
 	badInName   = regexp.MustCompile(`[^A-Za-z0-9_]+`)
 )
@@ -136,37 +137,95 @@ func (s *secretsOf) address(address, what string) string {
 func (s *secretsOf) args(args []string, what string) {
 	flag := ""
 	for i, arg := range args {
-		at := fmt.Sprintf("%s argument %d", what, i+1)
 		before := flag
 		flag = ""
 		if strings.HasPrefix(arg, "-") {
 			flag = arg
 		}
-		arg = s.defaults(arg, at)
-		args[i] = arg
-		name, value, assigned := strings.Cut(arg, "=")
-		header := headerValue.FindStringSubmatch(arg)
-		switch {
-		case before == "-H" || before == "--header" || header != nil && secretName.MatchString(header[1]):
-			if header != nil && literal(header[2]) {
-				args[i] = header[1] + ": " + authScheme.FindString(header[2]) +
-					s.reference(strings.ToUpper(header[1]), at)
-			}
-		case strings.Contains(arg, "://"):
-			// A part of such an address would not be a value that a person knows, so all of it goes.
-			probe := &secretsOf{}
-			if probe.address(arg, at); len(probe.replaced) > 0 {
-				args[i] = s.reference("URL", at)
-			}
-		case assigned && secretName.MatchString(strings.TrimLeft(name, "-")) && literal(value):
-			args[i] = name + "=" + s.reference(strings.ToUpper(strings.TrimLeft(name, "-")), at)
-		case strings.HasPrefix(before, "-") && !strings.Contains(before, "=") && !strings.HasPrefix(arg, "-") &&
-			secretName.MatchString(strings.TrimLeft(before, "-")) && literal(arg):
-			args[i] = s.reference(strings.ToUpper(strings.TrimLeft(before, "-")), at)
-		case looksToken(arg) || assigned && looksToken(value) || authScheme.MatchString(arg) && literal(arg):
-			args[i] = s.reference("ARG", at)
+		at := fmt.Sprintf("%s argument %d", what, i+1)
+		args[i] = s.argument(s.defaults(arg, at), before, at)
+	}
+}
+
+// argument is one argument without its secret. before is the flag in front of it, or "".
+func (s *secretsOf) argument(arg, before, at string) string {
+	name, value, assigned := strings.Cut(arg, "=")
+	bare := strings.TrimLeft(name, "-")
+	header := headerValue.FindStringSubmatch(arg)
+	user := before == "-u" || before == "--user"
+	switch {
+	case before == "-H" || before == "--header" || header != nil && secretName.MatchString(header[1]):
+		if header != nil && literal(header[2]) {
+			return header[1] + ": " + authScheme.FindString(header[2]) + s.reference(strings.ToUpper(header[1]), at)
+		}
+		return s.token(arg, at)
+	case user && !strings.Contains(arg, "://") && strings.Contains(arg, ":"):
+		return s.password(arg, at)
+	// What stands after "--flag=" is read as an argument of its own.
+	case assigned && strings.HasPrefix(name, "-") && !secretName.MatchString(bare):
+		if name != "-u" && name != "--user" {
+			name = ""
+		}
+		return arg[:len(arg)-len(value)] + s.argument(value, name, at)
+	}
+	address := strings.Contains(arg, "://")
+	if address {
+		// A part of such an address would not be a value that a person knows, so all of it goes.
+		probe := &secretsOf{}
+		if probe.address(arg, at); len(probe.replaced) > 0 {
+			return s.reference("URL", at)
 		}
 	}
+	if text, found := s.parts(arg, at); found {
+		return text
+	}
+	switch {
+	case address:
+	case assigned && secretName.MatchString(bare):
+		if literal(value) {
+			return name + "=" + s.reference(strings.ToUpper(bare), at)
+		}
+	case strings.HasPrefix(before, "-") && !strings.Contains(before, "=") && !strings.HasPrefix(arg, "-") &&
+		secretName.MatchString(strings.TrimLeft(before, "-")) && literal(arg):
+		return s.reference(strings.ToUpper(strings.TrimLeft(before, "-")), at)
+	default:
+		return s.token(arg, at)
+	}
+	return arg
+}
+
+// token replaces an argument that has the form of a token.
+func (s *secretsOf) token(arg, at string) string {
+	_, value, assigned := strings.Cut(arg, "=")
+	if looksToken(arg) || assigned && looksToken(value) || authScheme.MatchString(arg) && literal(arg) {
+		return s.reference("ARG", at)
+	}
+	return arg
+}
+
+// password replaces what stands after the name in "name:password". Two numbers are a user and a group.
+func (s *secretsOf) password(arg, at string) string {
+	name, password, _ := strings.Cut(arg, ":")
+	if !literal(password) || number.MatchString(name) && number.MatchString(password) {
+		return arg
+	}
+	return name + ":" + s.reference("USER_PASSWORD", at)
+}
+
+// parts replaces the values with a secret name between semicolons, as in a connection string.
+func (s *secretsOf) parts(arg, at string) (result string, found bool) {
+	parts := strings.Split(arg, ";")
+	if len(parts) < 2 {
+		return arg, false
+	}
+	for i, part := range parts {
+		name, value, ok := strings.Cut(part, "=")
+		if ok && secretName.MatchString(strings.TrimSpace(name)) && literal(value) {
+			parts[i] = name + "=" + s.reference(strings.ToUpper(strings.TrimSpace(name)), at)
+			found = true
+		}
+	}
+	return strings.Join(parts, ";"), found
 }
 
 // words reports whether a command line holds something that args would replace.

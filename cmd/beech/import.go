@@ -143,6 +143,7 @@ func (in *imported) plan(ctx context.Context) error {
 			return fmt.Errorf("the marketplace %s: %w", name, err)
 		}
 	}
+	in.keepApprovals()
 	entries, left := transfer.Entries(in.file, in.settings, addresses, transfer.Packages(snapshots))
 	in.left = append(in.left, left...)
 	in.next = transfer.Clone(in.settings)

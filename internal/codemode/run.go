@@ -41,7 +41,7 @@ var (
 )
 
 // Run gives the worker the program and answers its calls until it ends. It stops the worker, and returns when each
-// call that it started has ended.
+// call that it started has ended. A call that runs when the program returns has the rest of the time limit.
 func Run(ctx context.Context, worker Worker, code string, limits Limits, handle Handler) (Outcome, error) {
 	if err := CheckCode(code); err != nil {
 		_, stopErr := worker.Stop()
@@ -49,12 +49,23 @@ func Run(ctx context.Context, worker Worker, code string, limits Limits, handle 
 	}
 	running, cancel := context.WithTimeout(ctx, limits.Time)
 	defer cancel()
-	p := &parent{worker: worker, limits: limits, handle: handle, slots: make(chan struct{}, limits.Parallel)}
+	p := &parent{
+		worker: worker, limits: limits, handle: handle,
+		slots: make(chan struct{}, limits.Parallel), ended: make(chan struct{}),
+	}
 	outcome, err := p.converse(running, code)
 	// Read before the cancel, which would hide why the context ended.
 	late := running.Err()
-	cancel()
+	// No call that waits for its turn starts from here.
+	close(p.ended)
+	if err != nil {
+		cancel()
+	}
+	// Before the calls end, so that a reply to a worker that reads no more cannot block.
 	stderr, stopErr := worker.Stop()
+	// Not cancelled after a return, so that the hooks after each call run.
+	p.calling.Wait()
+	cancel()
 	p.running.Wait()
 	switch {
 	case ctx.Err() != nil:
@@ -92,9 +103,9 @@ type parent struct {
 	limits Limits
 	handle Handler
 	// calls counts what the worker asked for, slots what runs now.
-	calls   int
-	slots   chan struct{}
-	running sync.WaitGroup
+	calls            int
+	slots, ended     chan struct{}
+	running, calling sync.WaitGroup
 	// writing is for the lines to the worker, which the calls write.
 	writing sync.Mutex
 }
@@ -207,14 +218,25 @@ func (p *parent) call(ctx context.Context, line workerLine) error {
 		return &LimitError{fmt.Sprintf("the program made more than %d inner calls, so Beech ended it", p.limits.Calls)}
 	}
 	p.calls++
-	p.running.Go(func() {
-		select {
-		case p.slots <- struct{}{}:
-		case <-ctx.Done():
-			return
+	// Taken here when one is free, so that a call starts also when the program returns at once after it.
+	taken := false
+	select {
+	case p.slots <- struct{}{}:
+		taken = true
+	default:
+	}
+	p.calling.Go(func() {
+		if !taken {
+			select {
+			case p.slots <- struct{}{}:
+			case <-p.ended:
+				return
+			case <-ctx.Done():
+				return
+			}
 		}
 		defer func() { <-p.slots }()
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !taken && isClosed(p.ended) {
 			return
 		}
 		reply := parentLine{Type: typeReply, ID: line.ID}
@@ -231,6 +253,15 @@ func (p *parent) call(ctx context.Context, line workerLine) error {
 		p.send(reply)
 	})
 	return nil
+}
+
+func isClosed(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
 }
 
 // send writes one line to the worker.

@@ -379,6 +379,11 @@ func (f File) Relocate(moved map[string]string) (File, []string) {
 		to, kept := place(project.Directory)
 		if !kept {
 			leave("the project hooks of %s", project.Directory)
+			// There is no entry to approve them in, so the next step is another one than for a project that is here.
+			if project.Pinned != nil && len(project.Pinned.Hooks) > 0 {
+				left = append(left, fmt.Sprintf("Their approvals are left out too: %d. For the folder here: "+
+					"beech project set <folder> --hooks pinned", len(project.Pinned.Hooks)))
+			}
 			continue
 		}
 		if project.Grant != nil {

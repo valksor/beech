@@ -20,7 +20,9 @@ The import asks for each folder that is not at the same place: project folders, 
 
 The import does not ask about paths in the command of your own servers and declared programs. The preview shows them. If one is wrong here, add that server or program again with the right path.
 
-Then it shows everything in the file that runs code, gives access or turns a control off. Nothing changes until you type `yes`. After that, everything applies or nothing does.
+Then it shows everything in the file that runs code, gives access or turns a control off. Nothing changes until you type `yes`. After that, everything applies or nothing does. If Beech is killed while it applies, run the same import again: it finishes the work.
+
+An approval of a project hook counts only when the project on the second computer has that hook. The import leaves out the others and says how many. To approve what the project has there, use `beech project approve`.
 
 Where a name is here already with other content, you choose: `file`, `here`, or stop.
 

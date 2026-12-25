@@ -6,6 +6,7 @@ What Beech does not do, or does not protect against.
 
 - Rules and roles limit what Beech gives. An agent with a shell runs as you: it can run `beech`, and read and change the files of Beech.
 - Such an agent can also make its own session or a false terminal, and then run a command that is for a person only.
+- With `follow`, a new commit that loses a person-only mark waits for your approval. One case passes without it: one commit removes the item, Beech applies that commit, and a later commit adds the item again without the mark.
 - The settings of a project can change `BEECH_ROLE` and `BEECH_SESSION` for a session. A role written in the entry of the client prevents a larger role. Hooks that the client starts then lose the strict options of a host and its list of items that are off. If the sandbox must always hold, set it in the rule, or let the host send the events itself.
 
 ## Programs and the sandbox

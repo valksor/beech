@@ -188,6 +188,18 @@ func TestReasons(t *testing.T) {
 			new: files{frost: "", "tools/skills/thaw/SKILL.md": personOnly},
 		},
 		"a person-only item that is gone alone": {new: files{frost: ""}},
+		"a person-only item that moves to another package without the mark": {
+			new: files{frost: "", "seeds/skills/frost/SKILL.md": open},
+			want: []string{"the skill tools:frost that only a person can run is gone, and seeds has a new one of that " +
+				"name without the mark"},
+		},
+		"a person-only item that moves with its mark": {
+			new: files{frost: "", "seeds/skills/frost/SKILL.md": personOnly},
+		},
+		"a person-only item that is gone, while another package had one of that name": {
+			old: files{"seeds/skills/frost/SKILL.md": open},
+			new: files{frost: "", "seeds/skills/frost/SKILL.md": open},
+		},
 		"a removed item of a rule": {
 			new: withoutPruning, settings: rules(named),
 			want: []string{`the rule "beds" names tools@garden/skill/pruning, which the new snapshot does not have or offer`},

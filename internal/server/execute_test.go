@@ -412,6 +412,21 @@ try { await call("beds__look", {bed: "frost"}) } catch (e) { return [first.text,
 	}
 }
 
+// A call that reached its server has the hooks after it, also when the program did not wait for it.
+func TestHooksAfterACallThatAProgramDoesNotWaitFor(t *testing.T) {
+	g := hosted(t)
+	g.approvals["beds"] = `["look","rows"]`
+	g.signal("code-beds")
+	g.configure()
+	first, _ := g.stored(sessions.Session{Person: true, ID: "spring"})
+	c := g.client(first)
+	for _, name := range []string{"pre", "matched", "post", "failure"} {
+		g.does(name, "")
+	}
+	c.returns(`call("beds__look", {bed: "sun"}); return 1`, "1")
+	g.runs(map[string]int{"pre": 1, "matched": 1, "post": 1})
+}
+
 func TestARequiredHookInAProgram(t *testing.T) {
 	g := guarded(t)
 	g.signal("code-beds")

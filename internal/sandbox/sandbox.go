@@ -94,6 +94,10 @@ func Wrap(command Command, limits Limits) (_ *Started, err error) {
 	if err := Available(); err != nil {
 		return nil, err
 	}
+	// Before anything that Beech keeps open for the program is made.
+	if err := closeInherited(); err != nil {
+		return nil, err
+	}
 	origins := make([]config.Origin, len(limits.Grant.Network.Origins))
 	for i, text := range limits.Grant.Network.Origins {
 		if origins[i], err = config.ParseOrigin(text); err != nil {

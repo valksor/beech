@@ -12,6 +12,9 @@ func Alone(path string, args ...string) (*Started, error) {
 	if err := Available(); err != nil {
 		return nil, err
 	}
+	if err := closeInherited(); err != nil {
+		return nil, err
+	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, fmt.Errorf("find the program of Beech: %w", err)

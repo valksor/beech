@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -199,20 +200,95 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	}
 }
 
-// A call that the program does not wait for ends with the program.
-func TestAnOpenCallEndsWithTheProgram(t *testing.T) {
-	var ended sync.WaitGroup
-	ended.Add(1)
-	_, err := run(t, `call("x"); await sleep(50); return 1`, codemode.Defaults(),
-		func(ctx context.Context, _ string, _ []jsontext.Value) (any, error) {
-			defer ended.Done()
-			<-ctx.Done()
-			return nil, ctx.Err()
-		})
+// stopped tells a test that the program has ended and its worker is stopped.
+type stopped struct {
+	codemode.Worker
+	at chan struct{}
+}
+
+func (s *stopped) Stop() (string, error) {
+	close(s.at)
+	return s.Worker.Stop()
+}
+
+// returned runs a program and gives each call a channel that closes after the program has returned.
+func returned(
+	ctx context.Context, t *testing.T, code string, limits codemode.Limits,
+	handle func(ctx context.Context, after <-chan struct{}) (any, error),
+) (codemode.Outcome, error) {
+	t.Helper()
+	worker, err := launch.StartWorker(catalog.View{}, codemode.WorkerCommand)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ended.Wait()
+	seen := &stopped{Worker: worker, at: make(chan struct{})}
+	return codemode.Run(ctx, seen, code, limits,
+		func(ctx context.Context, _ string, _ []jsontext.Value) (any, error) { return handle(ctx, seen.at) })
+}
+
+func TestACallThatStartedEndsBeforeTheResult(t *testing.T) {
+	var finished atomic.Bool
+	outcome, err := returned(context.Background(), t, `call("x"); return 1`, codemode.Defaults(),
+		func(ctx context.Context, after <-chan struct{}) (any, error) {
+			<-after
+			// A cancel would come at once, so a short wait sees it.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+			finished.Store(true)
+			return 1, nil
+		})
+	if err != nil || string(outcome.Result) != "1" || !finished.Load() {
+		t.Errorf("%v %s, the call ended: %v", err, outcome.Result, finished.Load())
+	}
+}
+
+func TestACallThatWaitsDoesNotStartAfterTheProgram(t *testing.T) {
+	limits := codemode.Defaults()
+	limits.Parallel = 1
+	var started atomic.Int32
+	outcome, err := returned(context.Background(), t, `call("x"); call("y"); return 1`, limits,
+		func(_ context.Context, after <-chan struct{}) (any, error) {
+			started.Add(1)
+			<-after
+			return 1, nil
+		})
+	if err != nil || string(outcome.Result) != "1" || started.Load() != 1 {
+		t.Errorf("%v %s, %d calls started", err, outcome.Result, started.Load())
+	}
+}
+
+func TestTheTimeLimitEndsACallThatIsStillOpen(t *testing.T) {
+	limits := codemode.Defaults()
+	limits.Time = 2 * time.Second
+	var cancelled atomic.Bool
+	outcome, err := returned(context.Background(), t, `call("x"); return 1`, limits,
+		func(ctx context.Context, _ <-chan struct{}) (any, error) {
+			<-ctx.Done()
+			cancelled.Store(true)
+			return nil, ctx.Err()
+		})
+	// The program ended in time, so its result counts.
+	if err != nil || string(outcome.Result) != "1" || !cancelled.Load() {
+		t.Errorf("%v %s, cancelled: %v", err, outcome.Result, cancelled.Load())
+	}
+}
+
+func TestACancelEndsACallThatIsWaitedFor(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err := returned(ctx, t, `call("x"); return 1`, codemode.Defaults(),
+		func(inner context.Context, after <-chan struct{}) (any, error) {
+			<-after
+			cancel()
+			<-inner.Done()
+			return nil, inner.Err()
+		})
+	if err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Errorf("%v", err)
+	}
 }
 
 func TestAWorkerThatDies(t *testing.T) {
