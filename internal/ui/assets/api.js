@@ -19,6 +19,7 @@ const pageWords = [
   ['--name is only for', 'a name is only for'],
   ['Run: beech source update', 'Review the update of'],
   ['run "beech source update"', 'press "Update" on the source'],
+  ['To see its standard error, run in a terminal: beech server check', 'Its standard error shows above, for'],
   ['To resume, run: beech source follow', 'To resume, press "Resume following" on'],
   ['run: beech option set', 'set it in the Packages view:'],
   ['see "beech project approve ', 'approve the changed hooks of "'],

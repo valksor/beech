@@ -50,8 +50,11 @@ function values(state, act) {
   return [...missing, ...options];
 }
 
-function logins(logins) {
-  return Object.entries(logins).filter(([, login]) => login.state !== 'done').map(([name, login]) => (
+function logins(running, servers) {
+  // A server that was removed has nothing left to wait for.
+  const open = Object.entries(running).filter(([name, login]) => login.state !== 'done'
+    && servers.some((server) => server.name === name));
+  return open.map(([name, login]) => (
     login.state === 'waiting'
       ? item(undefined, 'Login', `${name}: waiting for you to log in with your browser`)
       : item('bad', 'Login failed', `${name}: ${pageText(login.error)}`)));
@@ -59,7 +62,7 @@ function logins(logins) {
 
 export function waiting({ state, logins: running, act }) {
   const found = [...sources(state, act), ...projects(state, act), ...servers(state, act), ...values(state, act),
-    ...logins(running)].filter(Boolean);
+    ...logins(running, state.servers.servers)].filter(Boolean);
   const problems = [...new Set([...state.problems, ...state.servers.problems, ...state.secrets.problems,
     ...state.options.problems, ...state.programs.problems])];
   return h('section', { class: 'waiting', 'aria-labelledby': 'waiting-title' },
