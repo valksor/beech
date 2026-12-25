@@ -1,0 +1,85 @@
+# Sources and servers
+
+A source is a Git repository with packages. You approve its content before anything of it runs.
+
+## Example
+
+```
+beech source add ~/garden-packages
+beech source list
+beech source show garden
+beech source update garden
+beech source rollback garden
+```
+
+`add` and `update` show what changes and ask. `add` turns nothing on: a [rule](rules-and-roles.md) does that.
+
+## What can be a source
+
+An `https://` or `ssh://` address, `user@host:path`, or the absolute path of a Git repository on this computer. An address has no password in it. `--ref` takes a branch, a tag or a commit.
+
+| Files in the repository | Format |
+|---|---|
+| `.claude-plugin/marketplace.json` or `plugin.json` | Claude Code |
+| `.agents/plugins/marketplace.json`, `.codex-plugin/plugin.json` | Codex |
+| `plugin.json` | Agent Plugins 1.0 and 1.1 |
+| `SKILL.md` folders and no manifest | skills, as one package; `--name` names it |
+
+If a repository has both marketplace files, the one for Claude Code counts.
+
+A marketplace can list packages of other repositories. `--package` chooses them. Without it, Beech reads all of them only if they are in at most 10 repositories. `beech source choose garden --add <name> --remove <name>` changes the choice. It is an update, so it also brings new commits.
+
+## What an approval shows
+
+The commit and the ID of the snapshot, each package with its version, license and dependencies, everything that can run, the runtimes that it needs, and the rules that already name a package.
+
+Beech uses skills, commands, agents, MCP servers, hooks of type `command`, programs in `bin/` and `userConfig` options. It does not run other kinds of hooks, PowerShell hooks, LSP servers, MCP bundles, monitors, workflows, themes, output styles, channels, apps or submodules. `beech source show` lists what is there and not supported.
+
+**The approval covers the files of the source. It does not cover what a program downloads when it runs.**
+
+## New commits without approval
+
+```
+beech source follow garden
+beech source unfollow garden
+```
+
+With `follow`, Beech applies new commits while `beech mcp` runs, at most once an hour. **Anyone who can push to the source can then change code that runs on your computer.** Some changes still wait for `beech source update`, for example a new server address or a removed person-only mark.
+
+## Going back and removing
+
+`rollback` goes back to the one snapshot before, and stops `follow`.
+
+```
+beech package remove tools@garden
+beech source remove garden
+```
+
+`package remove` takes a package out of the rules and roles, and removes its data and values. Beech refuses it while another package needs that one. `source remove` removes the snapshots, the data and the stored values. The rules and roles stay, and apply again if you add the source again.
+
+## Servers that you add
+
+An MCP server does not need a package.
+
+```
+beech server add weather --url https://weather.example.com/mcp
+beech rule set weather --dir ~/garden --item server/weather
+beech server check weather
+beech server approve weather
+beech server list
+beech server remove weather
+```
+
+A server that Beech starts is `beech server add notes -- /usr/local/bin/garden-notes`. Beech does not look for a program in the project or in a temporary folder. `--env`, `--header` and `--json` add to the declaration, which is plain text: write `${NAME}` for a secret and [store it](credentials.md).
+
+No agent gets a server before a rule names it. `list` contacts nothing. `check` connects and shows the tools. A tool that marks itself as read-only counts as read-only only after `approve`.
+
+## Runtimes
+
+If a package needs a runtime that Beech does not find, name it:
+
+```
+beech runtime set node /usr/local/bin/node --minimum 22
+beech runtime list
+beech runtime remove node
+```
