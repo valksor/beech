@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,6 +36,8 @@ func TestMain(m *testing.M) {
 // client makes one attempt as a program in the sandbox would, and says reached when it works.
 func client(how, target string) (string, error) {
 	switch how {
+	case "variables":
+		return strconv.Itoa(len(os.Environ())), nil
 	case "tty":
 		return tty()
 	case "socket":

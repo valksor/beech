@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/codemode"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/launch"
@@ -164,6 +165,8 @@ func run(ctx context.Context, args []string) error {
 			return runHost(ctx, args[1:])
 		case hooks.WorkerCommand: // not in the usage, because only "beech hook" starts it
 			return runHookWorker(ctx, args[1:])
+		case codemode.WorkerCommand: // not in the usage, because only "beech mcp" starts it
+			return runExecuteWorker(args[1:])
 		case "role":
 			return runRole(ctx, args[1:])
 		case "show":

@@ -117,7 +117,7 @@ func TestDirectToolsOfEachServer(t *testing.T) {
 	l.configure()
 	starts, lists := len(l.logged("start")), len(l.logged("list"))
 
-	listed(t, connect(t, l.caller), "call_read", "load", "search",
+	listed(t, connect(t, l.caller), "call_read", "execute", "load", "search",
 		"write_beds", "write_quiet", "write_shed", "write_web")
 	tools := direct(t, l).toolList()
 	var want []string
