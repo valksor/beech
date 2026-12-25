@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/valksor/beech/internal/buildinfo"
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/launch"
@@ -274,7 +275,7 @@ func (s *Session) open(ctx context.Context, view catalog.View, filled servers.De
 		}
 	}
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "beech", Version: "0"}, s.clientOptions())
+	client := mcp.NewClient(&mcp.Implementation{Name: "beech", Version: buildinfo.Version}, s.clientOptions())
 	client.AddSendingMiddleware(noCache)
 	client.AddReceivingMiddleware(s.noOtherRequests)
 	var err error

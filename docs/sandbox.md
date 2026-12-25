@@ -2,6 +2,27 @@
 
 A rule with `--sandbox` runs the programs of a package in a sandbox: `sandbox-exec` on macOS, and an installed `bwrap` on Linux. `beech grant set` gives a package more, and a grant replaces the one before. A program that cannot be confined does not start.
 
+```
+beech rule set garden --dir ~/garden --package tools@garden --sandbox tools@garden
+beech grant set tools@garden --git --write ./reports
+beech grant list
+beech grant remove tools@garden
+```
+
+## What is open
+
+Without a grant, a confined program can read the system folders, its package and those that it depends on, its runtimes and the project. It can write its data folder, a private home and its temporary files. It cannot write the project or read its Git data, and it gets no project that is your home folder or holds the folder of Beech. `HOME`, `TMPDIR` and `CLAUDE_CONFIG_DIR` point to private folders. It does not get `SSH_AUTH_SOCK` or `CLAUDE_ENV_FILE`.
+
+## Grants
+
+`--git` opens the Git data of the project to read. `--read` and `--write` open a path: an absolute one, one below `~/`, or `./` for one in the project. `--program` opens the folder of a program. No grant opens your home folder, a folder above it or the folder of Beech.
+
+A confined hook can deny, ask or add context. It cannot allow a call or change the input or result of a tool, unless the grant has `--decide`.
+
+## What the sandbox does not cover
+
+It confines programs of packages that a rule or a host confines. It does not confine the client, the own shell of an agent, or project hooks that Claude Code runs. What a confined program returns still goes to the agent.
+
 ## Hosts
 
 A program that hosts agents can require the sandbox for a session, also without a rule. It says which grants it accepts, and a package with a larger grant does not start. [Connect a host to Beech](hosts.md#a-required-sandbox) has the details.

@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/valksor/beech/internal/buildinfo"
 	"github.com/valksor/beech/internal/catalog"
 	profiles "github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/scope"
@@ -129,7 +130,7 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	// Standard error is the log of the client.
 	problem := func(err error) { fmt.Fprintln(os.Stderr, "beech:", err) }
 	s.pool = upstream.NewPool(upstream.Events{ListChanged: func() { s.look() }, Completed: s.completed, Problem: problem})
-	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: "0"}, &mcp.ServerOptions{
+	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: buildinfo.Version}, &mcp.ServerOptions{
 		Instructions: describe(view),
 		// A server that starts with no prompts can get some later.
 		Capabilities: &mcp.ServerCapabilities{

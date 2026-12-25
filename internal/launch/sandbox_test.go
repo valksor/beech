@@ -24,11 +24,11 @@ func TestEveryStartIsKnown(t *testing.T) {
 		"internal/sandbox/relay.go relay": false,
 		// The worker of "execute" is Beech itself, which sandbox.Alone confines with nothing of a package.
 		"internal/launch/worker.go StartWorker": false,
-		// Programs that Beech starts for itself: runtimes, git, the keychain, the browser, its worker and test tools.
+		// Programs that Beech starts for itself: runtimes, git, the keychain, the browser, its worker, test and build tools.
 		"internal/launch/runtimes.go Version": false, "internal/store/git.go gitCommand": false,
 		"internal/secrets/keychain.go security": false, "internal/ui/link.go (outside a function)": false,
 		"internal/hooks/queue.go startWorker": false, "cmd/beech-record/main.go wrap": false,
-		"internal/testrepo/testrepo.go Git": false,
+		"internal/testrepo/testrepo.go Git": false, "internal/tools/notices/main.go goTool": false,
 	}
 	starts := map[string]string{"exec": "Command CommandContext Cmd", "syscall": "Exec ForkExec StartProcess",
 		"os": "StartProcess"}

@@ -1,6 +1,10 @@
 package host
 
-import "encoding/json/jsontext"
+import (
+	"encoding/json/jsontext"
+
+	"github.com/valksor/beech/internal/buildinfo"
+)
 
 const (
 	version = 1
@@ -41,7 +45,7 @@ func (c *connection) hello(params jsontext.Value) (any, error) {
 	}
 	c.greeted = true
 	return greeting{
-		Version: version, Beech: "0",
+		Version: version, Beech: buildinfo.Version,
 		Methods: []string{"hello", "cancel", "session", "catalog", "hook", "command", "status", "login", "open"},
 		Limits:  limits{LineBytes: lineLimit, ResultBytes: resultLimit, HookSeconds: hookSeconds},
 	}, nil

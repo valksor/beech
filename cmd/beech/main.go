@@ -130,6 +130,7 @@ const usage = `usage:
   beech export [<file>]                       your choices for another computer, without secrets and
                                               logins, see docs/second-computer.md
   beech import <file>                         show what a file of "beech export" gives, ask, and apply it
+  beech version                               the version, the commit and the platform
 
 <p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program|hook>/<name> or server/<name> for a
 server that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
@@ -205,6 +206,8 @@ func run(ctx context.Context, args []string) error {
 			return runServer(ctx, args[1:])
 		case "runtime":
 			return runRuntime(ctx, args[1:])
+		case "version":
+			return runVersion(os.Stdout, args[1:])
 		case "connect":
 			return runConnect(ctx, args[1:])
 		case "disconnect":

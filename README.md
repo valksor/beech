@@ -1,0 +1,60 @@
+# Beech
+
+Beech keeps the skills, commands, agents, MCP servers, hooks and credentials of your coding agents in one place. Claude Code, Codex and programs that host agents get them from Beech. Your rules and roles decide what an agent gets in each directory.
+
+It is for a person who uses more than one agent client, or who works in projects that must not share tools and keys. It runs on macOS and Linux.
+
+A rule and a role limit what Beech gives. They do not confine an agent that has a shell: read [the limits](docs/limits.md).
+
+## First setup
+
+This example installs the packages of [`testdata/example`](testdata/example), about a garden. [Build](#build) Beech first and put `beech` on your `PATH`. Then run this in the folder of this repository:
+
+```
+cp -R testdata/example ~/garden-packages
+git -C ~/garden-packages init -b main
+git -C ~/garden-packages add -A
+git -C ~/garden-packages commit -m garden
+mkdir -p ~/garden
+
+beech source add ~/garden-packages
+beech rule set garden --dir ~/garden --package tools@garden --package seeds@garden
+beech secret set seeds:almanac ALMANAC_KEY
+beech connect claude-code
+beech show ~/garden
+```
+
+1. `source add` shows everything that can run, and asks. A source is a Git repository.
+2. `rule set` turns the two packages on in `~/garden` and in the folders below it.
+3. `secret set` asks for the value and hides what you type. For the example, type any text.
+4. `connect` prints the entries for the client. Add them as the output says: Beech does not edit the files of a client. For Codex, use `beech connect codex`.
+5. `show` says what an agent gets in that folder, and why it does not get the rest.
+
+The MCP server of the example needs a program `garden-almanac`, which the example does not have. So that server does not start. The skills, the commands and the hook work.
+
+The client starts `beech mcp` itself. `beech disconnect claude-code` forgets the profile and says which entry to remove.
+
+## Build
+
+```
+go build -o beech ./cmd/beech
+./beech version
+```
+
+The build needs the Go version of [`go.mod`](go.mod) or a newer one. The entry of a client holds the path of the program, so keep it in one place.
+
+`scripts/build.sh 1.0.0` builds version 1.0.0 for macOS and Linux, arm64 and amd64, into `dist/`, with [the notices](THIRD_PARTY_NOTICES.md) and checksums. On Linux, the sandbox needs `bwrap`.
+
+## Documents
+
+- [Rules and roles](docs/rules-and-roles.md)
+- [Credentials](docs/credentials.md)
+- [Sources and servers](docs/sources.md)
+- [Hooks](docs/hooks.md)
+- [The sandbox](docs/sandbox.md)
+- [Clients](docs/clients.md)
+- [Connect a host](docs/hosts.md)
+- [A second computer](docs/second-computer.md)
+- [Code mode](docs/code-mode.md)
+- [Dashboard](docs/dashboard.md)
+- [Limits](docs/limits.md)

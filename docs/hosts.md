@@ -466,7 +466,7 @@ The package `beds@garden` has a skill and two hooks: one adds a text at the star
 
 ```jsonl example
 > {"id":1,"method":"hello","params":{"version":1,"host":{"name":"sample","version":"1"}}}
-< {"id":1,"result":{"version":1,"beech":"0","methods":["hello","cancel","session","catalog","hook","command","status","login","open"],"limits":{"line_bytes":16777216,"result_bytes":8388608,"hook_seconds":600}}}
+< {"id":1,"result":{"version":1,"beech":"development","methods":["hello","cancel","session","catalog","hook","command","status","login","open"],"limits":{"line_bytes":16777216,"result_bytes":8388608,"hook_seconds":600}}}
 > {"id":2,"method":"session","params":{"action":"new","directory":"/home/ann/garden","session_id":"spring-1","commands":true,"events":["SessionStart","PreToolUse","PostToolUse"],"tools":["*"]}}
 < {"id":2,"result":{"handle":"bs_HANDLE","key":"bk_KEY","send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"environment":{"BEECH_SESSION":"bs_HANDLE"},"problems":[]}}
 > {"id":3,"method":"catalog","params":{"handle":"bs_HANDLE"}}

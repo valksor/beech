@@ -16,7 +16,7 @@ Move `garden.json` to the second computer. There:
 beech import garden.json
 ```
 
-The import asks for each project folder that is not at the same place. If the garden project was in `~/garden/beds` and is now in `~/work/beds`, type `~/work/beds`. An empty answer leaves out what needs that folder.
+The import asks for each folder that is not at the same place: project folders, and folders of local sources. If the garden project was in `~/garden/beds` and is now in `~/work/beds`, type `~/work/beds`. An empty answer leaves out what needs that folder.
 
 The import does not ask about paths in the command of your own servers and declared programs. The preview shows them. If one is wrong here, add that server or program again with the right path.
 
