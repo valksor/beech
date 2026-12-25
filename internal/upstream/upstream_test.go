@@ -310,6 +310,7 @@ func TestStdioPrograms(t *testing.T) {
 		"local":   map[string]any{"command": "./tool.sh", "cwd": "sub"},
 		"own":     map[string]any{"command": "./tool.sh"},
 		"script":  map[string]any{"command": "sh", "args": []string{"${CLAUDE_PLUGIN_ROOT}/tool.sh"}},
+		"near":    map[string]any{"command": "sh", "args": []string{"./tool.sh"}},
 		"inline":  map[string]any{"command": "sh", "args": []string{"-c", "exec sh \"$PLUGIN_ROOT/tool.sh\""}},
 		"foreign": program(t, nil, "serve"),
 		"asks":    program(t, map[string]any{"cwd": "${CLAUDE_PROJECT_DIR}"}, "serve"),
@@ -322,6 +323,8 @@ func TestStdioPrograms(t *testing.T) {
 	})
 	testrepo.Write(t, view.Directory, map[string]string{
 		"projectonly": "#!/bin/sh\n: > ran\n", "bin/projectonly": "#!/bin/sh\n: > ran\n",
+		// A relative path of a declaration names the file of the package, and not this one.
+		"tool.sh": "#!/bin/sh\n: > ran\n",
 	})
 	for _, name := range []string{"projectonly", "bin/projectonly"} {
 		if err := os.Chmod(filepath.Join(view.Directory, name), 0o755); err != nil {
@@ -343,7 +346,7 @@ func TestStdioPrograms(t *testing.T) {
 	// Only a program of the package starts in the project without asking, because an agent can put files there that
 	// a program such as npx runs.
 	for name, want := range map[string]string{
-		"own": view.Directory, "script": view.Directory, "inline": data, "foreign": data, "asks": view.Directory,
+		"own": view.Directory, "script": view.Directory, "near": view.Directory, "inline": data, "foreign": data, "asks": view.Directory,
 	} {
 		if got := reported(t, connect(t, view, name)).Cwd; got != want {
 			t.Errorf("%s: the working folder is %q and not %q", name, got, want)

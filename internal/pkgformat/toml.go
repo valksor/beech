@@ -20,6 +20,11 @@ func readTOML(text string) (values map[string]any, instructions string, err erro
 	if _, err := toml.Decode(text, &values); err != nil {
 		return nil, "", fmt.Errorf("the file is not valid TOML: %w", err)
 	}
+	// Some packages use the shorter name. With both, it stays among the keys that Beech does not read.
+	if _, official := values["developer_instructions"]; !official && values["instructions"] != nil {
+		values["developer_instructions"] = values["instructions"]
+		delete(values, "instructions")
+	}
 	for _, key := range []string{"name", "description", "developer_instructions"} {
 		if value, ok := values[key].(string); !ok || strings.TrimSpace(value) == "" {
 			return nil, "", fmt.Errorf("the agent needs a text %q", key)

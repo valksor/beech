@@ -109,6 +109,9 @@ command = "weather"
 `,
 		"a/agents/beds/digger.toml": "name = \"digger\"\ndescription = \"Digs\"\ndeveloper_instructions = \"Dig.\"\n" +
 			"[tools]\nRead = true\nBash = false\n",
+		"a/agents/short.toml": "name = \"short\"\ndescription = \"Short\"\ninstructions = \"Rake.\"\ntools = [\"Read\"]\n",
+		"a/agents/both.toml": "name = \"both\"\ndescription = \"Both\"\ndeveloper_instructions = \"Dig.\"\n" +
+			"instructions = \"Rake.\"\n",
 		"a/agents/nameless.toml": "description = \"x\"\ndeveloper_instructions = \"x\"\n",
 		"a/agents/broken.toml":   "name = \n",
 		"a/agents/note.txt":      "not an agent",
@@ -125,17 +128,28 @@ command = "weather"
 	if got := items["beds:digger"]; got.Broken != "" || !slices.Equal(got.AllowedTools, []string{"Read"}) {
 		t.Errorf("%+v", got)
 	}
+	if got := items["short"]; got.Broken != "" || !slices.Equal(got.AllowedTools, []string{"Read"}) || got.Unsupported != nil {
+		t.Errorf("%+v", got)
+	}
+	if got := items["both"]; got.Broken != "" || !slices.Equal(got.Unsupported, []string{"instructions"}) {
+		t.Errorf("%+v", got)
+	}
 	for name, why := range map[string]string{"nameless": `needs a text "name"`, "broken": "not valid TOML"} {
 		if got := items[name]; !strings.Contains(got.Broken, why) {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
-	if len(pkg.Items) != 4 {
+	if len(pkg.Items) != 6 {
 		t.Errorf("%+v", pkg.Items)
 	}
-	body, err := Body(items["pruner"], "name = \"a\"\ndescription = \"b\"\ndeveloper_instructions = \"Cut.\"\n")
-	if err != nil || body != "Cut." {
-		t.Errorf("%q %v", body, err)
+	for text, want := range map[string]string{
+		"developer_instructions = \"Cut.\"\n": "Cut.", "instructions = \"Rake.\"\n": "Rake.",
+		"instructions = \"Rake.\"\ndeveloper_instructions = \"Cut.\"\n": "Cut.",
+	} {
+		body, err := Body(items["pruner"], "name = \"a\"\ndescription = \"b\"\n"+text)
+		if err != nil || body != want {
+			t.Errorf("%q %v", body, err)
+		}
 	}
 }
 
