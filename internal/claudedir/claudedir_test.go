@@ -238,6 +238,8 @@ func claude(t *testing.T, project string) (profile string, plugins string) {
 		"plugins/installed_plugins.json": encode(map[string]any{"version": 2, "plugins": installed}),
 		"plugins/known_marketplaces.json": encode(map[string]any{"shed": map[string]any{
 			"source": map[string]string{"source": "github", "repo": "a/shed"}, "installLocation": plugins,
+		}, "bare": map[string]any{
+			"source": map[string]string{"source": "github", "repo": "a/bare"}, "installLocation": plugins,
 		}}),
 		settingsFile: `{"enabledPlugins":{"loaded@shed":true,"off@shed":false,"here@shed":true,"elsewhere@shed":true,` +
 			`"gone@shed":true,"local@shed":true}}`,
@@ -255,6 +257,10 @@ func TestNativePlugins(t *testing.T) {
 	}
 	if got := slices.Sorted(maps.Keys(native.Plugins)); !slices.Equal(got, []string{"here@shed", "loaded@shed"}) {
 		t.Errorf("%v", got)
+	}
+	// The record of a marketplace without a loaded plugin is not taken over.
+	if got := slices.Sorted(maps.Keys(native.Markets)); !slices.Equal(got, []string{"shed"}) {
+		t.Errorf("markets: %v", got)
 	}
 	// Another project has its own.
 	other, err := Native(profile, testrepo.Dir(t), "")

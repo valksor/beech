@@ -11,7 +11,7 @@ beech grant remove tools@garden
 
 ## What is open
 
-Without a grant, a confined program can read the system folders, its package and those that it depends on, its runtimes and the project. It can write its data folder, a private home and its temporary files. It cannot write the project or read its Git data, and it gets no project that is your home folder or holds the folder of Beech. `HOME`, `TMPDIR` and `CLAUDE_CONFIG_DIR` point to private folders. It does not get `SSH_AUTH_SOCK` or `CLAUDE_ENV_FILE`.
+Without a grant, a confined program can read the system folders, its package and those that it depends on, its runtimes and the project. It can write its data folder, a private home and its temporary files. It cannot write the project or read its Git data, and it gets no project that is your home folder or holds the folder of Beech. `HOME`, `TMPDIR` and `CLAUDE_CONFIG_DIR` point to private folders. It does not get `SSH_AUTH_SOCK` or `CLAUDE_ENV_FILE`. It gets no mirrored home: Beech warns you, and an item of your home that you link needs a grant too.
 
 ## Grants
 

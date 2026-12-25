@@ -1,13 +1,17 @@
 package host
 
 import (
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/valksor/beech/internal/testrepo"
 )
 
 func TestHello(t *testing.T) {
@@ -53,6 +57,10 @@ func TestLinesThatAreRefused(t *testing.T) {
 		`{"id":7,"method":"hook","params":[]}`:   {7.0, codeBadRequest},
 		`{"id":8,"method":"cancel","params":1}`:  {8.0, codeBadRequest},
 		`{"id":9,"method":"cancel"}`:             {9.0, codeBadRequest},
+		// A host can approve nothing.
+		`{"id":11,"method":"approve"}`: {11.0, codeUnknownMethod},
+		`{"id":12,"method":"grant"}`:   {12.0, codeUnknownMethod},
+		`{"id":13,"method":"install"}`: {13.0, codeUnknownMethod},
 	} {
 		c.write(line)
 		got := c.read()
@@ -67,6 +75,50 @@ func TestLinesThatAreRefused(t *testing.T) {
 	}
 	// The connection works after it.
 	c.call("hello", `{"version":1}`)
+}
+
+// A method that approves a package, or that returns a link to the pages, must not appear unseen.
+func TestTheMethodsOfAHost(t *testing.T) {
+	want := []string{"catalog", "command", "hook", "login", "open", "session", "status"}
+	if got := slices.Sorted(maps.Keys(methods)); !slices.Equal(got, want) {
+		t.Errorf("a host has the methods %q. Check that a new one approves nothing and returns no link", got)
+	}
+}
+
+// Two events that are open at once get their own answers, in whatever order they end.
+func TestTwoOpenEventsGetTheirOwnAnswers(t *testing.T) {
+	w := newWorld(t)
+	c := dial(t)
+	s := w.session(c, "")
+	event := func(command string) string {
+		return s.of(`,"event":"PreToolUse","tool":"Bash","input":{"command":"` + command + `"}`)
+	}
+	// The guard denies "rm -rf". The named call waits, so that the other one answers first.
+	for _, test := range []struct{ waits, first, second string }{
+		{waits: "rm -rf", first: "none", second: "deny"},
+		{waits: "ls", first: "deny", second: "none"},
+	} {
+		for _, name := range []string{"release", "waiting"} {
+			if err := os.RemoveAll(filepath.Join(w.home, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.does("guard", `case "$input" in *'"`+test.waits+`"'*) echo >>"$HOME/waiting"
+while [ ! -f "$HOME/release" ]; do sleep 0.01; done;; esac`)
+		other := map[string]string{"rm -rf": "ls", "ls": "rm -rf"}[test.waits]
+		waiting := c.send("hook", event(test.waits))
+		w.wait("waiting")
+		answering := c.send("hook", event(other))
+		got := c.read()
+		if got.ID != float64(answering) || got.Result["decision"] != test.first {
+			t.Errorf("%s waits, the other: %s", test.waits, got.raw)
+		}
+		testrepo.Write(t, w.home, map[string]string{"release": ""})
+		got = c.read()
+		if got.ID != float64(waiting) || got.Result["decision"] != test.second {
+			t.Errorf("%s waits, itself: %s", test.waits, got.raw)
+		}
+	}
 }
 
 // gone reports whether the process has ended.

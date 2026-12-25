@@ -647,6 +647,38 @@ func TestRequiredHooks(t *testing.T) {
 	neutralOnly(hidden, "a missing hook")
 }
 
+// A required "Bash" hook guards the program tool and a declared program as it guards the tools of a server.
+func TestRequiredHooksOfPrograms(t *testing.T) {
+	g := guarded(t)
+	caller := g.caller
+	caller.RunTool = true
+	c := connect(t, caller)
+	for name, call := range map[string]struct {
+		tool      string
+		arguments map[string]any
+	}{
+		"run":              {"run", map[string]any{"package": "beds", "command": []string{"hello"}}},
+		"declared program": {callRead, tool("program_hello")},
+	} {
+		for _, test := range []struct{ hook, do, denied string }{
+			{hook: "matched", do: "exit 1", denied: "exit code 1"},
+			{hook: "matched", do: decides("deny", "no digging"), denied: "no digging"},
+			{hook: "gone", denied: "the required hook beds@shed/hook/gone.sh is missing"},
+			{hook: "matched"},
+		} {
+			g.require(requiredHook("beds@shed/hook/" + test.hook + ".sh"))
+			g.does("matched", test.do)
+			before := hello(g)
+			got := c.with(nil, call.tool, call.arguments)
+			ran := hello(g) - before
+			if test.denied == "" && (got.IsError || ran != 1) ||
+				test.denied != "" && (!got.IsError || !strings.Contains(said(got), test.denied) || ran != 0) {
+				t.Errorf("%s with %s %q: ran %d times: %q", name, test.hook, test.do, ran, said(got))
+			}
+		}
+	}
+}
+
 func TestParallelCallsStayParallel(t *testing.T) {
 	g := guarded(t)
 	c := connect(t, g.caller)

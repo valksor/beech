@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/valksor/beech/internal/catalog"
@@ -65,13 +66,49 @@ func TestProjectHooksOfASessionOfAHost(t *testing.T) {
 	if len(out) == 0 || w.count("guard") != 1 {
 		t.Errorf("one decision for both: %q after %d runs", out, w.count("guard"))
 	}
+
+	// The client first, and then both at the same time.
+	w.does("guard", `sleep 0.2; echo frost >&2; exit 2`)
+	for i, together := range []bool{false, true} {
+		members["tool_use_id"] = fmt.Sprintf("t-%d", 10+i)
+		input, err := json.Marshal(w.event("PreToolUse", members), json.Deterministic(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var client []byte
+		var host HostAnswer
+		var clientErr, hostErr error
+		asClient := func() {
+			client, clientErr = Run(context.Background(), Request{
+				Client: Codex, Caller: w.holding(handle), Env: w.env, Input: input,
+				Clean: func(text string) string { return text },
+			})
+		}
+		asHost := func() { host, hostErr = w.sends(context.Background(), handle, "PreToolUse", members) }
+		before := w.count("guard")
+		if together {
+			var both sync.WaitGroup
+			both.Go(asClient)
+			both.Go(asHost)
+			both.Wait()
+		} else {
+			asClient()
+			asHost()
+		}
+		if clientErr != nil || hostErr != nil {
+			t.Fatal(clientErr, hostErr)
+		}
+		if !strings.Contains(string(client), `"deny"`) || host.Decision != deny || w.count("guard") != before+1 {
+			t.Errorf("together %v: %q and %+v after %d runs", together, client, host, w.count("guard")-before)
+		}
+	}
 }
 
 // A hook of a profile of Claude Code also finds the plugins that Claude Code itself loads in its project.
 func TestNativePluginsOfTheProfile(t *testing.T) {
 	list := hooked(t, map[string][]group{"PreToolUse": {on("", "list")}})
 	w := newWorld(t, map[string]plugin{"seeds": list})
-	w.does("list", `cp "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" "$HOME/installed"`)
+	w.does("list", `cp "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" "$CLAUDE_PROJECT_DIR/installed"`)
 	other := testrepo.Dir(t)
 	profile := config.Profile{Client: config.ClientClaude, Directory: testrepo.Dir(t)}
 	var installed []string
@@ -88,25 +125,26 @@ func TestNativePluginsOfTheProfile(t *testing.T) {
 		Rules:    []config.Rule{{Name: "all", Global: true, Packages: []string{key("seeds")}}},
 	})
 	sees := func(directory, id string) []string {
-		t.Helper()
 		event := w.event("PreToolUse", bash("ls"))
 		event["cwd"] = directory
 		input, err := json.Marshal(event, json.Deterministic(true))
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return nil
 		}
 		client := []string{"HOME=" + w.home, "PATH=" + os.Getenv("PATH")}
 		if _, err := Run(context.Background(), Request{
 			Client: ClaudeCode, Input: input, Env: client, Clean: func(text string) string { return text },
 			Caller: catalog.Caller{Dir: directory, Role: scope.DefaultRole, Profile: id},
 		}); err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return nil
 		}
 		var found struct {
 			Plugins map[string]any `json:"plugins"`
 		}
-		if err := json.Unmarshal([]byte(w.read("installed")), &found); err != nil {
-			t.Fatal(err)
+		if err := json.Unmarshal([]byte(testrepo.Read(t, filepath.Join(directory, "installed"))), &found); err != nil {
+			t.Error(err)
 		}
 		return slices.Sorted(maps.Keys(found.Plugins))
 	}
@@ -122,6 +160,25 @@ func TestNativePluginsOfTheProfile(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, test.want)
 		}
 	}
+
+	// At the same time: each hook waits until both have started, and then reads its list.
+	w.does("list", `echo >"$HOME/started.$$"
+while [ "$(ls "$HOME"/started.* | wc -l)" -lt 2 ]; do sleep 0.01; done
+cp "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" "$CLAUDE_PROJECT_DIR/installed"`)
+	var both sync.WaitGroup
+	for directory, own := range map[string]string{w.dir: "here@shed", other: "there@shed"} {
+		if err := os.Remove(filepath.Join(directory, "installed")); err != nil {
+			t.Fatal(err)
+		}
+		both.Go(func() {
+			want := []string{own, key("seeds")}
+			slices.Sort(want)
+			if got := sees(directory, profile.ID()); !slices.Equal(got, want) {
+				t.Errorf("at the same time: %v, want %v", got, want)
+			}
+		})
+	}
+	both.Wait()
 }
 
 // A hook of the project is confined in a session that requires the sandbox, and above its maximum it does not start.

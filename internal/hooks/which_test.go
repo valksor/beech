@@ -309,6 +309,13 @@ func TestRoles(t *testing.T) {
 					t.Errorf("%s %s: %q", role, decision, got.raw)
 				}
 			}
+			// With "--ask" the entry can ask a person, also for a hidden hook, and gives none of its text.
+			if decision == ask {
+				got = w.ask(options{role: role, ask: true}, w.event("PreToolUse", bash("ls")))
+				if got.decided() != ask || (got.why() == neutral) == open || open != strings.Contains(got.raw, "SECRET-REASON") {
+					t.Errorf("%s with --ask: %q", role, got.raw)
+				}
+			}
 		}
 		w.does("stop", `printf '{"decision":"block","reason":"SECRET-GO-ON"}'`)
 		got := w.ask(options{role: role}, w.event("Stop", map[string]any{"stop_hook_active": false}))
@@ -357,4 +364,22 @@ func TestPrivacy(t *testing.T) {
 	w.rules(rule)
 	send("s-1")
 	check("named and required", map[string]int{"pre": 1, "post": 1, "prompt": 1, "open": 1})
+}
+
+// With a broken rules file, the last valid copy still blocks where it did, and nowhere else.
+func TestBrokenRulesFileInAnotherDirectory(t *testing.T) {
+	w := newWorld(t, map[string]plugin{"bed": pre(t, "bed")})
+	other := testrepo.Dir(t)
+	w.rules(config.Rule{Name: "beds", Directory: w.dir, Required: []config.Required{required(key("gone") + "/hook/x.sh")}})
+	for _, broken := range []bool{false, true} {
+		if broken {
+			testrepo.Write(t, w.beech, map[string]string{"config.json": "{"})
+		}
+		if got := w.codex(w.dir); got.decided() != deny {
+			t.Errorf("broken %v, its directory: %q", broken, got.raw)
+		}
+		if got := w.codex(other); got.decided() != "" {
+			t.Errorf("broken %v, another directory: %q", broken, got.raw)
+		}
+	}
 }

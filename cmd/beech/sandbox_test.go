@@ -21,9 +21,9 @@ import (
 	"github.com/valksor/beech/internal/testrepo"
 )
 
-// attempting installs "seeds" with one script that each way of a start runs: it says into its data folder whether it
-// could read a key in the home folder.
-func attempting(t *testing.T) (beech, dir string) {
+// attempting installs "seeds" with one script that each way of a start runs: it says into its data folder what it
+// could reach, "all" without the sandbox.
+func attempting(t *testing.T) (beech, dir, all string) {
 	t.Helper()
 	if err := sandbox.Available(); err != nil {
 		t.Skip(err)
@@ -34,6 +34,8 @@ func attempting(t *testing.T) (beech, dir string) {
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	key := filepath.Join(os.Getenv("HOME"), "key")
 	testrepo.Write(t, filepath.Dir(key), map[string]string{"key": "planted"})
+	dir = testrepo.Dir(t)
+	tries, all := attempts(t, beech, dir, key)
 	call := func(name string) string {
 		return `sh \"${CLAUDE_PLUGIN_ROOT}/scripts/try.sh\" ` + name
 	}
@@ -52,8 +54,7 @@ echo $$ >"$CLAUDE_PLUGIN_DATA/pid.part"
 mv "$CLAUDE_PLUGIN_DATA/pid.part" "$CLAUDE_PLUGIN_DATA/pid"
 wait
 `,
-		"seeds/scripts/try.sh": `if cat "` + key + `" >/dev/null 2>&1; then got=open; else got=closed; fi
-printf %s "$got" >"$CLAUDE_PLUGIN_DATA/$1.part"
+		"seeds/scripts/try.sh": tries + `printf %s "${got:- nothing}" >"$CLAUDE_PLUGIN_DATA/$1.part"
 mv "$CLAUDE_PLUGIN_DATA/$1.part" "$CLAUDE_PLUGIN_DATA/$1"
 if [ "$1" = helper ]; then echo '{}'; fi
 `,
@@ -64,7 +65,7 @@ if [ "$1" = helper ]; then echo '{}'; fi
 			`"almanac":{"command":"sh","args":["${CLAUDE_PLUGIN_ROOT}/scripts/try.sh","server"]},`+
 			`"weather":{"type":"http","url":"http://127.0.0.1:1/mcp","headersHelper":"%s"}}}`, call("helper")),
 	}))
-	return beech, testrepo.Dir(t)
+	return beech, dir, all
 }
 
 // outcome waits for the script of one way, and returns what it said.
@@ -100,7 +101,7 @@ func called(t *testing.T, dir, tool string, arguments map[string]any, args ...st
 
 // Each way that Beech starts a program of a package goes into the sandbox. Without the sandbox, each attempt works.
 func TestEachStartUsesTheSandbox(t *testing.T) {
-	beech, dir := attempting(t)
+	beech, dir, all := attempting(t)
 	data := filepath.Join(beech, "data", "garden", "seeds")
 	event := hookEvent(dir)
 	ways := []struct {
@@ -151,9 +152,9 @@ func TestEachStartUsesTheSandbox(t *testing.T) {
 	source := sourceOf(t, "garden").Address
 	for _, confined := range []bool{false, true} {
 		rule := config.Rule{Name: "beds", Directory: dir, Packages: []string{"seeds@garden"}}
-		want := "open"
+		want := all
 		if confined {
-			rule.Sandbox, want = []string{config.EachPackage}, "closed"
+			rule.Sandbox, want = []string{config.EachPackage}, " nothing"
 		}
 		writeConfig(t, beech, config.Config{
 			Version: 1, SecretStore: "file", Rules: []config.Rule{rule},
@@ -170,7 +171,7 @@ func TestEachStartUsesTheSandbox(t *testing.T) {
 			output := way.start()
 			for _, name := range way.reported {
 				if got := outcome(t, filepath.Join(data, name), output); got != want {
-					t.Errorf("%s, confined %v: %s is %s", way.name, confined, name, got)
+					t.Errorf("%s, confined %v: %s reached%s", way.name, confined, name, got)
 				}
 			}
 		}
@@ -197,7 +198,7 @@ func TestEachStartUsesTheSandbox(t *testing.T) {
 
 // Exit code, standard streams, signals, working directory and process group are those of a start without the sandbox.
 func TestSandboxedRunBehavesAsADirectOne(t *testing.T) {
-	beech, dir := attempting(t)
+	beech, dir, _ := attempting(t)
 	pid := filepath.Join(beech, "data", "garden", "seeds", "pid")
 	source := sourceOf(t, "garden").Address
 	for name, test := range map[string]struct {

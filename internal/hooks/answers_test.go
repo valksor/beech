@@ -116,6 +116,14 @@ func TestAnswers(t *testing.T) {
 	if got.decided() != "" || !strings.Contains(got.SystemMessage, "it did not end in 0.3 seconds") {
 		t.Errorf("a hang: %q", got.raw)
 	}
+	slow := w.rule("bed")
+	slow.Required = []config.Required{required(key("bed") + "/hook/quick.sh")}
+	w.rules(slow)
+	got = w.claude("PreToolUse", use("Quick"))
+	if got.decided() != deny || !strings.Contains(got.why(), "it did not end in 0.3 seconds") {
+		t.Errorf("a required hook that hangs: %q", got.raw)
+	}
+	w.rules(w.rule("bed"))
 	got = w.claude("PreToolUse", use("Absent"))
 	if got.decided() != "" || !strings.Contains(got.SystemMessage, "failed: it cannot start") {
 		t.Errorf("a program that cannot start: %q", got.raw)
@@ -180,6 +188,106 @@ func TestRequiredNeeds(t *testing.T) {
 		if got := w.claude("PreToolUse", bash("ls")); !strings.HasPrefix(got.why(), want) {
 			t.Errorf("%q: %q", do, got.raw)
 		}
+	}
+}
+
+// A required hook is denied when a runtime that it names is older than the minimum, and a normal one runs.
+func TestRequiredRuntime(t *testing.T) {
+	w := newWorld(t, map[string]plugin{"bed": pre(t, "guard")})
+	bin, other := testrepo.Dir(t), testrepo.Dir(t)
+	// A runtime that is started would leave this file.
+	started := filepath.Join(w.home, "started")
+	for _, dir := range []string{bin, other} {
+		testrepo.Write(t, dir, map[string]string{"gardenrt": "#!/bin/sh\necho x >>" + started + "\n"})
+		if err := os.Chmod(filepath.Join(dir, "gardenrt"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.env[1] = "PATH=" + other + string(filepath.ListSeparator) + os.Getenv("PATH")
+	links := config.RuntimeDir(w.beech)
+	if err := os.MkdirAll(links, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(bin, "gardenrt"), filepath.Join(links, "gardenrt")); err != nil {
+		t.Fatal(err)
+	}
+	rule := w.rule("bed")
+	needs := w.rule("bed")
+	needs.Required = []config.Required{required(key("bed") + "/hook/guard.sh")}
+	needs.Required[0].Programs = []string{"gardenrt"}
+	const old = `the program "gardenrt" has the version 1.9, below the minimum 2`
+	const unread = `the version of the program "gardenrt" cannot be read, and the minimum is 2`
+	check := func(name string, rule config.Rule, version, minimum, deniedFor string) {
+		t.Helper()
+		w.configure(config.Config{Rules: []config.Rule{rule}, Runtimes: map[string]config.Runtime{
+			"gardenrt": {Path: filepath.Join(bin, "gardenrt"), Version: version, Minimum: minimum},
+		}})
+		w.does("guard", "")
+		got := w.claude("PreToolUse", bash("ls"))
+		if deniedFor == "" {
+			if got.decided() != "" || w.count("guard") != 1 {
+				t.Errorf("%s: %d runs, %q", name, w.count("guard"), got.raw)
+			}
+			return
+		}
+		if got.decided() != deny || !strings.Contains(got.why(), deniedFor) ||
+			!strings.Contains(got.SystemMessage, deniedFor) || w.count("guard") != 0 {
+			t.Errorf("%s: %d runs, %q", name, w.count("guard"), got.raw)
+		}
+	}
+	check("too old", needs, "1.9", "2", old)
+	check("new enough", needs, "2.0", "2", "")
+	check("no minimum", needs, "1.9", "", "")
+	check("a normal hook", rule, "1.9", "2", "")
+	// The recorded program is gone, so another one on the PATH of the client would run.
+	if err := os.Remove(filepath.Join(bin, "gardenrt")); err != nil {
+		t.Fatal(err)
+	}
+	check("cannot be read", needs, "3", "2", unread)
+	check("cannot be read, no minimum", needs, "3", "", "")
+	if testrepo.Read(t, started) != "" {
+		t.Error("a runtime was started to read its version")
+	}
+}
+
+// A hook that names a runtime, as a Node hook does, starts with the registered one also when the client has no PATH.
+func TestHookOfARuntimeWithAnEmptyPath(t *testing.T) {
+	w := newWorld(t, map[string]plugin{"bed": hooked(t, map[string][]group{"PreToolUse": {
+		{Hooks: []map[string]any{{"type": "command", "command": `gardenrt "${CLAUDE_PLUGIN_ROOT}/x.js"`}}},
+	}})})
+	runtime := filepath.Join(testrepo.Dir(t), "gardenrt")
+	testrepo.Write(t, filepath.Dir(runtime), map[string]string{"gardenrt": "#!/bin/sh\necho x >>\"$HOME/ran\"\n"})
+	if err := os.Chmod(runtime, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	links := config.RuntimeDir(w.beech)
+	if err := os.MkdirAll(links, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(runtime, filepath.Join(links, "gardenrt")); err != nil {
+		t.Fatal(err)
+	}
+	w.env[1] = "PATH="
+	ran := filepath.Join(w.home, "ran")
+
+	w.configure(config.Config{Rules: []config.Rule{w.rule("bed")}, Runtimes: map[string]config.Runtime{
+		"gardenrt": {Path: runtime, Version: "2.0"},
+	}})
+	if got := w.claude("PreToolUse", bash("ls")); got.SystemMessage != "" || testrepo.Read(t, ran) != "x\n" {
+		t.Errorf("registered: ran %q, %q", testrepo.Read(t, ran), got.raw)
+	}
+
+	// Without the runtime, nothing finds the program, and the person sees that the hook failed.
+	if err := os.Remove(filepath.Join(links, "gardenrt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ran); err != nil {
+		t.Fatal(err)
+	}
+	w.configure(config.Config{Rules: []config.Rule{w.rule("bed")}})
+	if got := w.claude("PreToolUse", bash("ls")); !strings.Contains(got.SystemMessage, "failed") ||
+		testrepo.Read(t, ran) != "" {
+		t.Errorf("not registered: ran %q, %q", testrepo.Read(t, ran), got.raw)
 	}
 }
 
