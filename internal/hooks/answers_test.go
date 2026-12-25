@@ -194,7 +194,17 @@ func TestRequiredNeeds(t *testing.T) {
 // A required hook is denied when a runtime that it names is older than the minimum, and a normal one runs.
 func TestRequiredRuntime(t *testing.T) {
 	w := newWorld(t, map[string]plugin{"bed": pre(t, "guard")})
-	bin, other := testrepo.Dir(t), testrepo.Dir(t)
+	bin := testrepo.Dir(t)
+	// Beech drops /tmp from PATH, and on Linux the folders of a test are there.
+	other, err := os.MkdirTemp("/var/tmp", "beech-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(other); err != nil {
+			t.Error(err)
+		}
+	})
 	// A runtime that is started would leave this file.
 	started := filepath.Join(w.home, "started")
 	for _, dir := range []string{bin, other} {

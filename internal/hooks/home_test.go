@@ -35,11 +35,12 @@ func TestFixedPathsOfAHook(t *testing.T) {
 		t.Errorf("a project: guard ran %d times", w.count("guard"))
 	}
 
-	// Without the package, the path stays and the hook fails as it would without the plugin.
+	// Without the package, the path stays and the hook fails as it would without the plugin. Some shells end with 2
+	// for a missing script, and that code of a hook is a deny.
 	w.does("guard", "")
 	w.switched(config.HooksOn, nil)
 	got := w.codex(w.dir)
-	if w.count("guard") != 0 || !strings.Contains(got.SystemMessage, "failed") {
+	if w.count("guard") != 0 || !strings.Contains(got.SystemMessage, "failed") && got.decided() != deny {
 		t.Errorf("guard ran %d times: %s", w.count("guard"), got.raw)
 	}
 }
