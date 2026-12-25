@@ -38,7 +38,7 @@ function body({ pkg, key }, context, items) {
     servers.length > 0 && [h('h4', {}, 'MCP servers'), list(servers.map((server) => serverRow(server, context)), '')],
     options.length > 0 && [h('h4', {}, 'Options'), list(options.map((option) => h('div', { class: 'line' },
       h('span', { class: 'grow' }, h('strong', {}, option.title || option.key), ' ', badge(option.state,
-        option.state === 'missing' ? 'warn' : undefined), option.value && ` ${option.value}`),
+        option.state === 'missing' ? 'warn' : undefined), option.value && [' ', h('span', { class: 'exact' }, option.value)]),
       h('button', {
         type: 'button',
         onclick: () => act({

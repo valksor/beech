@@ -1,5 +1,5 @@
 // MCP servers, secrets, logins and declared programs.
-import { call } from './api.js';
+import { call, pageText } from './api.js';
 import { badge, block, day, fold, h, list } from './dom.js';
 import { form } from './forms.js';
 
@@ -15,7 +15,9 @@ export function serverRow(server, { act }) {
     try {
       const found = await call('/api/check', { server: server.name });
       tools.replaceChildren(h('pre', { class: 'lines', tabindex: '0' }, block(found.lines ?? [])),
-        found.error ? h('p', { class: 'error' }, block(found.error.split('\n'))) : '');
+        found.error ? h('p', { class: 'error' }, block(pageText(found.error).split('\n'))) : '',
+        // The row has the button already when an earlier start showed the marks.
+        found.waiting_marks?.length > 0 && !(server.waiting_marks?.length > 0) ? approve() : '');
     } catch (error) {
       tools.replaceChildren(h('p', { class: 'error' }, error.message));
     }
@@ -25,6 +27,7 @@ export function serverRow(server, { act }) {
     type: 'button', class: extra?.danger ? 'danger' : undefined,
     onclick: () => act({ action, body: { server: server.name }, title, button, ...extra }),
   }, button);
+  const approve = () => change('server-approve', `Approve read-only marks of ${server.name}`, 'Approve marks');
   return h('div', {},
     h('div', { class: 'line' },
       h('span', { class: 'grow' }, h('strong', {}, server.name), ' ', badge(server.transport ?? 'unknown'), ' ',
@@ -34,7 +37,7 @@ export function serverRow(server, { act }) {
         server.waiting_marks?.length > 0 && h('div', { class: 'warning' },
           `Read-only marks that wait: ${server.waiting_marks.join(', ')}`)),
       h('button', { type: 'button', onclick: test }, 'Test'),
-      server.waiting_marks?.length > 0 && change('server-approve', `Approve read-only marks of ${server.name}`, 'Approve marks'),
+      server.waiting_marks?.length > 0 && approve(),
       server.login && change('logout', `Log out of ${server.name}`, 'Log out',
         { note: 'Beech forgets the login of this server.' })),
     server.transport === 'http' && fold('Log in', () => form([
@@ -81,7 +84,7 @@ export function secretForm({ act }, pkg, servers) {
 export function programForm({ act }, pkg) {
   return form([
     { name: 'name', label: 'Name', required: true },
-    { name: 'command', label: 'Command', kind: 'list', required: true, hint: 'The program, then one argument on each line.' },
+    { name: 'command', label: 'Command', kind: 'list', required: true, hint: 'One word on each line. Use a program of the package, or sh, python3 or node and then a script of the package.' },
     { name: 'arguments', label: 'The agent can add arguments', kind: 'check' },
     { name: 'description', label: 'Description (optional)' },
   ], 'Look at the program', (values) => act({

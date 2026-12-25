@@ -8,7 +8,9 @@ import (
 	"slices"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/manage"
+	"github.com/valksor/beech/internal/upstream"
 )
 
 // previewLimit is how many previews wait in memory. The oldest goes first.
@@ -184,12 +186,19 @@ func (s *Server) check(ctx context.Context, r *http.Request) (any, error) {
 	var result struct {
 		Lines manage.Lines `json:"lines"`
 		Error string       `json:"error,omitzero"`
+		// Waiting are the read-only marks of this start that no person approved, so the page can offer that.
+		Waiting []string `json:"waiting_marks,omitzero"`
 	}
 	for _, problem := range view.Problems {
 		result.Lines = append(result.Lines, "problem: "+problem)
 	}
-	if _, err := manage.CheckServer(ctx, &result.Lines, view, found, true); err != nil {
+	tools, err := manage.CheckServer(ctx, &result.Lines, view, found, true)
+	if err != nil {
 		result.Error = err.Error()
+		return result, nil
 	}
+	// reason: the view has reported a broken file, and the last valid copy applies here too
+	settings, _ := config.Load(view.Home)
+	_, result.Waiting, _ = upstream.Marks(tools, settings.Approved(found.Ref(), found.Source))
 	return result, nil
 }

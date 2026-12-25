@@ -266,7 +266,7 @@ func TestUIServerMarks(t *testing.T) {
 	var seen []string
 	status, text := p.do(http.MethodPost, "/api/check", `{"server":"weather"}`)
 	seen = append(seen, text)
-	if status != http.StatusOK || !strings.Contains(text, "forecast") {
+	if status != http.StatusOK || !strings.Contains(text, "forecast") || !strings.Contains(text, `"waiting_marks":["`) {
 		t.Errorf("%d %s", status, text)
 	}
 	found := p.preview(&seen, "server-approve", `{"server":"weather"}`)
@@ -275,6 +275,12 @@ func TestUIServerMarks(t *testing.T) {
 	}
 	if again := p.preview(&seen, "server-approve", `{"server":"weather"}`); !again.Preview.Nothing || again.ID != "" {
 		t.Errorf("%+v", again)
+	}
+	// What a person approved does not wait any more.
+	status, text = p.do(http.MethodPost, "/api/check", `{"server":"weather"}`)
+	seen = append(seen, text)
+	if status != http.StatusOK || strings.Contains(text, "waiting_marks") {
+		t.Errorf("%d %s", status, text)
 	}
 	_, text = p.do(http.MethodGet, "/api/state", "")
 	p.end()

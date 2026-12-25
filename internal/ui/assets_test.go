@@ -33,7 +33,7 @@ func pageFiles(t *testing.T) map[string]string {
 func TestThePageIsEmbeddedAndServed(t *testing.T) {
 	s := serve(t)
 	p := &page{s: s, client: &http.Client{}}
-	kinds := map[string]string{".js": "text/javascript", ".css": "text/css"}
+	kinds := map[string]string{".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 	served := 0
 	for name, text := range pageFiles(t) {
 		response, got := p.get("http://" + s.server.host + "/" + name)
@@ -61,7 +61,11 @@ func TestThePageIsEmbeddedAndServed(t *testing.T) {
 		}
 	}
 	_, index := p.get("http://" + s.server.host + "/")
-	for _, want := range []string{`<script type="module" src="/app.js">`, `<link rel="stylesheet" href="/style.css">`} {
+	wanted := []string{
+		`<script type="module" src="/app.js">`, `<link rel="stylesheet" href="/style.css">`,
+		`<link rel="icon" href="/icon.svg"`,
+	}
+	for _, want := range wanted {
 		if !strings.Contains(index, want) {
 			t.Errorf("no %s in %s", want, index)
 		}
@@ -77,10 +81,14 @@ func TestThePageHasNoForbiddenCall(t *testing.T) {
 	imported := regexp.MustCompile(`(?m)^(?:import|export) [^;]*?from '([^']+)'`)
 	files := pageFiles(t)
 	for name, text := range files {
+		// An SVG file has to name its language, which a browser does not load.
+		if path.Ext(name) == ".svg" {
+			text = strings.Replace(text, ` xmlns="http://www.w3.org/2000/svg"`, "", 1)
+		}
 		if found := forbidden.FindString(text); found != "" {
 			t.Errorf("%s has %q", name, found)
 		}
-		if path.Ext(name) == ".html" {
+		if path.Ext(name) == ".html" || path.Ext(name) == ".svg" {
 			if found := inline.FindString(text); found != "" {
 				t.Errorf("%s has %q", name, found)
 			}
@@ -128,7 +136,8 @@ func TestThePageAsksForEachChange(t *testing.T) {
 func TestThePageReplacesWordsThatExist(t *testing.T) {
 	var code strings.Builder
 	patterns := []string{
-		"../manage/*.go", "../config/*.go", "../catalog/*.go", "../store/*.go", "../../cmd/beech/show_projects.go",
+		"../manage/*.go", "../config/*.go", "../catalog/*.go", "../store/*.go", "../upstream/errors.go",
+		"../../cmd/beech/show_projects.go",
 	}
 	for _, pattern := range patterns {
 		files, err := filepath.Glob(pattern)

@@ -26,10 +26,10 @@ func (s *Server) newRoutes() *http.ServeMux {
 	return routes
 }
 
-// serveAsset gives a script or a style sheet of the page. index.html is a template, and is not one of them.
+// serveAsset gives a script, the style sheet or the icon of the page. index.html is a template, and is none of them.
 func serveAsset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
-	if kind := path.Ext(name); kind != ".js" && kind != ".css" {
+	if kind := path.Ext(name); kind != ".js" && kind != ".css" && kind != ".svg" {
 		http.NotFound(w, r)
 		return
 	}
