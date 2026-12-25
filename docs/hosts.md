@@ -118,6 +118,8 @@ Some packages have commands that only a person may start. The hooks of such a pa
 
 A project can have hooks of its own in `.claude/settings.json`. They run only after a person turned them on with `beech project set`. With `client: "claude-code"`, Beech leaves them to the client, because Claude Code runs them itself. If you turned the hooks of Claude Code off, leave `client` out. Then Beech runs them with your events.
 
+In a session with `"sandbox": "required"`, the hooks that Beech runs are in the sandbox too, and the person does not have to ask for it. With `client: "claude-code"`, Claude Code runs them itself, outside the sandbox. Each project has its own private folders. A person gives the hooks a grant with `beech project set <directory> --hooks on --sandbox`, followed by the flags of `beech grant set`, for example `--git` or `--read <path>`. If that grant is above `max_grants`, no hook of the project starts: `problems` names them, and at its event each one counts as failed.
+
 Name only those events and tools that you really control. For a tool, this means: the client waits for your answer before it runs the call, together with its own hooks, and does not run the call if you are gone. An approval step that comes after the hooks is not enough.
 
 The result:
@@ -159,6 +161,8 @@ Beech does not cut a grant down. If one part of the grant of a package is above 
 - its skills, commands and agents stay.
 
 If a required hook is above, `new` fails with `needs_sandbox`. `data.hooks` lists `hook` and `above`, in the form of `max_grants`. If a person approves more later, the required hook fails, so its call is denied.
+
+On macOS, a confined program can still read the environment of other programs of the same user: see [the limits](sandbox.md#limits-on-macos). Keep secrets out of the environment of your own process, and be careful with `network` in `max_grants`.
 
 On a computer that cannot confine a program, `new` fails with `sandbox_not_ready`, and the message says why.
 

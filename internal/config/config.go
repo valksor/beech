@@ -90,6 +90,8 @@ type Rule struct {
 	Required []Required `json:"required,omitzero"`
 	// Sandbox are the packages whose programs run in the sandbox, or "*" for all that the rule turns on.
 	Sandbox []string `json:"sandbox,omitzero"`
+	// Home turns on a mirrored home for the programs of a package, by "<package>@<marketplace>".
+	Home map[string]Mirror `json:"home,omitzero"`
 }
 
 // Role limits what a caller gets from what the rules turn on.
@@ -183,6 +185,7 @@ func (c Config) Validate() error {
 			checkEnv(key+".env", rule.Env),
 			checkRequired(key, rule),
 			checkSandbox(key+".sandbox", rule.Sandbox),
+			checkMirrors(key+".home", rule.Home),
 		); err != nil {
 			return err
 		}
@@ -395,13 +398,8 @@ func Load(dir string) (Config, error) {
 
 // Write replaces config.json, if it still has the bytes that Read returned, and the runtime links with it.
 func Write(ctx context.Context, home store.Store, before []byte, next Config) (err error) {
-	if err := next.Validate(); err != nil {
+	if err := next.writable(home.Dir()); err != nil {
 		return err
-	}
-	for name, runtime := range next.Runtimes {
-		if filepath.Dir(runtime.Path) == RuntimeDir(home.Dir()) {
-			return fmt.Errorf("the runtime %q cannot point into %s", name, RuntimeDir(home.Dir()))
-		}
 	}
 	unlock, err := home.Lock(ctx)
 	if err != nil {
@@ -409,20 +407,40 @@ func Write(ctx context.Context, home store.Store, before []byte, next Config) (e
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
 
-	_, now, err := Read(home.Dir())
-	if err != nil {
+	if err := unchanged(home.Dir(), before); err != nil {
 		return err
 	}
-	if !bytes.Equal(now, before) {
-		return errors.New("config.json changed while you answered: nothing changed")
-	}
-	if err := store.WriteJSON(filepath.Join(home.Dir(), configFile), next); err != nil {
+	return put(home.Dir(), next)
+}
+
+func (c Config) writable(home string) error {
+	if err := c.Validate(); err != nil {
 		return err
 	}
-	if err := writeLinks(home.Dir(), next.Runtimes); err != nil {
+	for name, runtime := range c.Runtimes {
+		if filepath.Dir(runtime.Path) == RuntimeDir(home) {
+			return fmt.Errorf("the runtime %q cannot point into %s", name, RuntimeDir(home))
+		}
+	}
+	return nil
+}
+
+func unchanged(dir string, before []byte) error {
+	_, now, err := Read(dir)
+	if err == nil && !bytes.Equal(now, before) {
+		err = errors.New("config.json changed while you answered: nothing changed")
+	}
+	return err
+}
+
+func put(dir string, next Config) error {
+	if err := store.WriteJSON(filepath.Join(dir, configFile), next); err != nil {
+		return err
+	}
+	if err := writeLinks(dir, next.Runtimes); err != nil {
 		return err
 	}
 	// The copy must not stay older than a change of the CLI.
-	_, err = Load(home.Dir())
+	_, err := Load(dir)
 	return err
 }

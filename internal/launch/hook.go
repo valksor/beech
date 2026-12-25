@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/claudedir"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -44,10 +45,14 @@ func PrepareHook(ctx context.Context, view catalog.View, client []string, hook H
 			result.Env = append(result.Env, client[i])
 		}
 	}
+	fixed := claudedir.FixedPaths(view.Listed())
 	if hook.Args == nil {
-		result.Path, result.Args = "/bin/sh", []string{"sh", "-c", hook.Command}
-	} else if err := result.direct(hook, paths, options); err != nil {
-		return Command{}, err
+		result.Path, result.Args = "/bin/sh", []string{"sh", "-c", fixed.Shell(hook.Command)}
+	} else {
+		hook.Command, hook.Args = fixedWords(fixed, hook.Command, hook.Args)
+		if err := result.direct(hook, paths, options); err != nil {
+			return Command{}, err
+		}
 	}
 	result.makeFolders(paths, identity)
 	return result, nil

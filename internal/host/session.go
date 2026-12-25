@@ -176,7 +176,7 @@ func (c *connection) create(home store.Store, in sessionParams) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := needsSandbox(covered.view); err != nil {
+	if err := needsSandbox(covered.view, content.Client); err != nil {
 		return nil, err
 	}
 	handle, key, folder, err := session.New(home, content)

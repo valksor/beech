@@ -63,7 +63,7 @@ func (c *connection) createChild(home store.Store, in sessionParams, given map[s
 	if err != nil {
 		return nil, err
 	}
-	if err := needsSandbox(covered.view); err != nil {
+	if err := needsSandbox(covered.view, effective.Client); err != nil {
 		return nil, err
 	}
 	if brief != nil {

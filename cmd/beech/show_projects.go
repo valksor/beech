@@ -29,6 +29,8 @@ type shownProjectHook struct {
 	// State is "on", or why Beech does not run it in other clients. Claude Code runs its hooks itself.
 	State       string     `json:"state"`
 	NotEnforced []shownGap `json:"not_enforced,omitempty"`
+	// Wrapper says that the shell wrapper of Claude Code does not get the hook.
+	Wrapper string `json:"wrapper,omitempty"`
 }
 
 // addProjects lists the hooks of the project itself, and what of the plugins of Claude Code does not fit Beech. It
@@ -42,8 +44,13 @@ func addProjects(out *shown, view catalog.View) {
 	project := projecthooks.Load(settings, view.Directory, view.MainDirectory)
 	out.Problems = append(out.Problems, project.Problems...)
 	names := server.ClaudeNames(view)
+	claude := slices.ContainsFunc(out.Profiles, func(p connect.State) bool { return p.Client == config.ClientClaude })
 	for _, h := range project.Hooks {
-		out.ProjectHooks = append(out.ProjectHooks, projectHook(out.Profiles, view.Directory, project, h, names))
+		entry := projectHook(out.Profiles, view.Directory, project, h, names)
+		if claude && h.Type == "command" && h.Command != "" && !projecthooks.Wrapped(h) {
+			entry.Wrapper = notWrapped
+		}
+		out.ProjectHooks = append(out.ProjectHooks, entry)
 	}
 	for _, h := range project.Elsewhere {
 		out.ProjectHooks = append(out.ProjectHooks, shownProjectHook{
@@ -52,6 +59,7 @@ func addProjects(out *shown, view catalog.View) {
 		})
 	}
 	addPluginProblems(out, view, settings.Profiles)
+	addHomes(out, view, settings, project)
 }
 
 func projectHook(
@@ -79,6 +87,8 @@ func projectHook(
 		switch {
 		case profile.Client == config.ClientClaude && beechOnly:
 			reason = "Claude Code does not see the tools of Beech by this name"
+		case profile.Client == config.ClientClaude && project.On && project.Entry.Sandbox:
+			reason = outsideBox
 		case profile.Client == config.ClientClaude || entry.State != hookOn:
 		case !slices.Contains(hooks.Events(profile.Client), h.Event):
 			reason = profile.Client + " has no " + h.Event + " event"
@@ -155,6 +165,9 @@ func printShownProjectHooks(out io.Writer, list []shownProjectHook) {
 		text += ": " + hook.State
 		for _, gap := range hook.NotEnforced {
 			text += "; not enforced in " + gap.Profile + ": " + gap.Reason
+		}
+		if hook.Wrapper != "" {
+			text += "; " + hook.Wrapper
 		}
 		line(out, "  %s", text)
 	}

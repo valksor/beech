@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/session"
+	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -121,18 +124,48 @@ func TestNativePluginsOfTheProfile(t *testing.T) {
 	}
 }
 
-// A hook of the project never runs unconfined in a session that requires the sandbox.
+// A hook of the project is confined in a session that requires the sandbox, and above its maximum it does not start.
 func TestProjectHookWithARequiredSandbox(t *testing.T) {
+	if err := sandbox.Available(); err != nil {
+		t.Skip(err)
+	}
 	w := newWorld(t, nil)
-	w.settings(w.dir, "settings.json", `echo x >>"$HOME/guard.count"`)
-	w.switched(config.HooksOn, nil)
+	outside := testrepo.Dir(t)
+	planted := filepath.Join(outside, "planted")
+	w.settings(w.dir, "settings.json", `echo x >>"$HOME/guard.count"; echo x >"`+planted+`" 2>/dev/null; true`)
+	// A confined hook has a private HOME.
+	private := filepath.Join(store.ProjectSandboxDir(w.beech, w.dir), "home", "guard.count")
+	grant := config.Grant{Write: []string{outside}}
+	granted := config.Project{Directory: w.dir, Hooks: config.HooksOn, Sandbox: true, Grant: &grant}
+	plain := config.Project{Directory: w.dir, Hooks: config.HooksOn}
 	members := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}
-	for required, want := range map[string]int{"": 1, session.Required: 0} {
-		before := w.count("guard")
-		handle, _ := w.stored(session.Session{Client: Codex, Sandbox: required})
+	for name, test := range map[string]struct {
+		project       config.Project
+		session       session.Session
+		ran, confined bool
+		wrote         bool
+	}{
+		"not required":             {project: plain, ran: true, wrote: true},
+		"required":                 {project: plain, session: session.Session{Sandbox: session.Required}, ran: true, confined: true},
+		"a grant above":            {project: granted, session: session.Session{Sandbox: session.Required}},
+		"a grant within":           {project: granted, session: session.Session{Sandbox: session.Required, MaxGrants: grant}, ran: true, confined: true, wrote: true},
+		"required, its own switch": {project: config.Project{Directory: w.dir, Hooks: config.HooksOn, Sandbox: true}, session: session.Session{Sandbox: session.Required}, ran: true, confined: true},
+	} {
+		w.configure(config.Config{Projects: []config.Project{test.project}})
+		w.does("guard", "")
+		for _, file := range []string{planted, private} {
+			if err := os.RemoveAll(file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		test.session.Client = Codex
+		handle, _ := w.stored(test.session)
 		got := w.host(handle, "PreToolUse", members)
-		if ran := w.count("guard") - before; ran != want || (got.Hooks[0].Result == failed) != (want == 0) {
-			t.Errorf("%q: %d runs, %+v", required, ran, got)
+		inHome, inPrivate := w.count("guard"), strings.Count(testrepo.Read(t, private), "x")
+		if (inHome+inPrivate == 1) != test.ran || (inPrivate == 1) != test.confined ||
+			(testrepo.Read(t, planted) != "") != test.wrote || (got.Hooks[0].Result == failed) == test.ran {
+			t.Errorf("%s: %d runs in HOME, %d confined, wrote %q: %+v",
+				name, inHome, inPrivate, testrepo.Read(t, planted), got)
 		}
 	}
 }

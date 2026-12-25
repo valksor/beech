@@ -292,6 +292,7 @@ func TestShow(t *testing.T) {
     }
   ],
   "project_hooks": [],
+  "fixed_paths": [],
   "can_send_data": [],
   "sandbox": [],
   "values": [],

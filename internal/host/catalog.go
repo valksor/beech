@@ -47,5 +47,5 @@ func (c *connection) catalog(_ context.Context, params jsontext.Value) (any, err
 		Items    []server.Entry   `json:"items"`
 		NotRun   []catalog.NotRun `json:"not_run"`
 		Problems []string         `json:"problems"`
-	}{entries, view.NotRunHere(), append([]string{}, slices.Concat(view.Problems, problems, aboveProblems(view))...)}, nil
+	}{entries, view.NotRunHere(), append([]string{}, slices.Concat(view.Problems, problems, aboveProblems(view, content.Client))...)}, nil
 }

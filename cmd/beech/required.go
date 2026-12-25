@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -146,6 +147,9 @@ func ruleNotes(view catalog.View, rule config.Rule) []string {
 		notes = append(notes, "Sandbox: the programs of "+strings.Join(rule.Sandbox, ", ")+" run in the sandbox of "+
 			"Beech, also their hooks. \"*\" is each package that this rule turns on. They get more only with "+
 			"\"beech grant set\".")
+	}
+	for _, key := range slices.Sorted(maps.Keys(rule.Home)) {
+		notes = append(notes, mirrorNote("the programs of "+key, rule.Home[key]))
 	}
 	return notes
 }

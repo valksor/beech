@@ -40,6 +40,8 @@ type shown struct {
 	Hooks []shownHook `json:"hooks"`
 	// ProjectHooks are those that the project itself declares for Claude Code.
 	ProjectHooks []shownProjectHook `json:"project_hooks"`
+	// FixedPaths are the packages, and "project", that may need a mirrored home.
+	FixedPaths []string `json:"fixed_paths"`
 	// CanSendData are packages that keep items from agents, and whose hooks and tools can send data.
 	CanSendData []string `json:"can_send_data"`
 	// Sandbox are the packages whose programs run in the sandbox here.
@@ -145,7 +147,7 @@ func shownFrom(view catalog.View) shown {
 		Problems: append([]string{}, slices.Concat(view.Problems, view.Notes, view.RuntimeProblems)...),
 		Offered:  []shownItem{}, NotOffered: []shownItem{}, Servers: []shownServer{}, Values: []shownValue{},
 		Programs: []shownProgram{}, Profiles: []connect.State{}, Hooks: []shownHook{}, CanSendData: []string{},
-		Sandbox: []shownSandbox{}, ProjectHooks: []shownProjectHook{},
+		Sandbox: []shownSandbox{}, ProjectHooks: []shownProjectHook{}, FixedPaths: []string{},
 	}
 	for _, item := range view.Items {
 		entry := shownItem{item.Name, item.Info.Kind, item.PackageName(), item.Info.Description, item.Reason}
@@ -317,6 +319,7 @@ func printShown(out io.Writer, view shown) {
 	printShownPrograms(out, view.Programs)
 	printShownHooks(out, view)
 	printShownProjectHooks(out, view.ProjectHooks)
+	printShownFixedPaths(out, view.FixedPaths)
 	if view.OpenSessions > 0 {
 		line(out, "open sessions of hosts: %d", view.OpenSessions)
 	}

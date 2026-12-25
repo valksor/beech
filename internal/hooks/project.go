@@ -30,6 +30,14 @@ func projectHooks(view catalog.View) []catalog.Hook {
 	return result
 }
 
+// ProjectHooks are the hooks of the project that Beech runs for a client of this name.
+func ProjectHooks(view catalog.View, client string) []catalog.Hook {
+	if client == ClaudeCode {
+		return nil
+	}
+	return projectHooks(view)
+}
+
 // Fits reports whether a matcher of the event takes one of the tool names. No name fits an event without a tool.
 func Fits(matcher, event string, names []string) bool {
 	return toolEvent(event) && slices.ContainsFunc(names, func(name string) bool {

@@ -42,7 +42,7 @@ func runRule(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	var rule config.Rule
 	var dir string
-	var env, required, programs, explicit []string
+	var env, required, programs, explicit, mirrored []string
 	var asJSON bool
 	want := 1
 	switch args[0] {
@@ -60,6 +60,7 @@ func runRule(ctx context.Context, args []string) error {
 		repeated(flags, "required-program", &programs)
 		repeated(flags, "required-explicit", &explicit)
 		repeated(flags, "sandbox", &rule.Sandbox)
+		repeated(flags, "mirror-home", &mirrored)
 	case "remove":
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -71,7 +72,7 @@ func runRule(ctx context.Context, args []string) error {
 	if args[0] == "list" {
 		return listRules(os.Stdout, asJSON)
 	}
-	rule.Name = values[0]
+	rule.Name, rule.Home = values[0], mirrorRules(mirrored)
 	if rule.Env, err = pairs("--env", "=", env, nil); err != nil {
 		return err
 	}
@@ -269,9 +270,9 @@ func listRules(out io.Writer, asJSON bool) error {
 		for _, entry := range rule.Required {
 			required = append(required, requiredText(entry))
 		}
-		line(out, "%s  %s%s%s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
+		line(out, "%s  %s%s%s%s%s%s%s%s", rule.Name, where, listText("packages", rule.Packages),
 			listText("items", rule.Items), listText("off", rule.Off), listText("env", env), listText("required", required),
-			listText("sandbox", rule.Sandbox))
+			listText("sandbox", rule.Sandbox), listText("mirror-home", slices.Sorted(maps.Keys(rule.Home))))
 		for _, text := range hookLines(view, rule) {
 			line(out, "%s", text)
 		}

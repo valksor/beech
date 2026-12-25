@@ -30,6 +30,10 @@ A warning names each host that was refused.
 
 `sh` and `bash` of macOS write a here-document to a file in `/tmp`, which the sandbox keeps closed. A hook that fails there counts as failed. `--here-documents` opens files of the form `/private/tmp/sh-thd-<number>`. The programs can then read and change the here-documents that other shells keep in `/tmp`. Linux needs no grant: the sandbox has its own `/tmp`.
 
+## Limits on macOS
+
+- **A confined program can read the environment and the command line of the other programs of the same user.** macOS has no sandbox rule that closes this. Only programs of the system and those that are signed as restricted hide their environment. So a password or key in an environment variable is not safe from a package, for example one in your shell, or one that an MCP server gets from Beech. Without a network grant, the program can give what it read only to the agent, or to what a grant lets it write. So give the network only to a package that you trust with these values. Linux does not have this limit.
+
 ## Limits on Linux
 
 - Git data is covered where it is at the start. In a folder that a grant lets a program write, it can make new Git data.

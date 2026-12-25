@@ -191,6 +191,12 @@ func printHookProfile(out io.Writer, profile connect.State) {
 	}
 	line(out, "    hooks: %s", status)
 	line(out, "    hook file: %s", profile.HookFile)
+	if wrapper := profile.WrapperStatus; wrapper != "" {
+		if profile.WrapperDetail != "" {
+			wrapper += ": " + profile.WrapperDetail
+		}
+		line(out, "    shell wrapper: %s", wrapper)
+	}
 	run := profile.LastHook
 	if run == nil {
 		line(out, "    last hook run: never seen")

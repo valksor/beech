@@ -55,12 +55,8 @@ func switchSource(
 	if err != nil {
 		return err
 	}
-	diff, err := candidate.Diff(ctx, old)
-	if err != nil {
+	if err := printDiff(ctx, os.Stdout, candidate, old); err != nil {
 		return err
-	}
-	for text := range bytes.SplitSeq(bytes.TrimSuffix(diff, []byte("\n")), []byte("\n")) {
-		line(os.Stdout, "%s", text)
 	}
 	found, err := newRuntimes(ctx, os.Stdout, home, candidate.Snapshot)
 	if err != nil {
@@ -117,6 +113,17 @@ func rollbackSource(ctx context.Context, name string) error {
 	}
 	line(os.Stdout, "Rolled back the marketplace %s.", name)
 	cleanup(ctx, home)
+	return nil
+}
+
+func printDiff(ctx context.Context, out io.Writer, candidate *store.Candidate, old store.Snapshot) error {
+	diff, err := candidate.Diff(ctx, old)
+	if err != nil {
+		return err
+	}
+	for text := range bytes.SplitSeq(bytes.TrimSuffix(diff, []byte("\n")), []byte("\n")) {
+		line(out, "%s", text)
+	}
 	return nil
 }
 
@@ -180,7 +187,7 @@ func followSource(ctx context.Context, name string, follow bool) error {
 
 // cleanup follows each change of the store. The change has succeeded, so a failure is only a warning.
 func cleanup(ctx context.Context, home store.Store) {
-	if err := home.Cleanup(ctx); err != nil {
+	if err := errors.Join(home.Cleanup(ctx), tidy(home)); err != nil {
 		// reason: a warning that cannot be printed changes nothing
 		_, _ = fmt.Fprintln(os.Stderr, escapeLines("beech: warning: the cleanup failed: "+err.Error()))
 	}

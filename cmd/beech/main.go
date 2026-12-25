@@ -72,9 +72,14 @@ const usage = `usage:
   beech option set <package> <key>            store a value that a package asks for in "userConfig"
   beech option list [--json]                  those values, without the sensitive ones
   beech option remove <package> <key>
-  beech project set <directory> --hooks <on|off|pinned>
+  beech project set <directory> --hooks <on|off|pinned> [--mirror-home[=<name>,...]] [--sandbox
+                    [--git] [--read <path>]... [--write <path>]... [--program <name>]...
+                    [--network <origin>|all]... [--decide] [--here-documents]]
                                               run the hooks of the project itself in clients other than
-                                              Claude Code, with pinned only those that you approved
+                                              Claude Code, with pinned only those that you approved,
+                                              with --sandbox in the sandbox with that grant. In
+                                              Claude Code, the shell wrapper of "beech connect"
+                                              gives them the packages of Beech
   beech project approve <directory>           show what changed, ask, and approve it
   beech project list [--json]                 the projects whose hooks Beech runs
   beech project remove <directory>            run them no longer
@@ -101,9 +106,12 @@ const usage = `usage:
   beech rule list [--json]                    the rules, and their hooks
   beech rule set <name> (--dir <path> | --global) [--package <p>]... [--item <i>]... [--off <x>]...
                  [--env <NAME>=<value>]... [--required <h>]... [--required-program <h>=<program>]...
-                 [--required-explicit <h>]... [--sandbox <p|*>]...
+                 [--required-explicit <h>]... [--sandbox <p|*>]... [--mirror-home <p>[=<name>,...]]...
                                               with --sandbox the programs of <p>, or of each package that
-                                              the rule turns on, run in a sandbox, and do not start without
+                                              the rule turns on, run in a sandbox, and do not start without,
+                                              with --mirror-home the programs of <p> get as HOME a folder
+                                              that links your home, and of ".claude" the folder of Beech
+                                              and the named items, for scripts with fixed paths
   beech grant set <p> [--git] [--read <path>]... [--write <path>]... [--program <name>]...
                   [--network <origin>|all]... [--decide] [--here-documents]
                                               what the programs of <p> get in the sandbox, in place of the
@@ -118,6 +126,9 @@ const usage = `usage:
   beech role remove <name>
   beech show [<directory>] [--role <name>] [--json]
                                               what a caller gets there, and why not the rest
+  beech export [<file>]                       your choices for another computer, without secrets and
+                                              logins, see docs/second-computer.md
+  beech import <file>                         show what a file of "beech export" gives, ask, and apply it
 
 <p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program|hook>/<name> or server/<name> for a
 server that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
@@ -167,10 +178,16 @@ func run(ctx context.Context, args []string) error {
 			return runHookWorker(ctx, args[1:])
 		case codemode.WorkerCommand: // not in the usage, because only "beech mcp" starts it
 			return runExecuteWorker(args[1:])
+		case wrapCommand:
+			return runWrapPlan(ctx)
 		case "role":
 			return runRole(ctx, args[1:])
 		case "show":
 			return runShow(args[1:])
+		case "export":
+			return runExport(ctx, args[1:])
+		case "import":
+			return runImport(ctx, args[1:])
 		case "run":
 			return runProgram(ctx, args[1:])
 		case "command":

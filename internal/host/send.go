@@ -44,7 +44,7 @@ func check(home store.Store, content session.Session) (covered, error) {
 			result.problems = append(result.problems, fmt.Sprintf("%q in \"off\" names nothing that is installed", text))
 		}
 	}
-	result.problems = append(result.problems, aboveProblems(view)...)
+	result.problems = append(result.problems, aboveProblems(view, content.Client)...)
 	send, gaps, problem := reach(home, content, view)
 	if problem != "" {
 		result.problems = append(result.problems, problem)
