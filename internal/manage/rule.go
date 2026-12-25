@@ -164,18 +164,19 @@ type Requirement struct {
 func (m Manager) SetRule(ctx context.Context, rule config.Rule, required Requirement) (*Change, error) {
 	return m.Config(ctx, func(settings *config.Config) (Edit, error) {
 		rule := rule
-		// Rules and roles do not change which packages and hooks are installed.
-		view := catalog.Resolve(catalog.Caller{Role: scope.DefaultRole, Dir: m.Caller.Dir, DirErr: m.Caller.DirErr})
+		view := m.installed()
 		var err error
 		if rule.Required, err = RequiredHooks(view, required.Hooks, required.Programs, required.Explicit); err != nil {
 			return Edit{}, err
 		}
 		result := Edit{Title: "rule " + rule.Name, New: rule, Notes: RuleNotes(view, rule)}
+		before := slices.Clone(settings.Rules)
 		if i := ruleIndex(settings, rule.Name); i >= 0 {
 			result.Old, settings.Rules[i] = settings.Rules[i], rule
 		} else {
 			settings.Rules = append(settings.Rules, rule)
 		}
+		result.Notes = append(result.Notes, RuleLosses(view, before, settings.Rules, rule.Name)...)
 		return result, nil
 	})
 }
@@ -188,9 +189,16 @@ func (m Manager) RemoveRule(ctx context.Context, name string) (*Change, error) {
 			return Edit{}, fmt.Errorf("no rule has the name %q: \"beech rule list\" shows the names", name)
 		}
 		result := Edit{Title: "rule " + name, Old: settings.Rules[i]}
+		before := slices.Clone(settings.Rules)
 		settings.Rules = slices.Delete(settings.Rules, i, i+1)
+		result.Notes = RuleLosses(m.installed(), before, settings.Rules, name)
 		return result, nil
 	})
+}
+
+// installed is the view for what is installed. Rules and roles do not change which packages and hooks are.
+func (m Manager) installed() catalog.View {
+	return catalog.Resolve(catalog.Caller{Role: scope.DefaultRole, Dir: m.Caller.Dir, DirErr: m.Caller.DirErr})
 }
 
 func ruleIndex(settings *config.Config, name string) int {

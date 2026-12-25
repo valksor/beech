@@ -1,6 +1,6 @@
 // One change: what it does, then one button with its name.
 import { call, pageText } from './api.js';
-import { block, h, link } from './dom.js';
+import { asIs, block, h, link } from './dom.js';
 
 const diffKind = (text) => {
   if (/^(diff |index |--- |\+\+\+ |@@)/.test(text)) return 'meta';
@@ -15,10 +15,10 @@ function preview(found) {
   return [
     access.length > 0 && h('section', { class: 'access', 'aria-labelledby': 'access-title' },
       h('h3', { id: 'access-title' }, 'What this newly lets run or reach'),
-      h('ul', {}, access.map((text) => h('li', {}, text)))),
+      h('ul', {}, access.map((text) => h('li', {}, block([text]))))),
     summary.length > 0 && h('section', {}, h('h3', {}, 'What changes'), lines(summary)),
     diff.length > 0 && h('details', { open: true }, h('summary', {}, `Full difference, ${diff.length} lines`),
-      h('pre', { class: 'diff', tabindex: '0' }, diff.map((text) => h('span', { class: diffKind(text) }, block([text]))))),
+      h('pre', { class: 'diff', tabindex: '0' }, diff.map((text) => h('span', { class: diffKind(text) }, asIs(text))))),
   ];
 }
 
@@ -26,7 +26,7 @@ function report(done) {
   return h('section', { role: 'status' },
     h('h3', {}, 'Done'),
     done.lines?.length > 0 && lines(done.lines),
-    done.warnings?.map((text) => h('p', { class: 'warning' }, pageText(text))),
+    done.warnings?.map((text) => h('p', { class: 'warning' }, block([pageText(text)]))),
     done.after?.length > 0 && lines(done.after),
     done.address && h('p', {}, 'Log in with your browser. If it did not open, use this address: ', link(done.address)));
 }

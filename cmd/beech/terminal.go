@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -140,8 +141,18 @@ func hiddenLine(in io.Reader) (string, error) {
 	}
 }
 
-// escape writes each character that is not printable, such as a terminal control code, as \x1b or \u009b.
+var spaceRun = regexp.MustCompile(" {9,}")
+
+// escape is escapeExact for a line of Beech. A long run of spaces becomes a mark, so that the text after it cannot
+// pass for a line of its own where a terminal wraps.
 func escape(text string) string {
+	return spaceRun.ReplaceAllStringFunc(escapeExact(text), func(run string) string {
+		return fmt.Sprintf("[%d spaces]", len(run))
+	})
+}
+
+// escapeExact writes each character that is not printable, such as a terminal control code, as \x1b or \u009b.
+func escapeExact(text string) string {
 	var result strings.Builder
 	for _, c := range text {
 		if unicode.IsPrint(c) {

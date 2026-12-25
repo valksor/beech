@@ -165,7 +165,14 @@ func (m Manager) SetProject(ctx context.Context, name string, choice ProjectChoi
 			settings.Projects = append(settings.Projects, entry)
 			return result, nil
 		}
-		result.Old = ShownProjectOf(settings.Projects[i])
+		old := settings.Projects[i]
+		result.Old = ShownProjectOf(old)
+		// The new entry takes the place of the approval, so a yes also approves what changed since.
+		if old.Hooks == config.HooksPinned {
+			if differences := projecthooks.Differences(old.Pinned, Supported(project)); len(differences) > 0 {
+				result.Notes = append(append(result.Notes, "A yes also approves these changed hooks:"), differences...)
+			}
+		}
 		entry.Directory = settings.Projects[i].Directory
 		settings.Projects[i] = entry
 		return result, nil

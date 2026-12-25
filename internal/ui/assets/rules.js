@@ -58,7 +58,8 @@ function ruleRow(rule, context) {
       type: 'button', class: 'danger',
       onclick: () => context.act({
         action: 'rule-remove', body: { name: rule.name }, title: `Remove the rule ${rule.name}`, button: 'Remove rule',
-        danger: true, note: 'What only this rule turns on is then off.',
+        danger: true, note: 'What only this rule turns on is then off. Its "off", sandbox and required hooks go too, '
+          + 'unless another rule has them.',
       }),
     }, 'Remove'));
 }

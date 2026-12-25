@@ -252,6 +252,20 @@ func (c *Candidate) Diff(ctx context.Context, old Snapshot) ([]byte, error) {
 	return slices.Concat(text, []byte("Packages of other repositories:\n"), others), nil
 }
 
+// Diff is Candidate.Diff for two snapshots that the store has, as a rollback compares them.
+func (s Store) Diff(ctx context.Context, old, next Snapshot) (_ []byte, err error) {
+	temp, err := s.fetchFolder()
+	if err != nil {
+		return nil, err
+	}
+	candidate := &Candidate{Snapshot: next, temp: temp}
+	defer func() { err = errors.Join(err, candidate.Close()) }()
+	if _, err := runGit(ctx, "init", "--quiet", "--bare", "--template=", candidate.repo()); err != nil {
+		return nil, fmt.Errorf("make a temporary repository: %w", err)
+	}
+	return candidate.Diff(ctx, old)
+}
+
 // copySides puts the old and the new files below "a" and "b": the marketplace folder, and each remote package.
 func copySides(old, next Snapshot, market, packages string) error {
 	name := next.Marketplace.Name

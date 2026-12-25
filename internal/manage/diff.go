@@ -19,10 +19,14 @@ func PrintDiff(ctx context.Context, out *Lines, candidate *store.Candidate, old 
 	if err != nil {
 		return err
 	}
+	diffLines(out, diff)
+	return nil
+}
+
+func diffLines(out *Lines, diff []byte) {
 	for text := range bytes.SplitSeq(bytes.TrimSuffix(diff, []byte("\n")), []byte("\n")) {
 		line(out, "%s", text)
 	}
-	return nil
 }
 
 // PrintWaiting shows why a check did not apply a commit.

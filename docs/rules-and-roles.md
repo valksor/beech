@@ -18,6 +18,7 @@ In `~/garden/beds`, the agent gets both packages without the command `water`.
 - All rules that apply are added up. An `--off` of any of them wins over what another turns on.
 - One exception: a [required hook](hooks.md#required-hooks) still runs when another rule turns it off.
 - `beech rule set` replaces the whole rule of that name. It shows the old and the new rule, and asks.
+- A change or a removal of a rule names what the rules protect less after it: an `--off`, the sandbox and a required hook. A change of a role names what the role gets more.
 - `--env NAME=VALUE` gives a value to the programs of the packages. The global rules count first, then a deeper directory wins. It is no place for a secret: use [credentials](credentials.md).
 - `beech rule list` shows the rules. `beech rule remove <name>` removes one.
 

@@ -1,13 +1,19 @@
 // Each text reaches the page through here, as a text node. Nothing is ever read as markup or code.
 
-// safe shows control, format and other unprintable characters as the terminal does.
-export function safe(value) {
+// exact shows control, format and other unprintable characters as the terminal does.
+function exact(value) {
   return String(value).replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, (found) => {
     let escaped = '';
     for (let i = 0; i < found.length; i += 1) escaped += `\\u${found.charCodeAt(i).toString(16).padStart(4, '0')}`;
     return escaped;
   });
 }
+
+// safe is exact, and a long run of spaces becomes a mark, as in the terminal.
+export const safe = (value) => exact(value).replace(/ {9,}/g, (run) => `[${run.length} spaces]`);
+
+// asIs is a line of the difference of files, which keeps its spaces.
+export const asIs = (text) => document.createTextNode(`${exact(text)}\n`);
 
 export function h(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -24,8 +30,9 @@ export function h(tag, attributes = {}, ...children) {
   return node;
 }
 
-// block shows each text on a line of its own. A line break inside a text stays visible, so it cannot forge a line.
-export const block = (texts) => texts.flatMap((text) => [safe(text), document.createTextNode('\n')]);
+// block shows each text as a block of its own, with the lines that wrap indented, so that no part of a text can pass
+// for a line of its own. A line break inside a text stays visible.
+export const block = (texts) => texts.map((text) => h('span', { class: 'text' }, text));
 
 // link makes a link only of an https address. All else stays text.
 export function link(address) {

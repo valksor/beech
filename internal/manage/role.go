@@ -3,6 +3,7 @@ package manage
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/scope"
@@ -13,7 +14,7 @@ func (m Manager) SetRole(ctx context.Context, name string, role config.Role) (*C
 	return m.Config(ctx, func(settings *config.Config) (Edit, error) {
 		result := Edit{Title: "role " + name, New: role}
 		if old, exists := settings.Roles[name]; exists {
-			result.Old = old
+			result.Old, result.Notes = old, widerNotes(old, role)
 		}
 		// Without a default role, no role other than "default" means an empty list.
 		if name != scope.DefaultRole && len(settings.Roles) == 0 {
@@ -40,8 +41,17 @@ func (m Manager) RemoveRole(ctx context.Context, name string) (*Change, error) {
 		result.Old = old
 		delete(settings.Roles, name)
 		if name == scope.DefaultRole {
-			result.Notes = Lines{"Without a default role, a caller with no role gets all that the rules allow."}
+			result.Notes = append(Lines{"Without a default role, a caller with no role gets all that the rules allow."},
+				widerNotes(old, config.Role{All: true, Write: true})...)
 		}
 		return result, nil
 	})
+}
+
+func widerNotes(old, next config.Role) Lines {
+	wider := Wider(old, next)
+	if len(wider) == 0 {
+		return nil
+	}
+	return Lines{"Wider than before: " + strings.Join(wider, ", ")}
 }

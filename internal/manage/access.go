@@ -9,7 +9,8 @@ import (
 	"github.com/valksor/beech/internal/store"
 )
 
-// accessLines are what next lets run or reach and old did not. A terminal shows these facts in Diff and Lines.
+// accessLines are what next lets run or reach and old did not: first each new dependency and each changed file of a
+// package that can run something. A terminal shows these facts in Diff and Lines.
 func accessLines(home store.Store, old, next store.Snapshot) (Lines, error) {
 	changes, err := store.Compare(old, next)
 	if err != nil {
@@ -17,7 +18,13 @@ func accessLines(home store.Store, old, next store.Snapshot) (Lines, error) {
 	}
 	// Not the last valid copy, as for a check: it can lack the newest rule.
 	settings, _, unread := config.Read(home.Dir())
-	result := Lines(follow.Reasons(old, next, settings, unread))
+	result := dependencyAndFileLines(changes)
+	// A dependency of another marketplace is a reason too, in the same words.
+	for _, reason := range follow.Reasons(old, next, settings, unread) {
+		if !slices.Contains(result, reason) {
+			result = append(result, reason)
+		}
+	}
 	for _, change := range changes {
 		pkg := change.New
 		if pkg == nil || pkg.Unavailable != "" {
@@ -52,6 +59,53 @@ func accessLines(home store.Store, old, next store.Snapshot) (Lines, error) {
 		}
 	}
 	return result, nil
+}
+
+// dependencyAndFileLines are each new dependency, and then each changed file of a package that can run something.
+func dependencyAndFileLines(changes []store.PackageChange) Lines {
+	var result, files Lines
+	for _, change := range changes {
+		pkg := change.New
+		if pkg == nil || pkg.Unavailable != "" {
+			continue
+		}
+		var had []pkgformat.Dependency
+		if change.Old != nil {
+			had = change.Old.Dependencies
+		}
+		for _, dependency := range pkg.Dependencies {
+			if !slices.ContainsFunc(had, func(d pkgformat.Dependency) bool {
+				return d.Name == dependency.Name && d.Marketplace == dependency.Marketplace
+			}) {
+				line(&result, "%s has a new dependency on %s@%s", pkg.Name, dependency.Name, dependency.Marketplace)
+			}
+		}
+		if canRun(*pkg) {
+			fileLines(&files, change)
+		}
+	}
+	return append(result, files...)
+}
+
+// canRun reports whether the package has something that runs: then each of its files can be a part of it.
+func canRun(pkg pkgformat.Package) bool {
+	return slices.ContainsFunc(pkg.Components, func(c pkgformat.Component) bool {
+		return slices.Contains(runnable, c.Kind)
+	}) || slices.ContainsFunc(pkg.Items, func(item pkgformat.Item) bool {
+		return item.InlineShell || len(item.Executables) > 0
+	})
+}
+
+func fileLines(out *Lines, change store.PackageChange) {
+	for _, file := range change.Files.Added {
+		line(out, "%s: added file: %s%s", change.Name, file.Path, fileKind(file.File))
+	}
+	for _, file := range change.Files.Removed {
+		line(out, "%s: removed file: %s%s", change.Name, file.Path, fileKind(file.File))
+	}
+	for _, pair := range change.Files.Changed {
+		line(out, "%s: changed file: %s (%s)", change.Name, pair.New.Path, fileDifference(pair.Old.File, pair.New.File))
+	}
 }
 
 func newSides[T any](pairs []store.Pair[T]) []T {

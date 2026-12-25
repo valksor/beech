@@ -292,8 +292,8 @@ func TestUpdateShowsEachChange(t *testing.T) {
 
 	// Rollback: once with a no, once, and again to go forward.
 	output = no(t, beech, "source", "rollback", "m")
-	contains(t, output, "version: 1.1.0 to 1.0.0", "removed: skill tools:new", "added: skill tools:gone")
-	lacks(t, output, "diff --git")
+	// A rollback shows the difference of the files, as the update did.
+	contains(t, output, "version: 1.1.0 to 1.0.0", "removed: skill tools:new", "added: skill tools:gone", "diff --git")
 	yes(t, "source", "rollback", "m")
 	if got := sourceOf(t, "m"); got.Active != first.Active || got.Previous != second.Active {
 		t.Errorf("%+v", got)

@@ -48,7 +48,7 @@ With `follow`, Beech applies new commits while `beech mcp` runs, at most once an
 
 ## Going back and removing
 
-`rollback` goes back to the one snapshot before, and stops `follow`.
+`rollback` goes back to the one snapshot before, and stops `follow`. It shows the difference of the files, as `update` does.
 
 ```
 beech package remove tools@garden

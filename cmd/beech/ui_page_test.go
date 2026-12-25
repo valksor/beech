@@ -156,7 +156,9 @@ func TestUIShowsAccessFirst(t *testing.T) {
 		return found
 	}
 	testrepo.Write(t, repo, map[string]string{"seeds/skills/sow/SKILL.md": "---\ndescription: sows\n---\nMore.\n"})
-	if found := update(); len(found.Preview.Access) != 0 {
+	// The package can run a program, so a changed file of it is listed, and nothing else.
+	text := []string{"seeds: changed file: skills/sow/SKILL.md (content)"}
+	if found := update(); !slices.Equal(found.Preview.Access, text) {
 		t.Errorf("a change of text: %q", found.Preview.Access)
 	}
 	testrepo.Write(t, repo, map[string]string{"seeds/.mcp.json": server(`"X-Key":"${SECOND_KEY}"`)})

@@ -419,16 +419,7 @@ func TestImportSaysInWordsWhatChangesForARequiredHook(t *testing.T) {
 	other := folder(t, filepath.Join(b.home, "other"))
 	imports(t, saved(t, file), step{pathQuestion, beds}, step{pathQuestion, notes}, step{lastQuestion, "yes"})
 
-	shown := func(change func(*config.Rule), first ...step) string {
-		changed := edited(t, file, func(f *transfer.File) { change(&f.Rules[0].Rule) })
-		steps := append(first, step{pathQuestion, beds}, step{pathQuestion, notes}, step{whichOne, "file"},
-			step{lastQuestion, "no"})
-		output, err := converse(t, []string{"import", changed}, steps...)
-		if err == nil || !strings.Contains(output, "not approved") {
-			t.Fatalf("%v: %s", err, output)
-		}
-		return output
-	}
+	shown := refusedRule(t, file, beds, notes)
 	output := shown(func(r *config.Rule) {
 		r.Directory = "~/elsewhere"
 		r.Required[0].Events = []config.HookEvent{{Event: "PreToolUse", Matcher: "Write"}}
@@ -444,6 +435,22 @@ func TestImportSaysInWordsWhatChangesForARequiredHook(t *testing.T) {
 	// A change of something else of the rule says nothing of the required hook.
 	output = shown(func(r *config.Rule) { r.Sandbox = []string{"*"} })
 	lacks(t, output, "now guard", "now has")
+}
+
+// refusedRule imports the file with a changed first rule, answers no, and returns what the terminal showed. first are
+// the questions that come before those of the two folders.
+func refusedRule(t *testing.T, file, beds, notes string) func(func(*config.Rule), ...step) string {
+	return func(change func(*config.Rule), first ...step) string {
+		t.Helper()
+		changed := edited(t, file, func(f *transfer.File) { change(&f.Rules[0].Rule) })
+		steps := append(first, step{pathQuestion, beds}, step{pathQuestion, notes}, step{whichOne, "file"},
+			step{lastQuestion, "no"})
+		output, err := converse(t, []string{"import", changed}, steps...)
+		if err == nil || !strings.Contains(output, "not approved") {
+			t.Fatalf("%v: %s", err, output)
+		}
+		return output
+	}
 }
 
 func TestImportConflicts(t *testing.T) {

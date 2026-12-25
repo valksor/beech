@@ -131,7 +131,7 @@ func (in *imported) otherNotes(view catalog.View, entry transfer.Entry) []string
 		if !exists {
 			return []string{"A new role."}
 		}
-		if wider := transfer.Wider(old, in.next.Roles[entry.Name]); len(wider) > 0 {
+		if wider := manage.Wider(old, in.next.Roles[entry.Name]); len(wider) > 0 {
 			return []string{"Wider than here: " + strings.Join(wider, ", ")}
 		}
 	case transfer.KindProject:
@@ -158,17 +158,11 @@ func (in *imported) ruleChange(view catalog.View, name string) []string {
 	}
 	old, next := find(in.settings.Rules), find(in.next.Rules)
 	var notes []string
-	differ := func(label string, from, without []string) {
-		only := slices.DeleteFunc(slices.Clone(from), func(text string) bool { return slices.Contains(without, text) })
-		if len(only) > 0 {
-			notes = append(notes, label+": "+strings.Join(only, ", "))
-		}
+	added := slices.DeleteFunc(slices.Clone(next.Off), func(text string) bool { return slices.Contains(old.Off, text) })
+	if len(added) > 0 {
+		notes = append(notes, "Turns off: "+strings.Join(added, ", "))
 	}
-	differ("Turns off", next.Off, old.Off)
-	differ("No longer turned off", old.Off, next.Off)
-	differ("Removes the required hook", old.RequiredHooks(), next.RequiredHooks())
-	differ("No longer in the sandbox", old.Sandbox, next.Sandbox)
-	notes = append(notes, requiredChanges(old, next)...)
+	notes = append(notes, manage.RuleLosses(view, in.settings.Rules, in.next.Rules, name)...)
 	return append(notes, ruleNotes(view, next)...)
 }
 

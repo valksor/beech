@@ -37,7 +37,7 @@ func decide(ctx context.Context, look func(manage.Manager) (*manage.Change, erro
 
 // settle shows a change, asks its question, and applies it.
 func settle(ctx context.Context, change *manage.Change) error {
-	printLines(os.Stdout, change.Diff)
+	printDifference(os.Stdout, change.Diff)
 	printLines(os.Stdout, change.Lines)
 	if change.Nothing {
 		return nil
@@ -62,6 +62,14 @@ func tell(done manage.Report, err error) error {
 func printLines(out io.Writer, lines manage.Lines) {
 	for _, text := range lines {
 		line(out, "%s", text)
+	}
+}
+
+// printDifference prints the difference of files, which keeps its spaces.
+func printDifference(out io.Writer, lines manage.Lines) {
+	for _, text := range lines {
+		// reason: as for line
+		_, _ = fmt.Fprintln(out, escapeExact(text))
 	}
 }
 
@@ -130,7 +138,9 @@ func printRulesFor(out io.Writer, home store.Store, snapshot store.Snapshot) {
 }
 
 func printDiff(ctx context.Context, out io.Writer, candidate *store.Candidate, old store.Snapshot) (err error) {
-	show(out, func(l *manage.Lines) { err = manage.PrintDiff(ctx, l, candidate, old) })
+	var diff manage.Lines
+	err = manage.PrintDiff(ctx, &diff, candidate, old)
+	printDifference(out, diff)
 	return err
 }
 

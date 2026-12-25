@@ -342,25 +342,3 @@ func (c *comparison) marks(file File, settings config.Config, fits func(what, re
 		c.add(entry)
 	}
 }
-
-// Wider says what the role gives that the old one did not.
-func Wider(old, next config.Role) []string {
-	var result []string
-	if next.Write && !old.Write {
-		result = append(result, "it may write")
-	}
-	if old.All {
-		return result
-	}
-	if next.All {
-		return append(result, "it gets all that the rules allow")
-	}
-	for _, list := range []struct{ old, next []string }{{old.Packages, next.Packages}, {old.Items, next.Items}} {
-		for _, ref := range list.next {
-			if !slices.Contains(list.old, ref) {
-				result = append(result, "it gets "+ref)
-			}
-		}
-	}
-	return result
-}

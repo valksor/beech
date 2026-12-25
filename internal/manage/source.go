@@ -159,7 +159,7 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 
 // RollbackSource goes back to the previous snapshot.
 func (m Manager) RollbackSource(ctx context.Context, name string) (*Change, error) {
-	return repeatable(ctx, func(context.Context) (*Change, error) {
+	return repeatable(ctx, func(ctx context.Context) (*Change, error) {
 		source, previous, err := m.Home.Previous(name)
 		if err != nil {
 			return nil, err
@@ -168,7 +168,12 @@ func (m Manager) RollbackSource(ctx context.Context, name string) (*Change, erro
 		if err != nil {
 			return nil, err
 		}
-		var lines Lines
+		text, err := m.Home.Diff(ctx, active, previous)
+		if err != nil {
+			return nil, err
+		}
+		var diff, lines Lines
+		diffLines(&diff, text)
 		if err := Summarize(&lines, m.Home, active, previous); err != nil {
 			return nil, err
 		}
@@ -181,8 +186,10 @@ func (m Manager) RollbackSource(ctx context.Context, name string) (*Change, erro
 			return nil, err
 		}
 		return &Change{
-			Preview: Preview{Access: access, Lines: lines, Question: "Type yes to go back to the previous snapshot: "},
-			basis:   []string{sourceBasis(source)},
+			Preview: Preview{
+				Access: access, Diff: diff, Lines: lines, Question: "Type yes to go back to the previous snapshot: ",
+			},
+			basis: []string{sourceBasis(source)},
 			apply: func(ctx context.Context, _ Answer) (Report, error) {
 				var done Report
 				if err := m.Home.Rollback(ctx, name, source); err != nil {

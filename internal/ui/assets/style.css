@@ -135,6 +135,9 @@ details > summary:hover { color: var(--accent); }
 
 pre { background: var(--panel); border-radius: 8px; padding: 0.75rem; overflow: auto; max-height: 70vh; margin: 0.5rem 0; }
 pre.lines { white-space: pre-wrap; max-height: none; }
+/* A text of a preview is a block: a line that wraps never starts where a text starts. */
+.text { display: block; padding-left: 2em; text-indent: -2em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.text:empty::before { content: ' '; white-space: pre; }
 /* An approval shows each line whole: nothing can hide beyond the right edge. */
 pre.diff { white-space: pre-wrap; }
 .diff .add { background: var(--add-bg); }

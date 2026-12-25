@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -19,7 +20,7 @@ func (v View) Confine(pkg Package) Package {
 	if v.blind != "" {
 		pkg.Confined, pkg.Unconfinable = true, v.blind
 	}
-	if slices.ContainsFunc(v.rules, func(rule config.Rule) bool { return v.sandboxes(rule, pkg.Key) }) {
+	if slices.ContainsFunc(v.rules, func(rule config.Rule) bool { return v.Sandboxes(rule, pkg.Key) }) {
 		pkg.Confined = true
 	}
 	if grant, ok := v.grants[pkg.Key]; ok && pkg.Confined && grant.Source == pkg.Source {
@@ -28,8 +29,14 @@ func (v View) Confine(pkg Package) Package {
 	return pkg
 }
 
-// sandboxes reports whether the rule names the package in "sandbox", also with "*" for all that it turns on.
-func (v View) sandboxes(rule config.Rule, key string) bool {
+// Sandboxed are the installed packages that the rule puts in the sandbox.
+func (v View) Sandboxed(rule config.Rule) []string {
+	keys := slices.Sorted(maps.Keys(v.packages))
+	return slices.DeleteFunc(keys, func(key string) bool { return !v.Sandboxes(rule, key) })
+}
+
+// Sandboxes reports whether the rule names the package in "sandbox", also with "*" for all that it turns on.
+func (v View) Sandboxes(rule config.Rule, key string) bool {
 	if slices.Contains(rule.Sandbox, key) {
 		return true
 	}
