@@ -587,6 +587,10 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 				t.Errorf("%s: %q:\n%s", name, absent, diff)
 			}
 		}
+		// The same candidate can be shown again.
+		if again, err := candidate.Diff(bg, old); err != nil || string(again) != string(diff) {
+			t.Errorf("%s again: %v:\n%s", name, err, again)
+		}
 	}
 	if stored(t, ran) {
 		t.Errorf("something ran: %s", read(t, ran))

@@ -10,8 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sync"
+
+	"github.com/valksor/beech/internal/ui"
 )
 
 // lineLimit is the longest line in each direction, without its end.
@@ -38,7 +39,7 @@ const (
 	codeNeedsSandbox    = "needs_sandbox"
 	codeTooLarge        = "too_large"
 	codeCancelled       = "cancelled"
-	codeNotSupported    = "not_supported"
+	codeOpenFailed      = "open_failed"
 	codeInternal        = "internal"
 )
 
@@ -80,6 +81,11 @@ type connection struct {
 	stamp    string
 	// attempts are the logins that run, under lock.
 	attempts map[string]*attempted
+
+	// server shows the pages of Beech, and is nil before the first "open". showing guards it.
+	pages   ui.Config
+	showing sync.Mutex
+	server  *ui.Server
 }
 
 // method answers one request. It runs beside the others.
@@ -92,17 +98,18 @@ var methods = map[string]method{
 	"command": (*connection).command,
 	"status":  (*connection).status,
 	"login":   (*connection).login,
+	"open":    (*connection).showPage,
 }
 
-// unbuilt are the methods of the protocol that answer "not_supported" now.
-var unbuilt = []string{"open"}
-
-// Run serves the host until it closes in or ctx ends. It returns when no program of a request runs any more.
-func Run(ctx context.Context, env []string, clean func(string) string, in io.Reader, out io.Writer) error {
+// Run serves the host until it closes in or ctx ends. It returns when no program of a request runs any more. pages is
+// what "open" shows.
+func Run(
+	ctx context.Context, env []string, clean func(string) string, pages ui.Config, in io.Reader, out io.Writer,
+) error {
 	life, end := context.WithCancelCause(ctx)
 	defer end(nil)
 	c := &connection{
-		env: env, clean: clean, life: life, end: end, out: out,
+		env: env, clean: clean, life: life, end: end, out: out, pages: pages,
 		running: map[string]context.CancelFunc{}, owned: map[string]bool{}, followed: map[string]*followed{},
 		attempts: map[string]*attempted{},
 	}
@@ -130,6 +137,9 @@ func Run(ctx context.Context, env []string, clean func(string) string, in io.Rea
 	}
 	end(nil)
 	c.requests.Wait()
+	if c.server != nil {
+		c.server.Close()
+	}
 	if cause := context.Cause(life); errors.Is(cause, errWrite) {
 		return cause
 	}
@@ -226,8 +236,6 @@ func (c *connection) take(data []byte) {
 		c.answer(id, nil, refused(codeNoHello, `send "hello" first`))
 	case methods[name] != nil:
 		c.start(id, methods[name], params)
-	case slices.Contains(unbuilt, name):
-		c.answer(id, nil, refused(codeNotSupported, "the method %q is not built yet", name))
 	default:
 		c.answer(id, nil, refused(codeUnknownMethod, "no method is %q", name))
 	}

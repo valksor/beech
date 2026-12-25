@@ -11,9 +11,8 @@ With `beech host`, your program can:
 - run the hooks of your own events (`hook`);
 - run a command that a person typed (`command`);
 - give your helpers a smaller session, and hear when something changes;
-- show what a person has to do (`status`), and log in to a server (`login`).
-
-Parts that this page marks **not built yet** answer `not_supported`, or are not there.
+- show what a person has to do (`status`), and log in to a server (`login`);
+- show a page of Beech to the person, to read and approve (`open`).
 
 ## The one rule
 
@@ -419,6 +418,21 @@ A line without `id`. Beech looks for changes each second.
 
 A change that you make with `session` is in its answer, and not told again. One change can come in two notices.
 
+## `open`
+
+`{"page": "approval"}` opens a page of Beech in the browser of this computer. Only the person there can approve something on it. No method of `beech host` approves anything.
+
+| Param | Needed | Meaning |
+|---|---|---|
+| `page` | yes | `sources`, `packages`, `rules`, `roles` or `approval` |
+| `target` | no | what the page shows first, at most 200 bytes, for example the name of a source |
+
+The result is `{"opened": true}` and nothing else. You get no address, and you cannot use the page.
+
+`beech host` serves the page itself, on a port of `127.0.0.1`. A second `open` uses the same server, and opens it again. The server ends after 30 minutes without a request, when the person closes it there, and with `beech host`.
+
+If the person is at another computer, the page does not reach them. Show them the `command` of `status` then, to run in a terminal on this computer.
+
 ## Error codes
 
 | Code | Meaning |
@@ -442,7 +456,7 @@ A change that you make with `session` is in its answer, and not told again. One 
 | `login_failed` | the login did not work, or the attempt has ended |
 | `too_large` | the line or the `result` is too large |
 | `cancelled` | `cancel` stopped the request |
-| `not_supported` | the method or field is not built yet |
+| `open_failed` | Beech cannot show its page on this computer |
 | `internal` | Beech failed. Refuse the call |
 
 
@@ -452,7 +466,7 @@ The package `beds@garden` has a skill and two hooks: one adds a text at the star
 
 ```jsonl example
 > {"id":1,"method":"hello","params":{"version":1,"host":{"name":"sample","version":"1"}}}
-< {"id":1,"result":{"version":1,"beech":"0","methods":["hello","cancel","session","catalog","hook","command","status","login"],"limits":{"line_bytes":16777216,"result_bytes":8388608,"hook_seconds":600}}}
+< {"id":1,"result":{"version":1,"beech":"0","methods":["hello","cancel","session","catalog","hook","command","status","login","open"],"limits":{"line_bytes":16777216,"result_bytes":8388608,"hook_seconds":600}}}
 > {"id":2,"method":"session","params":{"action":"new","directory":"/home/ann/garden","session_id":"spring-1","commands":true,"events":["SessionStart","PreToolUse","PostToolUse"],"tools":["*"]}}
 < {"id":2,"result":{"handle":"bs_HANDLE","key":"bk_KEY","send":{"events":["PreToolUse","SessionStart"],"tools":["*"]},"environment":{"BEECH_SESSION":"bs_HANDLE"},"problems":[]}}
 > {"id":3,"method":"catalog","params":{"handle":"bs_HANDLE"}}

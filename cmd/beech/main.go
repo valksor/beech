@@ -28,6 +28,7 @@ const usage = `usage:
                                               with --tools direct each tool of an MCP server as its own tool
   beech host                                  JSON lines on standard input and output, for a program that
                                               hosts agents, see docs/hosts.md
+  beech ui                                    the page of Beech in your browser, for 30 minutes after its last use
   beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--tools <search|direct>]
                 [--mcp-from-host] [--ask]
                                               the MCP and hook entries for a client profile, and remember the
@@ -165,6 +166,8 @@ func run(ctx context.Context, args []string) error {
 			return runHook(ctx, args[1:])
 		case "host":
 			return runHost(ctx, args[1:])
+		case "ui":
+			return runUI(ctx, args[1:])
 		case hooks.WorkerCommand: // not in the usage, because only "beech hook" starts it
 			return runHookWorker(ctx, args[1:])
 		case "role":

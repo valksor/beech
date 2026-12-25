@@ -17,6 +17,7 @@ import (
 	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
+	"github.com/valksor/beech/internal/ui"
 )
 
 // runAsMain makes the test binary act as beech, so that the tests start it as a program.
@@ -34,7 +35,7 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv(runAsMain) != "" {
 		// No test ever opens a browser.
-		openAddress = standInBrowser
+		ui.OpenAddress = standInBrowser
 		main()
 		os.Exit(0)
 	}
@@ -123,6 +124,7 @@ func answering(t *testing.T, answers []string, args ...string) (string, error) {
 // talk is beech in a terminal, while it runs.
 type talk struct {
 	t       *testing.T
+	process *os.Process
 	master  *os.File
 	shown   screen
 	copied  chan struct{}
@@ -140,7 +142,7 @@ func startTalk(t *testing.T, args ...string) *talk {
 	if err := run.Start(); err != nil {
 		t.Fatal(err)
 	}
-	c := &talk{t: t, master: master, copied: make(chan struct{}), ended: make(chan error, 1)}
+	c := &talk{t: t, process: run.Process, master: master, copied: make(chan struct{}), ended: make(chan error, 1)}
 	go func() {
 		defer close(c.copied)
 		if !c.shown.copy(master) {

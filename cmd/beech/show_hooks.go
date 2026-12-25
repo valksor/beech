@@ -9,13 +9,14 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/manage"
 )
 
 const (
 	hookOn = "on"
 	// blocksNote follows the state of a required hook that does not run.
 	blocksNote = ", so Beech blocks what it guards"
-	sendsData  = "Hooks and tools of this package can send data."
+	sendsData  = manage.SendsData
 	// commandStart is how much of a command names a hook that no file names.
 	commandStart = 60
 )

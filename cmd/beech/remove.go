@@ -6,157 +6,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"slices"
 	"strings"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
-	"github.com/valksor/beech/internal/secrets"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/upstream"
 )
 
 func removeSource(ctx context.Context, name string) error {
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
-	source, err := home.Source(name)
-	if err != nil {
-		return err
-	}
-	sources, err := home.Sources()
-	if err != nil {
-		return err
-	}
-	line(os.Stdout, "Marketplace %s, source %s", name, source.Address)
-	// A damaged snapshot must not keep the source.
-	if snapshot, err := home.Snapshot(name, source); err != nil {
-		line(os.Stdout, "problem: its packages cannot be listed: %v", err)
-	} else {
-		for _, pkg := range snapshot.Marketplace.Packages {
-			line(os.Stdout, "  package %s@%s", pkg.Name, name)
-		}
-	}
-	data, err := home.DataFolders(name)
-	if err != nil {
-		line(os.Stdout, "problem: %v", err)
-	}
-	printData(os.Stdout, data)
-	values, err := goneValues(home, sources, name, "")
-	if err != nil {
-		line(os.Stdout, "problem: its stored values cannot be listed, and they stay: %v", err)
-	}
-	printValues(os.Stdout, values)
-	lists := savedFiles(os.Stdout, home, func(ref config.Ref) bool { return ref.Marketplace == name })
-	printLists(os.Stdout, lists)
-	settings, before, err := config.Read(home.Dir())
-	if err != nil {
-		line(os.Stdout, "problem: config.json cannot be read, so the programs that you declared stay: %v", err)
-	}
-	programs := declaredPrograms(settings, func(ref config.Ref) bool { return ref.Marketplace == name })
-	printPrograms(os.Stdout, programs)
-	options := optionPackages(settings, func(ref config.Ref) bool { return ref.Marketplace == name })
-	printOptions(os.Stdout, options)
-	for _, mention := range configured(os.Stdout, home).Mentions(func(ref config.Ref) bool { return ref.Marketplace == name }) {
-		line(os.Stdout, "  %s names %s", mention.Where(), strings.Join(mention.Refs, ", "))
-	}
-	for _, other := range slices.Sorted(maps.Keys(sources)) {
-		if other == name {
-			continue
-		}
-		snapshot, err := home.Snapshot(other, sources[other])
-		if err != nil {
-			line(os.Stdout, "problem: %v", err)
-			continue
-		}
-		for _, pkg := range snapshot.Marketplace.Packages {
-			for _, dependency := range pkg.Dependencies {
-				if dependency.Marketplace == name {
-					line(os.Stdout, "  %s@%s needs %s", pkg.Name, other, dependencyName(dependency))
-				}
-			}
-		}
-	}
-	line(os.Stdout, "The rules and roles stay. They apply again if a marketplace with the name %s is added.", name)
-	if approved := approvedServers(configured(io.Discard, home), func(ref config.Ref) bool {
-		return ref.Marketplace == name
-	}); len(approved) > 0 {
-		line(os.Stdout, "The approved read-only marks of its servers stay too, and count only for the source %s.", source.Address)
-	}
-	question := "Type yes to remove the marketplace, its snapshots and its data: "
-	if len(values) > 0 {
-		question = "Type yes to remove the marketplace, its snapshots, its data and its stored values: "
-	}
-	if err := confirm(ctx, question); err != nil {
-		return err
-	}
-	// Before the source, so that no declaration comes back if the same source is added again.
-	if len(programs)+len(options) > 0 {
-		next := settings
-		next.Programs, next.Options = maps.Clone(next.Programs), maps.Clone(next.Options)
-		for _, program := range programs {
-			delete(next.Programs, program)
-		}
-		for _, key := range options {
-			delete(next.Options, key)
-		}
-		if err := config.Write(ctx, home, before, next); err != nil {
-			return err
-		}
-	}
-	err = home.RemoveSource(ctx, name, source)
-	err = errors.Join(err, dropValues(ctx, home, name, values, lists))
-	// Also after a failure, because it removes only what state.json does not name.
-	cleanup(ctx, home)
-	if err != nil {
-		return err
-	}
-	line(os.Stdout, "Removed the marketplace %s.", name)
-	return nil
-}
-
-// savedFiles finds the saved tool lists of the servers that fit, by file.
-func savedFiles(out io.Writer, home store.Store, fits func(config.Ref) bool) map[string]string {
-	files, err := upstream.SavedFiles(home.Dir(), func(server string) bool {
-		ref, err := config.ParseRef(server)
-		return err == nil && fits(ref)
-	})
-	if err != nil {
-		line(out, "problem: %v", err)
-	}
-	return files
-}
-
-func printLists(out io.Writer, lists map[string]string) {
-	for _, server := range slices.Sorted(maps.Values(lists)) {
-		line(out, "  saved tool list of %s", server)
-	}
-}
-
-// dropValues also runs after a later step failed, because a gone source must leave no value and no tool list.
-func dropValues(
-	ctx context.Context, home store.Store, name string, values []secrets.Entry, lists map[string]string,
-) error {
-	left, err := home.Sources()
-	if err != nil {
-		return err
-	}
-	if _, kept := left[name]; kept {
-		return nil
-	}
-	if err := upstream.RemoveFiles(lists); err != nil {
-		return fmt.Errorf("the marketplace is removed, but its saved tool lists are not: %w", err)
-	}
-	if err := removeValues(ctx, home, values); err != nil {
-		return fmt.Errorf("the marketplace is removed, but its stored values are not: %w", err)
-	}
-	return nil
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) { return m.RemoveSource(ctx, name) })
 }
 
 func runPackage(ctx context.Context, args []string) error {
@@ -170,40 +32,6 @@ func runPackage(ctx context.Context, args []string) error {
 		return err
 	}
 	return removePackage(ctx, values[0])
-}
-
-// approvedServers is the references of the servers that have approved marks and that fit.
-func approvedServers(settings config.Config, fits func(config.Ref) bool) []string {
-	var found []string
-	for _, server := range slices.Sorted(maps.Keys(settings.Servers)) {
-		if ref, err := config.ParseRef(server); err == nil && fits(ref) {
-			found = append(found, server)
-		}
-	}
-	return found
-}
-
-func printApproved(out io.Writer, servers []string) {
-	for _, server := range servers {
-		line(out, "  the approved read-only marks of %s", server)
-	}
-}
-
-// optionPackages are the packages with stored option values that fit.
-func optionPackages(settings config.Config, fits func(config.Ref) bool) []string {
-	var found []string
-	for _, key := range slices.Sorted(maps.Keys(settings.Options)) {
-		if ref, err := config.ParseRef(key); err == nil && fits(ref) {
-			found = append(found, key)
-		}
-	}
-	return found
-}
-
-func printOptions(out io.Writer, packages []string) {
-	for _, key := range packages {
-		line(out, "  the option values of %s", key)
-	}
 }
 
 // removePackage takes a package out of each rule and role and removes its data. It stays in the snapshot.
@@ -336,20 +164,4 @@ func isInstalled(home store.Store, ref config.Ref) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-func printData(out io.Writer, data []store.DataFolder) {
-	for _, folder := range data {
-		line(out, "  data folder %s, %s", folder.Path, sizeText(folder.Size))
-	}
-}
-
-func sizeText(size int64) string {
-	switch {
-	case size < 1<<10:
-		return fmt.Sprintf("%d bytes", size)
-	case size < 1<<20:
-		return fmt.Sprintf("%.1f KB", float64(size)/(1<<10))
-	}
-	return fmt.Sprintf("%.1f MB", float64(size)/(1<<20))
 }

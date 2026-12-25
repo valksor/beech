@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
-	"maps"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
-	"github.com/valksor/beech/internal/store"
+	"github.com/valksor/beech/internal/manage"
 )
 
 var errProgramForm = errors.New("program add takes a name and a package, then \"--\" and a command\n" + usage)
@@ -65,112 +62,13 @@ func addProgram(ctx context.Context, args []string) error {
 	}
 	name := values[0]
 	declared.Command = args[split+1:]
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	if err := store.CheckProgramName(name); err != nil {
-		return err
-	}
-	view := catalog.Resolve(callerFrom(nil))
-	key, pkg, err := view.Declarable(values[1])
-	if err != nil {
-		for _, problem := range view.Problems {
-			err = errors.Join(err, errors.New(problem))
-		}
-		return err
-	}
-	declared.Package, declared.Source = key, pkg.Source
-	// The gate of the run tool, so that what it refuses cannot be declared.
-	found, err := catalog.ProgramOf(pkg, declared.Command)
-	if err != nil {
-		return err
-	}
-	return apply(ctx, func(settings *config.Config) (change, error) {
-		result := change{title: "program " + name + ", reference " + declared.Ref(name), new: declared}
-		for other := range settings.Programs {
-			if other != name && strings.EqualFold(other, name) {
-				return result, fmt.Errorf("the name %q is taken: %q is a program that you declared", name, other)
-			}
-		}
-		if old, ok := settings.Programs[name]; ok {
-			result.old = old
-		}
-		result.notes = programNotes(found, declared.Arguments)
-		if settings.Programs == nil {
-			settings.Programs = map[string]config.Program{}
-		}
-		settings.Programs[name] = declared
-		return result, nil
-	}, nil)
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) {
+		return m.AddProgram(ctx, name, values[1], declared)
+	})
 }
 
-// programNotes say what a person approves with a declared program.
-func programNotes(command []string, arguments bool) []string {
-	notes := []string{
-		"It starts: " + catalog.ShellLine(command),
-		"An agent can run it without a question, outside the sandbox of its client, also with a role that may not write.",
-		"An update of the package can change what it does.",
-		"It gets the values that you store for the scripts of the package, and its output can show them to an agent.",
-	}
-	if arguments {
-		notes = append(notes, "An agent can add any argument, also one that makes the program write.")
-	}
-	return notes
-}
-
-// removeProgram takes a declared program out of config.json and of the rules and roles that name it.
 func removeProgram(ctx context.Context, name string) error {
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
-	settings, before, err := config.Read(home.Dir())
-	if err != nil {
-		return err
-	}
-	declared, ok := settings.Programs[name]
-	if !ok {
-		for other := range settings.Programs {
-			if strings.EqualFold(other, name) {
-				return fmt.Errorf("%q is written %s", name, other)
-			}
-		}
-		return fmt.Errorf("no program that you declared has the name %q: \"beech program list\" shows them", name)
-	}
-	fits := func(ref config.Ref) bool { return ref.Kind == config.KindProgram && ref.Name == name }
-	line(os.Stdout, "Program %s, reference %s", name, declared.Ref(name))
-	line(os.Stdout, "  its declaration in config.json")
-	for _, mention := range settings.Mentions(fits) {
-		line(os.Stdout, "  %s loses %s", mention.Where(), strings.Join(mention.Refs, ", "))
-	}
-	if err := confirm(ctx, "Type yes to remove the program: "); err != nil {
-		return err
-	}
-	if err := config.Write(ctx, home, before, settings.Without(fits)); err != nil {
-		return err
-	}
-	line(os.Stdout, "Removed the program %s.", name)
-	return nil
-}
-
-// declaredPrograms are the names of the declared programs whose reference fits.
-func declaredPrograms(settings config.Config, fits func(config.Ref) bool) []string {
-	var found []string
-	for _, name := range slices.Sorted(maps.Keys(settings.Programs)) {
-		if ref, err := config.ParseRef(settings.Programs[name].Ref(name)); err == nil && fits(ref) {
-			found = append(found, name)
-		}
-	}
-	return found
-}
-
-func printPrograms(out io.Writer, names []string) {
-	for _, name := range names {
-		line(out, "  the program %s that you declared", name)
-	}
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) { return m.RemoveProgram(ctx, name) })
 }
 
 type listedProgram struct {
@@ -190,8 +88,8 @@ type programList struct {
 	Problems []string        `json:"problems"`
 }
 
-func listPrograms(out io.Writer, asJSON bool) error {
-	view := catalog.Resolve(callerFrom(nil))
+// readPrograms is all that "program list" says.
+func readPrograms(view catalog.View) programList {
 	list := programList{Programs: []listedProgram{}, Problems: append([]string{}, view.Problems...)}
 	for _, p := range view.Programs {
 		list.Programs = append(list.Programs, listedProgram{
@@ -199,6 +97,11 @@ func listPrograms(out io.Writer, asJSON bool) error {
 			Description: p.Description, Problem: p.Problem,
 		})
 	}
+	return list
+}
+
+func listPrograms(out io.Writer, asJSON bool) error {
+	list := readPrograms(catalog.Resolve(callerFrom(nil)))
 	if asJSON {
 		return printJSON(out, list)
 	}

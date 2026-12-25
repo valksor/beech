@@ -4,16 +4,12 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
@@ -22,9 +18,6 @@ import (
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/upstream"
 )
-
-// shownDescription is how much of the description of a tool a person sees in a list.
-const shownDescription = 200
 
 func runServer(ctx context.Context, args []string) error {
 	if len(args) == 0 {
@@ -133,9 +126,8 @@ type serverList struct {
 	Problems []string       `json:"problems"`
 }
 
-// listServers contacts nothing.
-func listServers(out io.Writer, asJSON bool) error {
-	view := catalog.Resolve(callerFrom(nil))
+// readServers is all that "server list" says. It contacts nothing.
+func readServers(view catalog.View) serverList {
 	list := serverList{Servers: []listedServer{}, Problems: append([]string{}, view.Problems...)}
 	problem := func(err error) {
 		if err != nil {
@@ -162,6 +154,12 @@ func listServers(out io.Writer, asJSON bool) error {
 		}
 		list.Servers = append(list.Servers, listed)
 	}
+	return list
+}
+
+// listServers contacts nothing.
+func listServers(out io.Writer, asJSON bool) error {
+	list := readServers(catalog.Resolve(callerFrom(nil)))
 	if asJSON {
 		return printJSON(out, list)
 	}
@@ -227,125 +225,22 @@ func checkServer(ctx context.Context, name string, role *string) error {
 	return err
 }
 
-// report connects to the server, shows what it has, and ends the connection. Standard error is for a person only.
-func report(
-	ctx context.Context, out io.Writer, view catalog.View, server catalog.Server, person bool,
-) (_ []*mcp.Tool, err error) {
-	session, err := upstream.Connect(ctx, view, server)
-	if err != nil {
-		var failed *upstream.Error
-		if person && errors.As(err, &failed) {
-			printStderr(out, failed.Stderr)
-		}
-		return nil, err
-	}
-	defer func() { err = errors.Join(err, session.Close()) }()
-
-	// reason: the view has reported a broken file, and the last valid copy applies here too
-	settings, _ := config.Load(view.Home)
-	approved := settings.Approved(server.Ref(), server.Source)
-	line(out, "server %s (%s)", server.Name, serverFrom(server.PackageName(), server.Declared))
-	line(out, "  says that it is %s, version %s", session.Name, session.Version)
-	for _, warning := range session.Warnings {
-		line(out, "problem: %s", warning)
-	}
-	tools := session.Tools()
-	line(out, "tools: %d", len(tools))
-	counted, waiting, _ := upstream.Marks(tools, approved)
-	for _, tool := range tools {
-		mark := ""
-		switch {
-		case slices.Contains(counted, tool.Name):
-			mark = " [read-only]"
-		case slices.Contains(waiting, tool.Name):
-			mark = " [marks itself read-only, not approved]"
-		}
-		line(out, "  %s%s: %s", tool.Name, mark, short(tool.Description, shownDescription))
-	}
-	// The end of the program writes more to standard error.
-	err = session.Close()
-	if person {
-		printStderr(out, session.Stderr())
-	}
-	return tools, err
-}
-
-// serverFrom says in a line where a server is from. pkg is empty for one that a person added.
-func serverFrom(pkg, declared string) string {
-	if pkg == "" {
-		return "that you added"
-	}
-	return pkg + ":" + declared
-}
-
-func printStderr(out io.Writer, text string) {
-	if text == "" {
-		return
-	}
-	line(out, "standard error:")
-	for part := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
-		line(out, "  %s", part)
-	}
-}
-
-func named(names []string) string {
-	if len(names) == 0 {
-		return "none"
-	}
-	return strings.Join(names, ", ")
-}
-
-// short is one line of at most that many characters.
-func short(text string, width int) string {
-	runes := []rune(strings.Join(strings.Fields(text), " "))
-	if len(runes) <= width {
-		return string(runes)
-	}
-	return string(runes[:width]) + "..."
-}
-
 func approveServer(ctx context.Context, name string) error {
 	// Before the server starts, so that nothing runs for a change that cannot be made.
 	if err := requireTerminal(); err != nil {
 		return err
 	}
-	view := catalog.Resolve(callerFrom(nil))
-	server, err := view.Server(name, true)
+	m, err := openManager()
 	if err != nil {
 		return err
 	}
-	tools, err := report(ctx, os.Stdout, view, server, true)
+	change, err := m.ApproveMarks(ctx, name)
 	if err != nil {
+		// What the server printed helps a person to see why.
+		if change != nil {
+			printLines(os.Stdout, change.Lines)
+		}
 		return err
 	}
-	settings, err := current()
-	if err != nil {
-		return err
-	}
-	if _, waiting, lost := upstream.Marks(tools, settings.Approved(server.Ref(), server.Source)); len(waiting)+len(lost) == 0 {
-		line(os.Stdout, "No read-only mark waits for approval, and no approved one is gone: nothing to change.")
-		return nil
-	}
-	return apply(ctx, func(settings *config.Config) (change, error) {
-		ref := server.Ref()
-		old, exists := settings.Servers[ref]
-		counted, waiting, lost := upstream.Marks(tools, settings.Approved(ref, server.Source))
-		result := change{title: "read-only marks of " + ref}
-		if exists {
-			result.old = old
-		}
-		result.notes = []string{fmt.Sprintf("New read-only marks: %s. Lost ones: %s.", named(waiting), named(lost))}
-		next := config.Server{
-			Source: server.Source, ReadOnly: slices.Compact(slices.Sorted(slices.Values(append(counted, waiting...)))),
-		}
-		if len(next.ReadOnly) == 0 {
-			delete(settings.Servers, ref)
-			return result, nil
-		}
-		if settings.Servers == nil {
-			settings.Servers = map[string]config.Server{}
-		}
-		settings.Servers[ref], result.new = next, next
-		return result, nil
-	}, nil)
+	return settle(ctx, change)
 }

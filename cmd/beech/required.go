@@ -10,6 +10,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/scope"
 )
@@ -103,7 +104,7 @@ func requiredText(required config.Required) string {
 }
 
 // asyncNote says what an async hook cannot do.
-const asyncNote = "async: Beech does not wait for it or use its answer, and asyncRewake wakes nobody"
+const asyncNote = manage.AsyncNote
 
 // hookLines describe the hooks that a rule turns on.
 func hookLines(view catalog.View, rule config.Rule) []string {

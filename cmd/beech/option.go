@@ -9,9 +9,9 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/secrets"
 	"github.com/valksor/beech/internal/store"
@@ -46,166 +46,34 @@ func runOption(ctx context.Context, args []string) error {
 	return listOptions(os.Stdout, asJSON)
 }
 
-func optionBinding(source, pkg, key string) secrets.Binding {
-	return secrets.Binding{Source: source, Package: pkg, Variable: key, Option: true}
-}
-
-func declaredOption(found installedPackage, key string) (pkgformat.Option, error) {
-	var keys []string
-	for _, option := range pkgformat.Options(found.pkg) {
-		if option.Key == key {
-			if option.Broken != "" {
-				return option, fmt.Errorf("the option %s of %s cannot be set: %s", key, found.key(), option.Broken)
-			}
-			return option, nil
-		}
-		keys = append(keys, option.Key)
-	}
-	has := "none"
-	if len(keys) > 0 {
-		has = strings.Join(keys, ", ")
-	}
-	return pkgformat.Option{}, fmt.Errorf("%s has no option %q. Its options: %s", found.key(), key, has)
-}
-
-// setOption shows what asks for the value, and then reads it. A sensitive value goes to the credential store.
+// setOption shows what asks for the value, and then reads it.
 func setOption(ctx context.Context, name, key string) error {
 	if err := requireTerminal(); err != nil {
 		return err
 	}
-	home, err := store.Open()
+	m, err := openManager()
 	if err != nil {
 		return err
 	}
-	settings, before, err := config.Read(home.Dir())
+	change, err := m.SetOption(ctx, name, key)
 	if err != nil {
 		return err
 	}
-	found, err := findPackage(home, name)
+	printLines(os.Stdout, change.Lines)
+	var value string
+	if change.Input == manage.InputSecret {
+		value, err = readHidden(ctx, "Value (the input is hidden): ")
+	} else if value, err = ask(ctx, "Value: "); err == nil {
+		value, err = manage.CheckValue(value)
+	}
 	if err != nil {
 		return err
 	}
-	option, err := declaredOption(found, key)
-	if err != nil {
-		return err
-	}
-	line(os.Stdout, "The option %s of %s, source %s", key, found.key(), found.source)
-	for _, text := range []string{option.Title, option.Description} {
-		if text != "" {
-			line(os.Stdout, "  %s", text)
-		}
-	}
-	read := func() (string, error) {
-		value, err := ask(ctx, "Value: ")
-		if err != nil {
-			return "", err
-		}
-		return checkedLine(value)
-	}
-	if option.Sensitive {
-		line(os.Stdout, "  The servers, hooks and programs of this package get the value, and no text does.")
-		read = func() (string, error) { return readHidden(ctx, "Value (the input is hidden): ") }
-	} else {
-		line(os.Stdout, "  The texts, servers, hooks and programs of this package get the value.")
-	}
-	value, err := read()
-	if err != nil {
-		return err
-	}
-	if err := option.Check(value); err != nil {
-		return err
-	}
-	// The other place of a value is emptied, for an option that changed from or to sensitive.
-	values := secrets.Open(home, settings.SecretStore)
-	binding := optionBinding(found.source, found.pkg.Name, key)
-	plain := &value
-	if option.Sensitive {
-		if err := values.Set(ctx, binding, value, ""); err != nil {
-			return err
-		}
-		plain = nil
-	} else if err := values.Remove(ctx, func(b secrets.Binding) bool { return b == binding }); err != nil {
-		return err
-	}
-	if plain != nil || settings.OptionsOf(found.key(), found.source) != nil {
-		if err := config.Write(ctx, home, before, settings.WithOption(found.key(), found.source, key, plain)); err != nil {
-			return err
-		}
-	}
-	line(os.Stdout, "Set the option %s.", key)
-	return nil
+	return tell(change.Apply(ctx, manage.Answer{Value: value}))
 }
 
-// removeOption also removes a value that the package does not ask for any more.
 func removeOption(ctx context.Context, name, key string) error {
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
-	settings, before, err := config.Read(home.Dir())
-	if err != nil {
-		return err
-	}
-	stored := secrets.Open(home, "")
-	entries, err := stored.Entries()
-	if err != nil {
-		return err
-	}
-	pkg, market, qualified := strings.Cut(name, "@")
-	address := ""
-	if qualified {
-		source, err := home.Source(market)
-		if err != nil {
-			return err
-		}
-		address = source.Address
-	}
-	var plain []string
-	sources := map[string]bool{}
-	for _, text := range slices.Sorted(maps.Keys(settings.Options)) {
-		ref, err := config.ParseRef(text)
-		if err != nil || ref.Package != pkg || qualified && ref.Marketplace != market {
-			continue
-		}
-		if _, ok := settings.Options[text].Values[key]; ok {
-			plain = append(plain, text)
-			sources[settings.Options[text].Source] = true
-		}
-	}
-	entries = slices.DeleteFunc(entries, func(e secrets.Entry) bool {
-		return !e.Option || e.Package != pkg || e.Variable != key || qualified && e.Source != address
-	})
-	for _, entry := range entries {
-		sources[entry.Source] = true
-	}
-	switch {
-	case len(sources) == 0:
-		return fmt.Errorf("no value of the option %q is stored for that: \"beech option list\" shows the values", key)
-	case len(sources) > 1:
-		return fmt.Errorf("the packages of %s all have such a value. Give <package>@<marketplace>",
-			strings.Join(slices.Sorted(maps.Keys(sources)), " and "))
-	}
-	line(os.Stdout, "The option %s of %s, source %s", key, name, slices.Collect(maps.Keys(sources))[0])
-	if err := confirm(ctx, "Type yes to remove the stored value: "); err != nil {
-		return err
-	}
-	if len(plain) > 0 {
-		next := settings
-		for _, text := range plain {
-			next = next.WithOption(text, next.Options[text].Source, key, nil)
-		}
-		if err := config.Write(ctx, home, before, next); err != nil {
-			return err
-		}
-	}
-	if err := removeValues(ctx, home, entries); err != nil {
-		return err
-	}
-	line(os.Stdout, "Removed the value of the option %s.", key)
-	return nil
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) { return m.RemoveOption(ctx, name, key) })
 }
 
 type listedOption struct {
@@ -227,12 +95,8 @@ type optionList struct {
 	Problems []string       `json:"problems"`
 }
 
-// listOptions needs no terminal, because it shows no sensitive value.
-func listOptions(out io.Writer, asJSON bool) error {
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
+// readOptions is all that "option list" says. It has no sensitive value.
+func readOptions(home store.Store) (optionList, error) {
 	list := optionList{Options: []listedOption{}, Problems: []string{}}
 	settings, err := config.Load(home.Dir())
 	if err != nil {
@@ -240,13 +104,26 @@ func listOptions(out io.Writer, asJSON bool) error {
 	}
 	entries, err := secrets.Open(home, "").Entries()
 	if err != nil {
-		return err
+		return list, err
 	}
 	packages, problems := installedIn(home)
 	for _, err := range problems {
 		list.Problems = append(list.Problems, err.Error())
 	}
 	list.Options = append(list.Options, optionsOf(packages, settings, entries)...)
+	return list, nil
+}
+
+// listOptions needs no terminal, because it shows no sensitive value.
+func listOptions(out io.Writer, asJSON bool) error {
+	home, err := store.Open()
+	if err != nil {
+		return err
+	}
+	list, err := readOptions(home)
+	if err != nil {
+		return err
+	}
 	if asJSON {
 		return printJSON(out, list)
 	}
@@ -278,19 +155,19 @@ func optionsOf(packages []installedPackage, settings config.Config, entries []se
 	asked := map[secrets.Binding]bool{}
 	plain := map[[2]string]bool{} // by package and key
 	for _, found := range packages {
-		values := settings.OptionsOf(found.key(), found.source)
-		for _, option := range pkgformat.Options(found.pkg) {
+		values := settings.OptionsOf(found.Key(), found.Source)
+		for _, option := range pkgformat.Options(found.Pkg) {
 			listed := listedOption{
-				Package: found.key(), Source: found.source, Key: option.Key, Type: option.Type, Title: option.Title,
+				Package: found.Key(), Source: found.Source, Key: option.Key, Type: option.Type, Title: option.Title,
 				Required: option.Required, Sensitive: option.Sensitive, State: "not set",
 			}
 			value, stored := values[option.Key]
 			if option.Sensitive {
-				binding := optionBinding(found.source, found.pkg.Name, option.Key)
+				binding := optionBinding(found.Source, found.Pkg.Name, option.Key)
 				stored = slices.ContainsFunc(entries, func(e secrets.Entry) bool { return e.Binding == binding })
 				asked[binding] = true
 			} else {
-				plain[[2]string{found.key(), option.Key}] = true
+				plain[[2]string{found.Key(), option.Key}] = true
 			}
 			switch {
 			case stored:
@@ -310,7 +187,7 @@ func optionsOf(packages []installedPackage, settings config.Config, entries []se
 		stored := settings.Options[key]
 		for _, option := range slices.Sorted(maps.Keys(stored.Values)) {
 			current := slices.ContainsFunc(packages, func(p installedPackage) bool {
-				return p.key() == key && p.source == stored.Source
+				return p.Key() == key && p.Source == stored.Source
 			})
 			if !current || !plain[[2]string{key, option}] {
 				result = append(result, listedOption{Package: key, Source: stored.Source, Key: option, State: "not used"})
@@ -325,29 +202,4 @@ func optionsOf(packages []installedPackage, settings config.Config, entries []se
 		}
 	}
 	return result
-}
-
-// optionLine is one readable line of a declared option.
-func optionLine(component pkgformat.Component) string {
-	option := pkgformat.Options(pkgformat.Package{Components: []pkgformat.Component{component}})[0]
-	marks := []string{option.Type}
-	if option.Required {
-		marks = append(marks, "required")
-	}
-	if option.Sensitive {
-		marks = append(marks, "sensitive")
-	}
-	if option.HasDefault {
-		marks = append(marks, "default "+option.Default)
-	}
-	text := fmt.Sprintf("option %s (%s)", option.Key, strings.Join(marks, ", "))
-	for _, part := range []string{option.Title, option.Description} {
-		if part != "" {
-			text += ": " + part
-		}
-	}
-	if option.Broken != "" {
-		return "not supported: " + text + " (" + option.Broken + ")"
-	}
-	return text
 }

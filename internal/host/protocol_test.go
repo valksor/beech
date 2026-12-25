@@ -49,7 +49,7 @@ func TestLinesThatAreRefused(t *testing.T) {
 		`{"id":2,"method":"nothing"}`:            {2.0, codeUnknownMethod},
 		`{"id":4,"method":"status","params":[]}`: {4.0, codeBadRequest},
 		`{"id":5,"method":"login"}`:              {5.0, codeBadRequest},
-		`{"id":6,"method":"open"}`:               {6.0, codeNotSupported},
+		`{"id":6,"method":"open"}`:               {6.0, codeBadRequest},
 		`{"id":7,"method":"hook","params":[]}`:   {7.0, codeBadRequest},
 		`{"id":8,"method":"cancel","params":1}`:  {8.0, codeBadRequest},
 		`{"id":9,"method":"cancel"}`:             {9.0, codeBadRequest},

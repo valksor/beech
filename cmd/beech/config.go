@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/manage"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 )
@@ -137,100 +137,56 @@ func runRole(ctx context.Context, args []string) error {
 	if args[0] == "list" {
 		return listRoles(os.Stdout, asJSON)
 	}
-	name := values[0]
-	var narrow bool
-	return apply(ctx, func(settings *config.Config) (change, error) {
-		result := change{title: "role " + name}
-		old, exists := settings.Roles[name]
-		if exists {
-			result.old = old
-		}
-		switch {
-		case args[0] == "set":
-			// Without a default role, no role other than "default" means an empty list.
-			narrow = name != scope.DefaultRole && len(settings.Roles) == 0
-			if settings.Roles == nil {
-				settings.Roles = map[string]config.Role{}
-			}
-			settings.Roles[name], result.new = role, role
-		case exists:
-			delete(settings.Roles, name)
-			if name == scope.DefaultRole {
-				result.notes = []string{"Without a default role, a caller with no role gets all that the rules allow."}
-			}
-		default:
-			return result, fmt.Errorf("no role has the name %q: \"beech role list\" shows the names", name)
-		}
-		return result, nil
-	}, func(settings *config.Config) error {
-		if !narrow {
-			return nil
-		}
-		err := confirm(ctx, "A caller with no role now gets all that the directory rules allow.\n"+
-			"Type yes to give it nothing: this adds a role \"default\" with no entries: ")
-		switch {
+	return setRole(ctx, args[0] == "set", values[0], role)
+}
+
+// setRole makes or removes a role. The first role other than "default" asks what a caller with no role gets.
+func setRole(ctx context.Context, set bool, name string, role config.Role) error {
+	if err := requireTerminal(); err != nil {
+		return err
+	}
+	m, err := openManager()
+	if err != nil {
+		return err
+	}
+	var change *manage.Change
+	if set {
+		change, err = m.SetRole(ctx, name, role)
+	} else {
+		change, err = m.RemoveRole(ctx, name)
+	}
+	if err != nil {
+		return err
+	}
+	printLines(os.Stdout, change.Lines)
+	if err := confirm(ctx, change.Question); err != nil {
+		return err
+	}
+	var answer manage.Answer
+	if change.Offer != "" {
+		switch err := confirm(ctx, change.Offer); {
 		case err == nil:
-			settings.Roles[scope.DefaultRole] = config.Role{}
+			answer.Yes = true
 		case errors.Is(err, errNotApproved) && ctx.Err() == nil:
 			line(os.Stdout, "A caller with no role keeps all that the directory rules allow.")
 		default:
 			return err
 		}
-		return nil
-	})
+	}
+	return tell(change.Apply(ctx, answer))
 }
 
-// apply shows the old and the new form, asks, and writes. also can ask one more question after the yes.
+// apply shows the old and the new form, asks, and writes. also is not used since the roles and own servers moved
+// to manage. It stays until the rules, projects and grants move too, so that their files change only once.
 func apply(
-	ctx context.Context, edit func(*config.Config) (change, error), also func(*config.Config) error,
+	ctx context.Context, edit func(*config.Config) (change, error), _ func(*config.Config) error,
 ) error {
-	if err := requireTerminal(); err != nil {
-		return err
-	}
-	home, err := store.Open()
-	if err != nil {
-		return err
-	}
-	settings, before, err := config.Read(home.Dir())
-	if err != nil {
-		return err
-	}
-	edited, err := edit(&settings)
-	if err != nil {
-		return err
-	}
-	if err := settings.Validate(); err != nil {
-		return err
-	}
-	line(os.Stdout, "%s", edited.title)
-	for _, side := range []struct {
-		label string
-		value any
-	}{{"old", edited.old}, {"new", edited.new}} {
-		text := []byte("(none)")
-		if side.value != nil {
-			if text, err = json.Marshal(side.value, json.Deterministic(true)); err != nil {
-				return fmt.Errorf("encode the %s form: %w", side.label, err)
-			}
-		}
-		line(os.Stdout, "  %s: %s", side.label, text)
-	}
-	for _, note := range edited.notes {
-		line(os.Stdout, "%s", note)
-	}
-	if err := confirm(ctx, "Type yes to make this change: "); err != nil {
-		return err
-	}
-	if also != nil {
-		if err := also(&settings); err != nil {
-			return err
-		}
-	}
-	if err := config.Write(ctx, home, before, settings); err != nil {
-		return err
-	}
-	line(os.Stdout, "Changed config.json.")
-	return nil
+	return decide(ctx, func(m manage.Manager) (*manage.Change, error) {
+		return m.Config(ctx, func(settings *config.Config) (manage.Edit, error) {
+			edited, err := edit(settings)
+			return manage.Edit{Title: edited.title, Old: edited.old, New: edited.new, Notes: edited.notes}, err
+		})
+	})
 }
 
 // current reads config.json for a list. A broken file is an error here and not an old copy.

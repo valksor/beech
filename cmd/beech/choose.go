@@ -39,46 +39,6 @@ func reading(ctx context.Context) context.Context {
 	})
 }
 
-// printChoosable lists, before a source is added, the packages that were not read and how to choose them.
-func printChoosable(out io.Writer, snapshot store.Snapshot, tooMany bool) {
-	names := snapshot.NotChosen()
-	if len(names) == 0 {
-		return
-	}
-	line(out, "")
-	if tooMany {
-		addresses := map[string]bool{}
-		for _, pkg := range snapshot.Marketplace.Packages {
-			if pkg.NotChosen {
-				addresses[pkg.Origin.Address] = true
-			}
-		}
-		line(out, "This marketplace names %d other repositories, more than 10, so none of them was read.", len(addresses))
-	} else {
-		line(out, "The repositories of these packages were not read, because you did not choose them.")
-	}
-	line(out, "Their packages: %s", strings.Join(names, ", "))
-	line(out, "To choose, add \"--package <name>\" to this command, once for each. "+
-		"After a yes, you can also run: beech source choose %s --add <name>", snapshot.Marketplace.Name)
-}
-
-// printUnchosenDependencies says which chosen packages need one that is not chosen, and the command that adds it.
-func printUnchosenDependencies(out io.Writer, snapshot store.Snapshot) {
-	market := snapshot.Marketplace.Name
-	unchosen := snapshot.NotChosen()
-	for _, pkg := range snapshot.Marketplace.Packages {
-		if pkg.Unavailable != "" {
-			continue
-		}
-		for _, dependency := range pkg.Dependencies {
-			if dependency.Marketplace == market && slices.Contains(unchosen, dependency.Name) {
-				line(out, "%s@%s depends on %s, which is not chosen. To choose it, run: beech source choose %s --add %s",
-					pkg.Name, market, dependencyName(dependency), market, dependency.Name)
-			}
-		}
-	}
-}
-
 type shownNotChosen struct {
 	Package string `json:"package"`
 	Reason  string `json:"reason"`
