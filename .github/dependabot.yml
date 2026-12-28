@@ -1,5 +1,8 @@
 version: 2
 
+# No check runs for these pull requests: see ci.yml. Before a merge, read the change and test it on a computer of your
+# own. A change of go.mod also needs "go run ./internal/tools/notices THIRD_PARTY_NOTICES.md", or a test fails.
+#
 # Each entry waits 3 days, so that a bad release can be found before it arrives here.
 updates:
   - package-ecosystem: gomod
