@@ -121,8 +121,16 @@ while [ ! -f "$HOME/release" ]; do sleep 0.01; done;; esac`)
 	}
 }
 
-// gone reports whether the process has ended.
-func gone(pid int) bool { return syscall.Kill(pid, 0) != nil }
+// gone reports whether the process has ended. The shell of a hook is not a child of Beech, so the system clears it away,
+// a moment after its end.
+func gone(pid int) bool {
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+	return true
+}
 
 // sleeps makes the guard write its process ID and then wait for the file "release".
 const sleeps = `echo $$ >"$HOME/pid"; while [ ! -f "$HOME/release" ]; do sleep 0.01; done`
