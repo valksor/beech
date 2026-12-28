@@ -282,7 +282,7 @@ func TestConnectPrintsTheHookEntry(t *testing.T) {
 		has, lacks []string
 		events     int
 	}{
-		"claude-code": {[]string{"settings.json", "Hooks are optional"}, []string{"Warning", "/hooks"}, 18},
+		"claude-code": {[]string{"settings.json", "Hooks are optional"}, []string{"Warning", "/hooks"}, 30},
 		"codex":       {[]string{"config.toml", "Open /hooks in Codex and trust each entry"}, []string{"Warning"}, 11},
 	} {
 		// The test has no terminal, so the entries are printed and nothing is remembered.

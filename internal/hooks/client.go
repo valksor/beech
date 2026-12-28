@@ -204,7 +204,7 @@ func newCall(client, name string, event fields) call {
 	if !toolEvent(name) {
 		field, matched := valueFields[name]
 		switch {
-		case name == "PostModelSwitch":
+		case name == "PreModelSwitch" || name == "PostModelSwitch":
 			result.names = modelNames(event.text(field))
 		case matched:
 			result.names = []string{event.text(field)}

@@ -40,6 +40,21 @@ input request, and the client repeats the call with the answer.
 | Turned off at start | `disableAllHooks` in `--settings`. Callbacks of a host still run | `--disable hooks` |
 | MCP prompt typed | `UserPromptExpansion`, with `command_source` `mcp` | - |
 
+These events of Claude Code were recorded with 2.1.358:
+
+| Event | A block, or exit code 2 |
+|---|---|
+| `PostToolBatch` | The agent stops before its next request. Added text reaches the agent |
+| `TaskCreated`, `TaskCompleted` | The task is not created, or not completed |
+| `ConfigChange` | The old settings stay |
+| `PreModelSwitch` | The model stays. "Ask" is a refusal over the stream connection |
+| `Elicitation`, `ElicitationResult` | The server gets `decline`. A hook can also give or change the answer |
+| `PermissionDenied` | No effect. `retry` tells the agent that it can try again |
+| `Setup`, `InstructionsLoaded`, `Interrupt` | No effect |
+| `TeammateIdle` | Not recorded, because it does not occur without a terminal |
+
+An event that Claude Code does not know in the settings gives a warning, and the other hooks run.
+
 `prompt_id` in Claude Code is the same in all events of one prompt.
 
 A host that uses Claude Code's stream connection gets its hook callback and the hook entry gets its event for the

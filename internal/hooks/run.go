@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -143,7 +144,7 @@ func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string,
 	}
 	command, err := launch.PrepareHook(ctx, r.project, r.request.Env, launch.Hook{
 		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
-		EnvFile: h.Event == "SessionStart" || h.Event == "CwdChanged",
+		EnvFile: slices.Contains([]string{"SessionStart", "CwdChanged", "Setup"}, h.Event),
 	})
 	if err != nil {
 		return launch.Command{}, "", startError(err)
@@ -199,7 +200,7 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 	case r.ending.Err() != nil:
 		return answer{}, stderr, errors.New("it was stopped together with Beech")
 	case ctx.Err() != nil:
-		return answer{}, stderr, fmt.Errorf("it did not end in %g seconds", limit.Seconds())
+		return answer{}, stderr, slowError(limit.Seconds())
 	case errors.Is(err, launch.ErrSandbox):
 		return answer{}, "", err
 	case errors.Is(err, launch.ErrNotStarted):
@@ -222,6 +223,11 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 	return result, stderr, shellFailed(ran.NoHereDocument, err)
 }
 
+// slowError is a hook that did not end in its time, in seconds.
+type slowError float64
+
+func (e slowError) Error() string { return fmt.Sprintf("it did not end in %g seconds", float64(e)) }
+
 // tail is the end of a text.
 func tail(text string) string {
 	text = strings.TrimSpace(text)
@@ -239,7 +245,10 @@ func (r *runner) failed(j job, cause error, stderr string) answer {
 	if stderr != "" && h.Open {
 		result.person[0] += "\n" + r.request.Clean(stderr)
 	}
-	if !r.blocks(len(h.needs) > 0, h.Block) {
+	// Claude Code does not change the model when a hook is too slow to say if it may.
+	_, slow := errors.AsType[slowError](cause)
+	slow = slow && r.event.name == "PreModelSwitch"
+	if !slow && !r.blocks(len(h.needs) > 0, h.Block) {
 		return result
 	}
 	result.decision, result.reason = deny, text

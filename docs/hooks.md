@@ -18,17 +18,21 @@ Codex runs a hook only after you trust it under `/hooks`.
 
 ## Events
 
-A hook can stop something at `UserPromptSubmit`, `UserPromptExpansion`, `PreToolUse`, `PermissionRequest`, `Stop`, `SubagentStop` and `PreCompact`. Only these hooks can be required.
+A hook can stop something at `UserPromptSubmit`, `UserPromptExpansion`, `PreToolUse`, `PermissionRequest`, `Stop`, `SubagentStop`, `PreCompact`, `PostToolBatch`, `TaskCreated`, `TaskCompleted`, `ConfigChange`, `PreModelSwitch`, `Elicitation` and `ElicitationResult`. Only these hooks can be required.
 
-A hook only hears of `SessionStart`, `SessionEnd`, `PostToolUse`, `PostToolUseFailure`, `StopFailure`, `SubagentStart`, `PostCompact`, `PostModelSwitch`, `Notification`, `CwdChanged` and `DirectoryAdded`.
+A hook only hears of `SessionStart`, `SessionEnd`, `PostToolUse`, `PostToolUseFailure`, `StopFailure`, `SubagentStart`, `PostCompact`, `PostModelSwitch`, `Notification`, `CwdChanged`, `DirectoryAdded`, `Setup`, `InstructionsLoaded`, `PermissionDenied` and `Interrupt`. A block at `TeammateIdle` reaches Claude Code, but nobody saw it work, so such a hook cannot be required.
 
-A client sends only the events that it has. Codex has no `UserPromptExpansion`, `PostToolUseFailure`, `StopFailure`, `PostModelSwitch`, `Notification`, `CwdChanged` or `DirectoryAdded`.
+Beech does not run hooks of `WorktreeCreate`, `WorktreeRemove`, `FileChanged`, `MessageDisplay` and `PreSkillShellCommand`.
+
+If you connected Claude Code before Beech had one of these events, the hook entry of the profile lacks it. `beech show` says so. Run `beech connect claude-code` again and replace the entry. An older Claude Code warns about an event that it does not know, and runs the other hooks.
+
+A client sends only the events that it has. Codex has no `UserPromptExpansion`, `PostToolUseFailure`, `StopFailure`, `PostModelSwitch`, `Notification`, `CwdChanged` or `DirectoryAdded`, and none of the events from `PostToolBatch` to `ElicitationResult` and from `Setup` to `Interrupt`.
 
 ## When a hook fails
 
-A hook that fails, is missing or is too slow does not stop the call. You get a message. It does stop the call if a rule requires it, if the hook says `"onFailure": "block"`, or if a host asked for that. Exit code 2 of a hook blocks.
+A hook that fails, is missing or is too slow does not stop the call. You get a message. It does stop the call if a rule requires it, if the hook says `"onFailure": "block"`, or if a host asked for that. Exit code 2 of a hook blocks. A hook that is too slow at `PreModelSwitch` blocks too, as in Claude Code.
 
-A hook has 600 seconds, or 30 at `UserPromptSubmit` and `PostModelSwitch` and 5 at `SessionEnd`, unless it declares another time. The client still ends `beech hook` at the time of the hook entry.
+A hook has 600 seconds, or 30 at `UserPromptSubmit`, `PreModelSwitch`, `PostModelSwitch` and `Interrupt` and 5 at `SessionEnd`, unless it declares another time. The client still ends `beech hook` at the time of the hook entry.
 
 ## Required hooks
 

@@ -176,6 +176,10 @@ func (r *runner) combine(result *verdict, jobs []job, missing []catalog.Requirem
 		}
 		result.interrupt = result.interrupt || from.interrupt
 		maps.Copy(result.top, from.top)
+		if from.specific["action"] != nil {
+			// The values of a form belong to the answer that gave them.
+			delete(result.specific, "content")
+		}
 		maps.Copy(result.specific, from.specific)
 	}
 	if r.blocks(true, false) {

@@ -15,6 +15,7 @@ import (
 func TestEnvironmentOfAHook(t *testing.T) {
 	w := newWorld(t, map[string]plugin{"a": hooked(t, map[string][]group{
 		"PreToolUse": {on("", "env")}, "SessionStart": {on("", "env")}, "CwdChanged": {on("", "env")},
+		"Setup": {on("", "env")},
 	})})
 	rule := w.rule("a")
 	rule.Env = map[string]string{"BED_SIZE": "4"}
@@ -57,7 +58,9 @@ printf '%s' "$CLAUDE_ENV_FILE" >"$HOME/file"`)
 	if got := w.read("path"); strings.Contains(got, w.dir) || got == "" {
 		t.Errorf("PATH: %q", got)
 	}
-	for event, file := range map[string]string{"PreToolUse": "", "SessionStart": "/tmp/beds.env", "CwdChanged": "/tmp/beds.env"} {
+	for event, file := range map[string]string{
+		"PreToolUse": "", "SessionStart": "/tmp/beds.env", "CwdChanged": "/tmp/beds.env", "Setup": "/tmp/beds.env",
+	} {
 		w.claude(event, bash("ls"))
 		if got := w.read("file"); got != file {
 			t.Errorf("%s: CLAUDE_ENV_FILE is %q", event, got)

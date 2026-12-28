@@ -296,13 +296,17 @@ and the fields of the event:
 | `SubagentStop` | `message`, `agent`, `continued` | continue the work |
 | `SubagentStart` | `agent` | text for that agent only |
 | `PreCompact` | `trigger`: `manual` or `auto`, `instructions` | deny, text |
+| `PermissionDenied` | `tool`, `input`, `call_id`, `reason` | none |
+| `TaskCreated`, `TaskCompleted` | `id`, `subject`, `description` | deny |
+| `Interrupt` | `source`: `user`, `session` or `system`, `reason` | none |
+| `PreModelSwitch` | `from`, `to` | allow, deny |
 | `PostModelSwitch` | `from`, `to` | text |
 | `Notification` | `type`, `message` | none |
 | `SessionEnd` | `reason` | none |
 | `CwdChanged` | `directory`: the one before. `cwd` is the new one | none |
 | `DirectoryAdded` | `directory`, `source` | none |
 
-- `tool` and `input` are in the form of the client (`client` of the session). `input` is an object. The four tool events need both.
+- `tool` and `input` are in the form of the client (`client` of the session). `input` is an object. The five tool events need both.
 - `message` is the last message of the agent. `agent` is its type. `continued` is `true` if a `Stop` hook already made the agent work on.
 - `call_id` is the ID that the client gives the call. Give it if you have it.
 - `result` is the result of the call, at most `result_bytes`. For a larger one, send `"truncated": true` in its place. The hook runs, and knows that it got no result.

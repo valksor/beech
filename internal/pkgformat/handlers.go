@@ -19,6 +19,11 @@ var hookEvents = map[string]bool{
 	"PreToolUse": true, "PostToolUse": false, "PostToolUseFailure": false, "PermissionRequest": true, "Stop": true,
 	"StopFailure": false, "SubagentStart": false, "SubagentStop": true, "PreCompact": true, "PostCompact": false,
 	"PostModelSwitch": false, "Notification": false, "CwdChanged": false, "DirectoryAdded": false,
+	"Setup": false, "InstructionsLoaded": false, "PermissionDenied": false, "Interrupt": false,
+	"PostToolBatch": true, "TaskCreated": true, "TaskCompleted": true, "ConfigChange": true, "PreModelSwitch": true,
+	"Elicitation": true, "ElicitationResult": true,
+	// A block of it works by its documentation, but nobody recorded one, so no rule can count on it.
+	"TeammateIdle": false,
 }
 
 // Events are the hook events that Beech knows.

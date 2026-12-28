@@ -45,7 +45,7 @@ func timeout(event string, seconds float64) time.Duration {
 	switch {
 	case seconds > 0:
 		return time.Duration(min(seconds, 24*60*60) * float64(time.Second))
-	case event == "UserPromptSubmit" || event == "PostModelSwitch":
+	case slices.Contains([]string{"UserPromptSubmit", "PreModelSwitch", "PostModelSwitch", "Interrupt"}, event):
 		return 30 * time.Second
 	case event == "SessionEnd":
 		return 5 * time.Second
@@ -55,7 +55,9 @@ func timeout(event string, seconds float64) time.Duration {
 
 // toolEvent reports whether the event is about one tool call, so that a matcher and an "if" see the tool.
 func toolEvent(event string) bool {
-	return slices.Contains([]string{"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest"}, event)
+	return slices.Contains([]string{
+		"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
+	}, event)
 }
 
 // beforeTool reports whether a hook of the event can change the input of a tool.
@@ -69,5 +71,7 @@ var valueFields = map[string]string{
 	"SessionStart": "source", "SessionEnd": "reason", "Notification": "notification_type",
 	"SubagentStart": "agent_type", "SubagentStop": "agent_type", "PreCompact": "trigger", "PostCompact": "trigger",
 	"PostModelSwitch": "to_model", "UserPromptExpansion": "command_name", "StopFailure": "error",
-	"DirectoryAdded": "source",
+	"DirectoryAdded": "source", "Setup": "trigger", "InstructionsLoaded": "load_reason", "Interrupt": "source",
+	"ConfigChange": "source", "PreModelSwitch": "to_model", "Elicitation": "mcp_server_name",
+	"ElicitationResult": "mcp_server_name",
 }

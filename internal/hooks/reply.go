@@ -13,7 +13,7 @@ var (
 	// contextEvents take "additionalContext" in Claude Code, and codexContext in Codex.
 	contextEvents = []string{
 		"SessionStart", "SubagentStart", "PostModelSwitch", "UserPromptSubmit", "UserPromptExpansion", "PreToolUse",
-		"PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop",
+		"PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "PostToolBatch",
 	}
 	codexContext = []string{"SessionStart", "SubagentStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"}
 )
@@ -103,6 +103,16 @@ func claudeReply(name string, v verdict, reason string, top, specific map[string
 		}
 		if v.input != nil {
 			specific["updatedInput"] = v.input
+		}
+	case "PreModelSwitch":
+		if v.decision != "" {
+			specific["permissionDecision"], specific["permissionDecisionReason"] = v.decision, reason
+		}
+	case "Elicitation", "ElicitationResult":
+		// Claude Code did not read "decision" here before 2.1.284.
+		if v.decision == deny {
+			delete(specific, "content")
+			specific["action"] = "decline"
 		}
 	case "PermissionRequest":
 		decision := map[string]any{"behavior": v.decision}

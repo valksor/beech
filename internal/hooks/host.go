@@ -22,6 +22,11 @@ var hostEvents = map[string]map[string]string{
 	"SubagentStop":       stopFields,
 	"SubagentStart":      {"agent": "agent_type"},
 	"PreCompact":         {"trigger": "trigger", "instructions": "custom_instructions"},
+	"PermissionDenied":   toolFields(map[string]string{"reason": "reason"}),
+	"TaskCreated":        taskFields,
+	"TaskCompleted":      taskFields,
+	"Interrupt":          {"source": "source", "reason": "reason"},
+	"PreModelSwitch":     {"from": "from_model", "to": "to_model"},
 	"PostModelSwitch":    {"from": "from_model", "to": "to_model"},
 	"Notification":       {"type": "notification_type", "message": "message"},
 	"SessionEnd":         {"reason": "reason"},
@@ -30,6 +35,8 @@ var hostEvents = map[string]map[string]string{
 }
 
 var stopFields = map[string]string{"message": "last_assistant_message", "agent": "agent_type", "continued": "stop_hook_active"}
+
+var taskFields = map[string]string{"id": "task_id", "subject": "task_subject", "description": "task_description"}
 
 func toolFields(more map[string]string) map[string]string {
 	result := map[string]string{"tool": "tool_name", "input": "tool_input", "call_id": "tool_use_id"}
@@ -132,7 +139,7 @@ func RunHost(ctx context.Context, sent HostEvent) (_ HostAnswer, err error) {
 }
 
 // denying are the events that a hook can refuse. A block of the others is a text for the agent.
-var denying = []string{"PreToolUse", "PermissionRequest", "UserPromptSubmit", "PreCompact"}
+var denying = []string{"PreToolUse", "PermissionRequest", "UserPromptSubmit", "PreCompact", "PreModelSwitch", "TaskCreated", "TaskCompleted"}
 
 // hostAnswer writes the verdict for a host, with only what the event can do.
 func (r *runner) hostAnswer(v verdict) (HostAnswer, error) {

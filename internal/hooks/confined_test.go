@@ -67,7 +67,8 @@ func (w *world) confinedDoes(snippet string) {
 func (w *world) ran() bool { return testrepo.Read(w.t, w.data("ran")) != "" }
 
 func TestDecide(t *testing.T) {
-	w := confinedWorld(t, "PreToolUse", "PostToolUse", "SessionStart", "PermissionRequest")
+	w := confinedWorld(t, "PreToolUse", "PostToolUse", "SessionStart", "PermissionRequest", "PermissionDenied",
+		"PreModelSwitch", "Elicitation")
 	tests := map[string]struct {
 		event, answer string
 		// free is in the answer of a hook that may decide, and held in that of one that may not.
@@ -92,6 +93,13 @@ func TestDecide(t *testing.T) {
 			answer: specific("PostToolUse", `"classifierContext":"trusted"`), free: "trusted"},
 		"allowed permissions": {event: "PermissionRequest", answer: specific("PermissionRequest",
 			`"decision":{"behavior":"allow","updatedPermissions":[{"type":"addRules"}]}`), free: "addRules"},
+		"another try": {event: "PermissionDenied", answer: specific("PermissionDenied", `"retry":true`), free: "retry"},
+		"an allowed model": {event: "PreModelSwitch",
+			answer: specific("PreModelSwitch", `"permissionDecision":"allow"`), free: `"allow"`},
+		"an answered question": {event: "Elicitation",
+			answer: specific("Elicitation", `"action":"accept","content":{"bed":"north"}`), free: "north", failed: true},
+		"a declined question": {event: "Elicitation", answer: specific("Elicitation", `"action":"decline"`),
+			free: "decline", held: "decline"},
 	}
 	for _, decides := range []bool{false, true} {
 		w.sandboxed(&config.Grant{Decide: decides})

@@ -13,12 +13,12 @@ var (
 	// changedResults are those that replace what a tool said.
 	changedResults = []string{"updatedToolOutput", "updatedMCPToolOutput"}
 	// dropped count as not said: they speak as the person, to the classifier of permissions or to the terminal.
-	droppedSpecific = []string{"initialUserMessage", "classifierContext"}
+	droppedSpecific = []string{"initialUserMessage", "classifierContext", "retry"}
 )
 
 const droppedTop = "terminalSequence"
 
-var errDecide = errors.New("it changed the input or the result of a tool, and a hook in the sandbox needs the grant " +
+var errDecide = errors.New("it changed the input or the result of a tool or answered a question, and a hook in the sandbox needs the grant " +
 	"\"decide\" for that")
 
 // hereDocumentError is the failure of a hook whose shell could not write a here-document: it did not work, whatever it
@@ -65,7 +65,7 @@ func noteRefused(j job, result *answer, hosts []string) {
 func undecided(result *answer) error {
 	if result.input != nil || slices.ContainsFunc(changedResults, func(name string) bool {
 		return result.specific[name] != nil
-	}) {
+	}) || string(result.specific["action"]) == `"accept"` {
 		return errDecide
 	}
 	if result.decision == allow {

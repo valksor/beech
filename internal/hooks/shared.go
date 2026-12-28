@@ -81,7 +81,7 @@ type shared struct{ file, same string }
 func (r *runner) shareable() (*shared, error) {
 	folder, id := r.project.Session.Folder, r.event.fields.text("tool_use_id")
 	name := r.event.name
-	if folder == "" || id == "" || !toolEvent(name) || name == "PermissionRequest" {
+	if folder == "" || id == "" || !toolEvent(name) || name == "PermissionRequest" || name == "PermissionDenied" {
 		return nil, nil
 	}
 	same, err := r.digest(r.event)

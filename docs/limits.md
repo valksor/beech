@@ -23,7 +23,7 @@ What Beech does not do, or does not protect against.
 - If the client ignores a missing or stopped hook command, a required hook cannot stop the action.
 - Some hooks of packages allow the action when they fail, by their own design. Beech cannot see that.
 - If a host renames the tools of Beech, `beech hook` does not know them, and a hook without a matcher can run twice for one call.
-- `PermissionRequest` hooks do not run around the tools of Beech. `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks do.
+- `PermissionRequest` and `PermissionDenied` hooks do not run around the tools of Beech. For a question of a server behind Beech, `Elicitation` hooks see the server `beech`. `PreToolUse`, `PostToolUse` and `PostToolUseFailure` hooks do.
 - A `Bash` hook can deny the `Monitor` tool of Claude Code, but not allow or change it.
 - Codex gives all `SessionEnd` hooks 3 seconds together.
 - A hook in the Agent Plugins format sees the profiles `shell`, `web.search` and `web.fetch` only before the tool.

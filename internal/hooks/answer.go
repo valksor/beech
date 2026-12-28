@@ -91,11 +91,10 @@ func blockingAnswer(event, text, stderr string, object bool) (answer, error) {
 	if result.decision == deny && result.reason != "" {
 		reason = result.reason
 	}
-	switch event {
-	case "PreToolUse", "UserPromptSubmit", "UserPromptExpansion", "Stop", "SubagentStop", "PreCompact", "PostToolUse",
-		"PostToolUseFailure":
+	switch {
+	case event == "PreToolUse" || slices.Contains(blockEvents, event):
 		result.decision, result.reason, result.input = deny, reason, nil
-	case "SessionStart", "SubagentStart", "SessionEnd", "CwdChanged", "PostCompact", "PostModelSwitch":
+	case slices.Contains([]string{"SessionStart", "SubagentStart", "SessionEnd", "CwdChanged", "PostCompact", "PostModelSwitch"}, event):
 		if reason != "" {
 			result.person = append(result.person, reason)
 		}
@@ -105,39 +104,47 @@ func blockingAnswer(event, text, stderr string, object bool) (answer, error) {
 
 // output is the JSON object of a hook. Members of other names are not read.
 type output struct {
-	Continue         *bool   `json:"continue"`
-	StopReason       string  `json:"stopReason"`
-	SuppressOutput   *bool   `json:"suppressOutput"`
-	SystemMessage    string  `json:"systemMessage"`
-	TerminalSequence *string `json:"terminalSequence"`
-	Decision         string  `json:"decision"`
-	Reason           string  `json:"reason"`
-	Specific         *struct {
-		Event        string         `json:"hookEventName"`
-		Permission   string         `json:"permissionDecision"`
-		Why          string         `json:"permissionDecisionReason"`
+	Continue         *bool           `json:"continue"`
+	StopReason       string          `json:"stopReason"`
+	SuppressOutput   *bool           `json:"suppressOutput"`
+	SystemMessage    string          `json:"systemMessage"`
+	TerminalSequence *string         `json:"terminalSequence"`
+	Decision         string          `json:"decision"`
+	Reason           string          `json:"reason"`
+	Specific         *specificOutput `json:"hookSpecificOutput"`
+}
+
+// specificOutput is the part of the answer that belongs to one event.
+type specificOutput struct {
+	Event        string         `json:"hookEventName"`
+	Permission   string         `json:"permissionDecision"`
+	Why          string         `json:"permissionDecisionReason"`
+	UpdatedInput jsontext.Value `json:"updatedInput"`
+	Context      string         `json:"additionalContext"`
+	Decision     *struct {
+		Behavior     string         `json:"behavior"`
 		UpdatedInput jsontext.Value `json:"updatedInput"`
-		Context      string         `json:"additionalContext"`
-		Decision     *struct {
-			Behavior     string         `json:"behavior"`
-			UpdatedInput jsontext.Value `json:"updatedInput"`
-			Permissions  jsontext.Value `json:"updatedPermissions"`
-			Message      string         `json:"message"`
-			Interrupt    bool           `json:"interrupt"`
-		} `json:"decision"`
-		UpdatedToolOutput    jsontext.Value `json:"updatedToolOutput"`
-		UpdatedMCPToolOutput jsontext.Value `json:"updatedMCPToolOutput"`
-		ClassifierContext    *string        `json:"classifierContext"`
-		InitialUserMessage   *string        `json:"initialUserMessage"`
-		SessionTitle         *string        `json:"sessionTitle"`
-		ReloadSkills         *bool          `json:"reloadSkills"`
-		SuppressPrompt       *bool          `json:"suppressOriginalPrompt"`
-	} `json:"hookSpecificOutput"`
+		Permissions  jsontext.Value `json:"updatedPermissions"`
+		Message      string         `json:"message"`
+		Interrupt    bool           `json:"interrupt"`
+	} `json:"decision"`
+	UpdatedToolOutput    jsontext.Value `json:"updatedToolOutput"`
+	UpdatedMCPToolOutput jsontext.Value `json:"updatedMCPToolOutput"`
+	ClassifierContext    *string        `json:"classifierContext"`
+	InitialUserMessage   *string        `json:"initialUserMessage"`
+	SessionTitle         *string        `json:"sessionTitle"`
+	ReloadSkills         *bool          `json:"reloadSkills"`
+	SuppressPrompt       *bool          `json:"suppressOriginalPrompt"`
+	Retry                *bool          `json:"retry"`
+	Action               string         `json:"action"`
+	Content              jsontext.Value `json:"content"`
 }
 
 // blockEvents take "decision": "block" at the top of the answer.
 var blockEvents = []string{
 	"UserPromptSubmit", "UserPromptExpansion", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "PreCompact",
+	"PostToolBatch", "TaskCreated", "TaskCompleted", "TeammateIdle", "ConfigChange", "PreModelSwitch", "Elicitation",
+	"ElicitationResult",
 }
 
 func decodeAnswer(event, text string) (answer, error) {
@@ -174,27 +181,8 @@ func decodeAnswer(event, text string) (answer, error) {
 	if specific.Context != "" {
 		result.context = []string{specific.Context}
 	}
-	switch event {
-	case "PreToolUse":
-		switch specific.Permission {
-		case "":
-		case allow, ask, deny:
-			result.decision, result.reason = specific.Permission, specific.Why
-		case "defer":
-			result.decision, result.reason = ask, specific.Why
-		default:
-			return answer{}, errOutput
-		}
-		result.input = specific.UpdatedInput
-	case "PermissionRequest":
-		if decision := specific.Decision; decision != nil {
-			if decision.Behavior != allow && decision.Behavior != deny {
-				return answer{}, errOutput
-			}
-			result.decision, result.reason = decision.Behavior, decision.Message
-			result.input, result.permissions = decision.UpdatedInput, decision.Permissions
-			result.interrupt = decision.Interrupt
-		}
+	if err := specific.decide(event, &result); err != nil {
+		return answer{}, err
 	}
 	if result.input != nil && result.input.Kind() != '{' {
 		return answer{}, errOutput
@@ -208,6 +196,66 @@ func decodeAnswer(event, text string) (answer, error) {
 		pass(result.specific, "reloadSkills", specific.ReloadSkills),
 		pass(result.specific, "suppressOriginalPrompt", specific.SuppressPrompt),
 	)
+}
+
+// decide reads what the hook decides about the event.
+func (s *specificOutput) decide(event string, result *answer) error {
+	switch event {
+	case "PreToolUse":
+		switch s.Permission {
+		case "":
+		case allow, ask, deny:
+			result.decision, result.reason = s.Permission, s.Why
+		case "defer":
+			result.decision, result.reason = ask, s.Why
+		default:
+			return errOutput
+		}
+		result.input = s.UpdatedInput
+	case "PreModelSwitch":
+		if !slices.Contains([]string{"", allow, ask, deny}, s.Permission) {
+			return errOutput
+		}
+		if s.Permission != "" && result.decision != deny {
+			result.decision, result.reason = s.Permission, s.Why
+		}
+	case "PermissionDenied":
+		return pass(result.specific, "retry", s.Retry)
+	case "Elicitation", "ElicitationResult":
+		return s.reply(result)
+	case "PermissionRequest":
+		if decision := s.Decision; decision != nil {
+			if decision.Behavior != allow && decision.Behavior != deny {
+				return errOutput
+			}
+			result.decision, result.reason = decision.Behavior, decision.Message
+			result.input, result.permissions = decision.UpdatedInput, decision.Permissions
+			result.interrupt = decision.Interrupt
+		}
+	}
+	return nil
+}
+
+// reply reads the answer to a question of an MCP server. A block wins over it, as in Claude Code.
+func (s *specificOutput) reply(result *answer) error {
+	switch s.Action {
+	case "":
+	case "decline":
+		result.decision = deny
+	case "accept", "cancel":
+		if result.decision == deny {
+			return nil
+		}
+		if s.Action == "accept" {
+			if err := passValue(result.specific, "content", s.Content); err != nil {
+				return err
+			}
+		}
+		return pass(result.specific, "action", &s.Action)
+	default:
+		return errOutput
+	}
+	return nil
 }
 
 func pass[T any](into map[string]jsontext.Value, name string, value *T) error {
