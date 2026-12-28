@@ -443,12 +443,25 @@ func TestAGateBetweenQuestionAndAnswer(t *testing.T) {
 				return
 			}
 			contains(t, got, "error: ", change.refusal)
-			// The server sees the cancellation of the call that waits for the answer.
-			l.waitLogged("cancelled asked", 1)
+			if l.rule == off {
+				l.waitWithdrawn("asked")
+			} else {
+				// The server sees the cancellation of the call that waits for the answer.
+				l.waitLogged("cancelled asked", 1)
+			}
 			count(t, l, "answer asked 1 accept", 0)
 			count(t, l, "run asked", 1)
 		})
 	}
+}
+
+// waitWithdrawn is for a server that is turned off. Its connection closes at the same time, so the end of its question
+// can reach it before the cancellation of the call.
+func (l *lab) waitWithdrawn(tag string) {
+	l.t.Helper()
+	waitFor(l.t, "the end of the question of "+tag, func() bool {
+		return len(l.logged("cancelled "+tag))+len(l.logged("answer "+tag+" 1 cancel"))+len(l.logged("failed "+tag)) > 0
+	})
 }
 
 // A server that is turned off cancels its waiting calls, also when no call is repeated.
@@ -459,7 +472,7 @@ func TestAServerThatGoesCancelsItsWaitingCalls(t *testing.T) {
 	p.question("write_beds", order{Tag: "asked", Questions: 1})
 	l.rule = off
 	l.configure()
-	l.waitLogged("cancelled asked", 1)
+	l.waitWithdrawn("asked")
 }
 
 func TestAValueChangesBetweenQuestionAndAnswer(t *testing.T) {
