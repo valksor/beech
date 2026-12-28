@@ -49,4 +49,4 @@ What Beech does not do, or does not protect against.
 
 ## Not there
 
-Windows, sources from npm, PyPI or archives, and hook entries for clients other than Claude Code and Codex. Status badges, side panels and other parts of the screen of one client do not move to another.
+Windows, sources from PyPI, and hook entries for clients other than Claude Code and Codex. Status badges, side panels and other parts of the screen of one client do not move to another.

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/valksor/beech/internal/pkgformat"
@@ -53,11 +54,11 @@ func bedBundle(t *testing.T, program string) string {
 }
 
 // site gives what is in pages by path, at an https address that only this test trusts.
-func site(t *testing.T, pages map[string]string) (address string, asked *int) {
+func site(t *testing.T, pages map[string]string) (address string, asked *atomic.Int64) {
 	t.Helper()
-	asked = new(int)
+	asked = new(atomic.Int64)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*asked++
+		asked.Add(1)
 		text, ok := pages[r.URL.Path]
 		if to, moved := strings.CutPrefix(text, "to "); moved {
 			http.Redirect(w, r, to, http.StatusFound)
@@ -137,11 +138,11 @@ func TestBundleFromAnAddress(t *testing.T) {
 	address, asked := site(t, pages)
 	address += "/beds.mcpb"
 	first := add(t, home, bundled(t, `"`+address+`"`, nil))
-	if *asked != 1 || len(first.Commits) != 2 || first.Commits[1].Source != address || !first.Commits[1].Bundle ||
+	if asked.Load() != 1 || len(first.Commits) != 2 || first.Commits[1].Source != address || !first.Commits[1].Bundle ||
 		first.Revision("a") != first.Commits[0].Commit {
-		t.Fatalf("%d requests, %+v", *asked, first.Commits)
+		t.Fatalf("%d requests, %+v", asked.Load(), first.Commits)
 	}
-	if loaded(t, home); *asked != 1 {
+	if loaded(t, home); asked.Load() != 1 {
 		t.Error("a read of the snapshot contacts nothing")
 	}
 
@@ -188,8 +189,8 @@ func TestBundleInACheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = found.Close() }() // reason: the test removes the folder too
-	if components := packageOf(t, found.Snapshot, "a").Components; *asked != 0 || !components[0].UntriedBundle() {
-		t.Errorf("%d requests, %+v", *asked, components)
+	if components := packageOf(t, found.Snapshot, "a").Components; asked.Load() != 0 || !components[0].UntriedBundle() {
+		t.Errorf("%d requests, %+v", asked.Load(), components)
 	}
 }
 

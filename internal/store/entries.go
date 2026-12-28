@@ -52,8 +52,9 @@ func (r *remotes) level() int {
 	return pkgformat.Support()
 }
 
-type repository struct{ address, ref, sha string }
+type repository struct{ kind, address, ref, sha string }
 
+// clone is a repository that was read. For a download, dir is its file, and commit its SHA-256.
 type clone struct {
 	dir, address, commit string
 	err                  error
@@ -78,7 +79,7 @@ func (r *remotes) reader(ctx context.Context, root *os.Root, dest string, copies
 				r.failed[name] = err
 			}
 		}()
-		found, ok := r.clones[repository{origin.Address, origin.Ref, origin.SHA}]
+		found, ok := r.clones[repository{origin.Kind, origin.Address, origin.Ref, origin.SHA}]
 		if !ok {
 			return "", errors.New("the repository was not read")
 		}
@@ -86,7 +87,12 @@ func (r *remotes) reader(ctx context.Context, root *os.Root, dest string, copies
 			return "", found.err
 		}
 		target := path.Join(staged, name)
-		if r.submodules[name], err = writeEntry(ctx, root, target, found, origin.Path, copies); err != nil {
+		if origin.Kind != "" {
+			err = writeDownload(root, target, found, origin.Kind, copies)
+		} else {
+			r.submodules[name], err = writeEntry(ctx, root, target, found, origin.Path, copies)
+		}
+		if err != nil {
 			return "", err
 		}
 		origin.Commit = found.commit
@@ -117,6 +123,9 @@ func noAccess(err error) bool {
 func fetchEntry(
 	ctx context.Context, dir string, origin *pkgformat.Origin, local bool,
 ) (address, commit string, err error) {
+	if origin.Kind != "" {
+		return fetchDownload(ctx, dir, origin)
+	}
 	// A marketplace from a server must not make Beech read a folder of this computer.
 	if !local && strings.HasPrefix(origin.Address, "/") {
 		return "", "", fmt.Errorf("%q is a folder, which only a marketplace in a folder can name", origin.Address)

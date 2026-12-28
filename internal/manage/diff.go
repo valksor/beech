@@ -250,10 +250,14 @@ func originText(origin *pkgformat.Origin) string {
 	if origin.Path != "" {
 		text += ", path " + origin.Path
 	}
-	if origin.Ref != "" {
-		text += ", ref " + origin.Ref
+	ref, commit := ", ref ", ", commit "
+	if origin.Kind != "" {
+		ref, commit = ", version ", ", SHA-256 "
 	}
-	text += ", commit " + origin.Commit
+	if origin.Ref != "" {
+		text += ref + origin.Ref
+	}
+	text += commit + origin.Commit
 	if origin.SHA != "" {
 		text += " (pinned by the entry)"
 	}

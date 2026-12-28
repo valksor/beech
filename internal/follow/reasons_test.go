@@ -414,3 +414,16 @@ func TestBundleServerWithAnOlderApproval(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestReasonsOfADownload(t *testing.T) {
+	market := func(commit, pin string) store.Snapshot {
+		return store.Snapshot{Marketplace: pkgformat.Marketplace{Name: "m", Packages: []pkgformat.Package{{Name: "a",
+			Origin: &pkgformat.Origin{Kind: pkgformat.KindArchive, Address: "https://a.invalid/a.zip", Commit: commit, SHA: pin}}}}}
+	}
+	if got := Reasons(market("1", ""), market("2", ""), config.Config{}, nil); len(got) != 1 || !strings.Contains(got[0], "has new content at https://a.invalid/a.zip") {
+		t.Errorf("%q", got)
+	}
+	if got := Reasons(market("1", "1"), market("2", "2"), config.Config{}, nil); len(got) != 0 {
+		t.Errorf("a pinned one needs no approval: %q", got)
+	}
+}

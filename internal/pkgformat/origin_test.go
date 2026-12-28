@@ -24,7 +24,7 @@ func TestReadOrigin(t *testing.T) {
 			t.Errorf("%s: %+v %v", text, got, err)
 		}
 	}
-	for _, other := range []string{`"./a"`, `{"source":"local","path":"./a"}`, `{"source":"npm"}`, `{}`, `7`} {
+	for _, other := range []string{`"./a"`, `{"source":"local","path":"./a"}`, `{"source":"pip"}`, `{}`, `7`} {
 		if got, err := readOrigin(jsontext.Value(other)); got != nil || err != nil {
 			t.Errorf("%s: %+v %v", other, got, err)
 		}

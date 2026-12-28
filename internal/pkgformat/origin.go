@@ -12,13 +12,23 @@ import (
 	"unicode"
 )
 
-// Origin is the other repository that an entry of a marketplace names. Each value is from the marketplace.
+// The kinds of origins that are a download and no Git repository.
+const (
+	KindArchive = "archive"
+	KindNPM     = "npm"
+)
+
+// Origin is the other repository that an entry of a marketplace names, or the download. Each value is from the
+// marketplace. For a download, SHA and Commit are its SHA-256.
 type Origin struct {
+	// Kind is empty for a Git repository.
+	Kind    string `json:"kind,omitempty"`
 	Address string `json:"address"`
 	// GitHub is "owner/repo" of a short form. The SSH address is then tried, when HTTPS gives no access.
 	GitHub string `json:"github,omitempty"`
-	Ref    string `json:"ref,omitempty"`
-	SHA    string `json:"sha,omitempty"`
+	// Ref is the version, the range or the tag of a package of npm. It is empty for the link of a tarball.
+	Ref string `json:"ref,omitempty"`
+	SHA string `json:"sha,omitempty"`
 	// Path is the package folder in the repository, or nothing for the whole repository.
 	Path string `json:"path,omitempty"`
 	// Fetched is the address that gave the commit, when it is not Address.
@@ -43,21 +53,33 @@ func isGitHubRepo(repo string) bool {
 	return ok && gitHubRepo.MatchString(repo) && name != "." && name != ".."
 }
 
-// readOrigin reads a source that names another repository. It gives nil for each other source.
+// readOrigin reads a source that names another repository or a download. It gives nil for each other source.
 func readOrigin(raw jsontext.Value) (*Origin, error) {
-	var source struct {
+	var kind struct {
 		Source string `json:"source"`
-		Repo   string `json:"repo"`
-		URL    string `json:"url"`
-		Path   string `json:"path"`
-		Ref    string `json:"ref"`
-		SHA    string `json:"sha"`
+	}
+	// reason: a source that is no object is a folder of the marketplace
+	_ = json.Unmarshal(raw, &kind)
+	switch kind.Source {
+	case KindArchive:
+		return archiveOrigin(raw)
+	case KindNPM:
+		return npmOrigin(raw)
+	case "github", "url", "git-subdir":
+		return gitOrigin(raw, kind.Source)
+	}
+	return nil, nil // reason: sourcePath reads it, or says why it cannot
+}
+
+func gitOrigin(raw jsontext.Value, kind string) (*Origin, error) {
+	var source struct {
+		Repo string `json:"repo"`
+		URL  string `json:"url"`
+		Path string `json:"path"`
+		Ref  string `json:"ref"`
+		SHA  string `json:"sha"`
 	}
 	err := json.Unmarshal(raw, &source)
-	kind := source.Source
-	if kind != "github" && kind != "url" && kind != "git-subdir" {
-		return nil, nil // reason: sourcePath reads it, or says why it cannot
-	}
 	if err != nil {
 		return nil, fmt.Errorf("the %q source: %w", kind, err)
 	}

@@ -66,7 +66,7 @@ func (r *remotes) prefetch(
 	wanted := map[repository]pkgformat.Origin{}
 	for _, entry := range entries {
 		origin := entry.origin
-		key := repository{origin.Address, origin.Ref, origin.SHA}
+		key := repository{origin.Kind, origin.Address, origin.Ref, origin.SHA}
 		if r.pins != nil {
 			if r.pins[entry.name] == "" {
 				continue
@@ -95,7 +95,8 @@ func (r *remotes) fetchAll(ctx context.Context, wanted map[repository]pkgformat.
 	}
 	// The order of the folders does not depend on which fetch ends first.
 	keys := slices.SortedFunc(maps.Keys(wanted), func(a, b repository) int {
-		return strings.Compare(a.address+"\x00"+a.ref+"\x00"+a.sha, b.address+"\x00"+b.ref+"\x00"+b.sha)
+		return strings.Compare(a.kind+"\x00"+a.address+"\x00"+a.ref+"\x00"+a.sha,
+			b.kind+"\x00"+b.address+"\x00"+b.ref+"\x00"+b.sha)
 	})
 	results := make([]clone, len(keys))
 	slots := make(chan struct{}, parallelFetches)

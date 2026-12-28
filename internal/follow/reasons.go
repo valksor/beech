@@ -202,6 +202,8 @@ func originReasons(was, pkg pkgformat.Package, add func(string, ...any)) {
 	case pkg.Origin == nil || pkg.NotChosen:
 	case was.Origin == nil || was.Origin.Address != pkg.Origin.Address:
 		add("%s comes from a new address: %s", pkg.Name, pkg.Origin.Address)
+	case pkg.Origin.Kind != "" && pkg.Origin.SHA == "" && pkg.Origin.Commit != "" && pkg.Origin.Commit != was.Origin.Commit:
+		add("%s has new content at %s, and its entry does not pin it with \"sha256\"", pkg.Name, pkg.Origin.Address)
 	case pkg.Origin.SHA == "" && pkg.Origin.Commit != "" && pkg.Origin.Commit != was.Origin.Commit:
 		add("%s has a new commit %s in %s, and its entry does not pin it with \"sha\"",
 			pkg.Name, pkg.Origin.Commit, pkg.Origin.Address)

@@ -185,7 +185,8 @@ func TestHostileEntries(t *testing.T) {
 		"password":  {byURL("https://u:hidden@garden.invalid/x.git"), "has a password"},
 		"badsha":    {byURL(other, `"sha": "main"`), `"sha" must be`},
 		"badrepo":   {`"source": "github", "repo": "-x/y"`, "owner/repo"},
-		"npm":       {`"source": "npm", "package": "x"`, `source kind "npm" is not supported yet`},
+		"npm":       {`"source": "npm", "package": "file:../x"`, `needs the name of a package`},
+		"pip":       {`"source": "pip", "package": "x"`, `source kind "pip" is not supported yet`},
 	}
 	entries := []string{
 		remoteEntry("module", folder("plugins/beds")), remoteEntry("out", folder("plugins/out")),

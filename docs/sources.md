@@ -29,6 +29,8 @@ If a repository has both marketplace files, the one for Claude Code counts.
 
 A marketplace can list packages of other repositories. `--package` chooses them. Without it, Beech reads all of them only if they are in at most 10 repositories. `beech source choose garden --add <name> --remove <name>` changes the choice. It is an update, so it also brings new commits.
 
+A marketplace can also name a package of npm (`npm`) or a ZIP archive (`archive`). Both count by their SHA-256: other content needs a new approval, also with `follow`, unless the entry pins it with `sha256`. Beech asks the registry itself, over HTTPS and without the settings and logins of npm. It runs no script of the package and installs no dependencies, so it refuses a package that needs some. An export of such a source can be imported only while the registry gives the same content.
+
 ## What an approval shows
 
 The commit and the ID of the snapshot, each package with its version, license and dependencies, everything that can run, the runtimes that it needs, and the rules that already name a package.

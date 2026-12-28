@@ -124,7 +124,7 @@ func (r *remotes) unpackBundle(
 	target := path.Join(folder, pkgformat.BundleFolder(name))
 	// A bundle that is refused must not use up what the others can have.
 	used := *copies
-	if err := unpackZip(root, target, file, info.Size(), &used); err != nil {
+	if err := unpackZip(root, target, file, info.Size(), &used, false); err != nil {
 		return "", err
 	}
 	*copies = used

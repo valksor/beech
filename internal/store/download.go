@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -26,7 +30,51 @@ type download struct {
 }
 
 // transport is what a download uses. A test replaces it.
-var transport http.RoundTripper = http.DefaultTransport
+var transport http.RoundTripper = guarded{}
+
+// guarded keeps a marketplace from using Beech to reach this computer and the metadata service of a cloud. A private
+// network stays reachable, because a company can have its registry there.
+type guarded struct{}
+
+// direct connects without a proxy, and looks at the address that a name really has.
+var direct = func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = (&net.Dialer{Timeout: 30 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		return checkHost(host)
+	}}).DialContext
+	return transport
+}()
+
+func (guarded) RoundTrip(request *http.Request) (*http.Response, error) {
+	if err := checkHost(request.URL.Hostname()); err != nil {
+		return nil, err
+	}
+	if proxy, err := http.ProxyFromEnvironment(request); err != nil || proxy != nil {
+		return http.DefaultTransport.RoundTrip(request)
+	}
+	return direct.RoundTrip(request)
+}
+
+// checkHost refuses a name or an address of this computer or of its link.
+func checkHost(host string) error {
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	address, err := netip.ParseAddr(name)
+	address = address.Unmap()
+	local := err == nil && (address.IsLoopback() || address.IsUnspecified() || address.IsLinkLocalUnicast() ||
+		address.IsMulticast() || address == metadataAddress)
+	if local || name == "localhost" || strings.HasSuffix(name, ".localhost") || name == "metadata.google.internal" {
+		return fmt.Errorf("%q is an address of this computer or of a cloud service, which no download can use", host)
+	}
+	return nil
+}
+
+// metadataAddress is that of a cloud over IPv6. The one of IPv4 is link-local.
+var metadataAddress = netip.MustParseAddr("fd00:ec2::254")
 
 // get downloads each address once, so that the second build at the approval uses what a person saw.
 func (r *remotes) get(ctx context.Context, address string) (file, sum string, err error) {

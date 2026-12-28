@@ -150,7 +150,7 @@ func TestCodexMarketplace(t *testing.T) {
 		{"name":"odd","source":"./a","policy":"NOT_AVAILABLE"}]}`
 	reasons := map[string]string{
 		"text": "", "local": "", "available": "", "default": "", "bare": `must start with "./"`,
-		"nowhere": `must start with "./"`, "url": "another repository", "npm": `"npm" is not supported`,
+		"nowhere": `must start with "./"`, "url": "another repository", "npm": `which was not read`,
 		"up": "leaves the marketplace", "not": "NOT_AVAILABLE", "odd": "marketplace entry",
 	}
 	for _, file := range []string{codexMarketplaceFile, marketplaceFile} {
