@@ -47,8 +47,10 @@ func aroundCall(view catalog.View, request *mcp.CallToolRequest, tool string, in
 // sessionOf is the session that the client sends, or the one in which "beech hook" saw the call. It is "" for neither.
 func sessionOf(request *mcp.CallToolRequest) string {
 	meta := request.Params.GetMeta()
-	if id, _ := meta["sessionId"].(string); id != "" {
-		return id
+	for _, name := range []string{"sessionId", "ai.opencode/sessionID"} {
+		if id, _ := meta[name].(string); id != "" {
+			return id
+		}
 	}
 	call, _ := meta["claudecode/toolUseId"].(string)
 	return hooks.SessionOfCall(call)

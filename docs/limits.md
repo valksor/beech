@@ -28,6 +28,16 @@ What Beech does not do, or does not protect against.
 - Codex gives all `SessionEnd` hooks 3 seconds together.
 - A hook in the Agent Plugins format sees the profiles `shell`, `web.search` and `web.fetch` only before the tool.
 
+## OpenCode
+
+- OpenCode goes on without the bridge when its file is gone or broken, or when the settings of a project turn the plugin `beech` off. Then no hook runs there, also no required one. `beech show` sees this for the user settings, but not for a project.
+- A person sees only an error, and not the reason, when a hook refuses a prompt.
+- A message of a hook for the person is not shown. An `ask` is a deny.
+- A `Stop` hook can make the agent go on at most 8 times in a row. `opencode run` ends before such a hook has answered, unless it uses a running server.
+- `SessionEnd` comes when you delete the session, and not when OpenCode ends.
+- A subagent has its own session ID, and its prompt starts no `UserPromptSubmit`.
+- With the background service of OpenCode, `BEECH_ROLE` and `BEECH_SESSION` come from the environment of that service.
+
 ## Claude Code and project hooks
 
 - Claude Code decides what happens with the answer of a project hook. The sandbox of Beech and its deny for `ask` do not apply to it there.
@@ -49,4 +59,4 @@ What Beech does not do, or does not protect against.
 
 ## Not there
 
-Windows, sources from PyPI, and hook entries for clients other than Claude Code and Codex. Status badges, side panels and other parts of the screen of one client do not move to another.
+Windows, sources from PyPI, and hook entries for clients other than Claude Code, Codex and OpenCode. Status badges, side panels and other parts of the screen of one client do not move to another.

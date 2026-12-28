@@ -1,6 +1,6 @@
 # Beech
 
-Beech keeps the skills, commands, agents, MCP servers, hooks and credentials of your coding agents in one place. Claude Code, Codex and programs that host agents get them from Beech. Your rules and roles decide what an agent gets in each directory.
+Beech keeps the skills, commands, agents, MCP servers, hooks and credentials of your coding agents in one place. Claude Code, Codex, OpenCode and programs that host agents get them from Beech. Your rules and roles decide what an agent gets in each directory.
 
 It is for a person who uses more than one agent client, or who works in projects that must not share tools and keys. It runs on macOS and Linux.
 
@@ -27,7 +27,7 @@ beech show ~/garden
 1. `source add` shows everything that can run, and asks. A source is a Git repository.
 2. `rule set` turns the two packages on in `~/garden` and in the folders below it.
 3. `secret set` asks for the value and hides what you type. For the example, type any text.
-4. `connect` prints the entries for the client. Add them as the output says: Beech does not edit the files of a client. For Codex, use `beech connect codex`.
+4. `connect` prints the entries for the client. Add them as the output says: Beech does not edit the files of a client. For Codex, use `beech connect codex`, and for OpenCode `beech connect opencode`. `beech connect other` prints the entry for any other client, for example Cursor, without hooks.
 5. `show` says what an agent gets in that folder, and why it does not get the rest.
 
 The MCP server of the example needs a program `garden-almanac`, which the example does not have. So that server does not start. The skills, the commands and the hook work.

@@ -1,9 +1,12 @@
 package hooks
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"time"
 
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
 )
 
@@ -11,7 +14,19 @@ import (
 const (
 	ClaudeCode = "claude-code"
 	Codex      = "codex"
+	OpenCode   = "opencode"
 )
+
+// checkClient refuses a client that has no "beech hook", and "--ask" where the client has no use for it.
+func checkClient(request Request) error {
+	switch {
+	case !slices.Contains([]string{ClaudeCode, Codex, OpenCode}, request.Client):
+		return fmt.Errorf("the client %q is not known: give %q, %q or %q", request.Client, ClaudeCode, Codex, OpenCode)
+	case request.Ask && config.NoAsk(request.Client) != "":
+		return errors.New("--ask cannot be used here: " + config.NoAsk(request.Client))
+	}
+	return nil
+}
 
 // Limit is the time that a client gives the entry of Beech, and the time that Beech gives the hooks of one event.
 type Limit struct{ Entry, Total time.Duration }
@@ -29,8 +44,11 @@ func Limits(client, event string) Limit {
 
 // Events are those of the client that Beech knows.
 func Events(client string) []string {
-	if client == Codex {
+	switch client {
+	case Codex:
 		return slices.Clone(codexEvents)
+	case OpenCode:
+		return slices.Clone(openCodeEvents)
 	}
 	return pkgformat.Events()
 }

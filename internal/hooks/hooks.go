@@ -4,8 +4,6 @@ package hooks
 import (
 	"context"
 	"encoding/json/jsontext"
-	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -79,11 +77,8 @@ type runner struct {
 
 // Run returns what "beech hook" prints for the event. It is nothing when there is nothing to say.
 func Run(ctx context.Context, request Request) ([]byte, error) {
-	switch {
-	case request.Client != ClaudeCode && request.Client != Codex:
-		return nil, fmt.Errorf("the client %q is not known: give %q or %q", request.Client, ClaudeCode, Codex)
-	case request.Client == Codex && request.Ask:
-		return nil, errors.New(`--ask cannot be used here: Codex continues with the call after an "ask"`)
+	if err := checkClient(request); err != nil {
+		return nil, err
 	}
 	event, err := readEvent(request.Client, request.Input)
 	if err != nil {
@@ -112,6 +107,9 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 		return nil, err
 	}
 	r.follow(verdict)
+	if request.Client == OpenCode {
+		return r.bridgeReply(verdict)
+	}
 	return r.reply(verdict)
 }
 

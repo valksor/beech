@@ -57,6 +57,17 @@ func runConnect(ctx context.Context, args []string) error {
 			givenRole = role
 		}
 	})
+	if values[0] == connect.ClientOther {
+		if givenFolder != nil || *fromHost || *ask {
+			return errors.New("--profile, --mcp-from-host and --ask cannot be used for other, which has no profile")
+		}
+		if givenRole != nil {
+			if err := knownRole(*givenRole); err != nil {
+				return err
+			}
+		}
+		return printOther(*role, *runTool, *tools)
+	}
 	profile, err := profileOf(values[0], givenFolder)
 	if err != nil {
 		return err
@@ -68,22 +79,15 @@ func runConnect(ctx context.Context, args []string) error {
 		return fmt.Errorf("the profile folder: %w", err)
 	case !info.IsDir():
 		return fmt.Errorf("the profile %q is not a folder", profile.Directory)
-	case profile.Ask && profile.Client == config.ClientCodex:
-		return errors.New(`--ask cannot be used for codex: Codex continues with the call after an "ask"`)
+	case profile.Ask && config.NoAsk(profile.Client) != "":
+		return fmt.Errorf("--ask cannot be used for %s: %s", profile.Client, config.NoAsk(profile.Client))
 	case profile.MCPFromHost && (givenRole != nil || profile.RunTool || profile.Tools != ""):
 		return errors.New("--mcp-from-host cannot be used with --role, --run-tool or --tools direct, " +
 			"because the host makes the entry")
 	}
 	if givenRole != nil {
-		if *givenRole == "" {
-			return errors.New("the role is empty")
-		}
-		settings, err := current()
-		if err != nil {
+		if err := knownRole(*givenRole); err != nil {
 			return err
-		}
-		if _, ok := settings.Roles[*givenRole]; !ok && *givenRole != scope.DefaultRole {
-			return fmt.Errorf("no role has the name %q: \"beech role list\" shows the names", *givenRole)
 		}
 		profile.Role = *givenRole
 	}
@@ -110,6 +114,36 @@ func runConnect(ctx context.Context, args []string) error {
 		}
 		return result, nil
 	})
+}
+
+// knownRole refuses a role that no agent can have.
+func knownRole(name string) error {
+	if name == "" {
+		return errors.New("the role is empty")
+	}
+	settings, err := current()
+	if err != nil {
+		return err
+	}
+	if _, ok := settings.Roles[name]; !ok && name != scope.DefaultRole {
+		return fmt.Errorf("no role has the name %q: \"beech role list\" shows the names", name)
+	}
+	return nil
+}
+
+// printOther prints the entry for a client that Beech does not know. Beech remembers nothing about it.
+func printOther(role string, runTool bool, tools string) error {
+	entry, err := connect.PrepareOther(role, runTool, tools)
+	if err != nil {
+		return err
+	}
+	line(os.Stdout, "Add this entry to the MCP settings of the client. Most clients read this form:")
+	line(os.Stdout, "")
+	fmt.Println(escapeLines(entry))
+	line(os.Stdout, "")
+	line(os.Stdout, "The hooks of packages do not run in this client, and required hooks do not block there. Only the "+
+		"tools of Beech itself run their hooks.")
+	return nil
 }
 
 func printSetup(profile config.Profile) error {
@@ -152,6 +186,16 @@ func printHookSetup(profile config.Profile) error {
 	if err != nil {
 		return err
 	}
+	if profile.Client == config.ClientOpenCode {
+		home, err := store.Open()
+		if err != nil {
+			return err
+		}
+		// Before the entry is shown: OpenCode goes on without a plugin that is not there.
+		if err := connect.WriteBridge(home.Dir()); err != nil {
+			return err
+		}
+	}
 	line(os.Stdout, "")
 	line(os.Stdout, "Hooks are optional. Only with this second entry do the hooks of packages run in this client, "+
 		"do required hooks block, and does a session start with the list of skills.")
@@ -161,6 +205,10 @@ func printHookSetup(profile config.Profile) error {
 	line(os.Stdout, "")
 	if profile.Client == config.ClientCodex {
 		line(os.Stdout, "Codex skips a hook until you trust it. Open /hooks in Codex and trust each entry.")
+	}
+	if profile.Client == config.ClientOpenCode {
+		line(os.Stdout, "OpenCode goes on without the hooks when it cannot load the bridge file of this entry, or when "+
+			"the settings of a project turn the plugin \"beech\" off.")
 	}
 	if profile.Ask {
 		line(os.Stdout, "Warning: with --ask, an \"ask\" of a hook goes to Claude Code. Use it only for a terminal "+
@@ -216,6 +264,8 @@ func runDisconnect(ctx context.Context, args []string) error {
 	if setup.Remove != "" {
 		line(os.Stdout, "Run this command:")
 		line(os.Stdout, "  %s", setup.Remove)
+	} else if old.Client == config.ClientOpenCode {
+		line(os.Stdout, "Delete \"beech\" under \"mcp\", \"servers\".")
 	} else {
 		line(os.Stdout, "Delete the table [mcp_servers.beech] and the tables below it.")
 	}

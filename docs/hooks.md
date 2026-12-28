@@ -16,6 +16,8 @@ The computer has no program `frost-meter`, so Beech now blocks each shell comman
 
 Codex runs a hook only after you trust it under `/hooks`.
 
+OpenCode has plugins in place of hook commands. So `beech connect opencode` writes a small plugin, the bridge, to `bin/opencode` in the home folder of Beech, and prints the entry that loads it. The bridge sends the events to `beech hook opencode`.
+
 ## Events
 
 A hook can stop something at `UserPromptSubmit`, `UserPromptExpansion`, `PreToolUse`, `PermissionRequest`, `Stop`, `SubagentStop`, `PreCompact`, `PostToolBatch`, `TaskCreated`, `TaskCompleted`, `ConfigChange`, `PreModelSwitch`, `Elicitation` and `ElicitationResult`. Only these hooks can be required.
@@ -27,6 +29,8 @@ Beech does not run hooks of `WorktreeCreate`, `WorktreeRemove`, `FileChanged`, `
 If you connected Claude Code before Beech had one of these events, the hook entry of the profile lacks it. `beech show` says so. Run `beech connect claude-code` again and replace the entry. An older Claude Code warns about an event that it does not know, and runs the other hooks.
 
 A client sends only the events that it has. Codex has no `UserPromptExpansion`, `PostToolUseFailure`, `StopFailure`, `PostModelSwitch`, `Notification`, `CwdChanged` or `DirectoryAdded`, and none of the events from `PostToolBatch` to `ElicitationResult` and from `Setup` to `Interrupt`.
+
+The bridge of OpenCode sends `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStart` and `SubagentStop`. Hooks get the tool names and inputs of Claude Code, for example `Bash` for `shell` and `mcp__<server>__<tool>` for an MCP tool. The result of a tool has the form of OpenCode, except for a command. [Limits](limits.md#opencode) says what differs.
 
 ## When a hook fails
 
@@ -56,7 +60,7 @@ The MCP server of Beech uses the connection that is open already. `beech hook` a
 
 A skill or command can have hooks in its front matter. They run only after the session loaded that item, or after you started it as a prompt. They end with the session, also at `/clear`. A hook with `once: true` ends after its first run that worked. As in Claude Code, hooks of an agent of a package do not run.
 
-Beech has to know the session. Codex and hosts send it. In Claude Code, `beech hook` tells it to the server, so the profile needs both entries of Beech. `beech load` in a shell knows it only with a session handle. If Beech does not know the session, the text of the skill says that its hooks do not run.
+Beech has to know the session. Codex, OpenCode and hosts send it. In Claude Code, `beech hook` tells it to the server, so the profile needs both entries of Beech. `beech load` in a shell knows it only with a session handle. If Beech does not know the session, the text of the skill says that its hooks do not run.
 
 A rule cannot require such a hook, because it runs only sometimes.
 
@@ -65,6 +69,8 @@ A rule cannot require such a hook, because it runs only sometimes.
 `--required <package>/hook/<Event>:<file>` requires a hook. `--required-program` also needs a program on its `PATH`. `--required-explicit` also needs an answer with a decision. Beech blocks what the hook guards when it is missing, off, without its program, failed or too slow.
 
 **It cannot block if the client does not run `beech hook`.** A client continues when that command is missing, crashes or is too slow, and when its entry is gone. `beech show` says whether the entry of a remembered profile is still right.
+
+The bridge of OpenCode is stricter. If `beech hook` is missing, crashes or is too slow, it blocks each tool call when a rule in `config.json` requires a hook of `PreToolUse`, and each prompt for `UserPromptSubmit`.
 
 ## "ask" becomes a deny
 

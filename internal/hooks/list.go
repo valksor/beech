@@ -20,8 +20,8 @@ const listIntro = "Skills of Beech. Load one with the Beech tool load and its na
 // Catalog returns the list of the offered skills as context for the start of a session. It is nothing for another
 // event, for a resumed session, which still has the list, and when nothing is offered.
 func Catalog(_ context.Context, request Request) ([]byte, error) {
-	if request.Client != ClaudeCode && request.Client != Codex {
-		return nil, fmt.Errorf("the client %q is not known: give %q or %q", request.Client, ClaudeCode, Codex)
+	if err := checkClient(request); err != nil {
+		return nil, err
 	}
 	event, err := readEvent(request.Client, request.Input)
 	if err != nil {
@@ -38,6 +38,9 @@ func Catalog(_ context.Context, request Request) ([]byte, error) {
 	text := listText(r.resolve(existing(directory)))
 	if text == "" {
 		return nil, nil
+	}
+	if request.Client == OpenCode {
+		return bridged{Context: text}.encode()
 	}
 	result, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName": event.name, "additionalContext": text,

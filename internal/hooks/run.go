@@ -111,10 +111,10 @@ func (r *runner) check(j job, result *answer) error {
 		return errors.New("it changed the input of one file of a patch, and Beech cannot write that back")
 	}
 	tool := j.call.fields.text("tool_name")
-	if r.request.Client == Codex && (tool == "Bash" || tool == "apply_patch") {
+	if patches(r.request.Client) && (tool == "Bash" || tool == "apply_patch") {
 		var input fields
 		if json.Unmarshal(result.input, &input, lenient) != nil || input["command"].Kind() != '"' {
-			return fmt.Errorf("its changed input has no \"command\", which Codex needs for %s", tool)
+			return fmt.Errorf("its changed input has no \"command\", which %s needs for %s", r.request.Client, tool)
 		}
 	}
 	return nil

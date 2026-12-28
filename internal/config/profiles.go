@@ -6,15 +6,21 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/valksor/beech/internal/scope"
 )
 
 // The clients that Beech can connect.
 const (
-	ClientClaude = "claude-code"
-	ClientCodex  = "codex"
+	ClientClaude   = "claude-code"
+	ClientCodex    = "codex"
+	ClientOpenCode = "opencode"
 )
+
+// Clients are the names of those that can have a profile.
+func Clients() []string { return []string{ClientClaude, ClientCodex, ClientOpenCode} }
 
 // The ways in which a client reaches the tools of MCP servers: through search and a few tools of Beech, which is the
 // default, or with each one as a tool of Beech.
@@ -60,13 +66,24 @@ func (p Profile) ID() string {
 	return p.Client + "-" + hex.EncodeToString(sum[:4])
 }
 
+// NoAsk says why an "ask" of a hook cannot go to the client, or nothing.
+func NoAsk(client string) string {
+	switch client {
+	case ClientCodex:
+		return `Codex continues with the call after an "ask"`
+	case ClientOpenCode:
+		return "a hook cannot make OpenCode ask"
+	}
+	return ""
+}
+
 func checkProfiles(profiles []Profile) error {
 	seen := map[string]bool{}
 	for i, profile := range profiles {
 		key := fmt.Sprintf("profiles[%d]", i)
 		switch {
-		case profile.Client != ClientClaude && profile.Client != ClientCodex:
-			return fmt.Errorf("%q: %q is not %s or %s", key+".client", profile.Client, ClientClaude, ClientCodex)
+		case !slices.Contains(Clients(), profile.Client):
+			return fmt.Errorf("%q: %q is not one of %s", key+".client", profile.Client, strings.Join(Clients(), ", "))
 		case !filepath.IsAbs(profile.Directory):
 			return fmt.Errorf("%q: %q is not an absolute path", key+".directory", profile.Directory)
 		case seen[profile.ID()]:
@@ -76,9 +93,8 @@ func checkProfiles(profiles []Profile) error {
 		case profile.MCPFromHost && (profile.Role != "" || profile.RunTool || profile.Tools != ""):
 			return fmt.Errorf("%q: a profile with \"mcp_from_host\" has no \"role\", \"run_tool\" or \"tools\"", key)
 		}
-		if profile.Ask && profile.Client == ClientCodex {
-			return fmt.Errorf("%q: %q cannot have \"ask\": Codex continues with the call after an \"ask\"",
-				key+".ask", ClientCodex)
+		if reason := NoAsk(profile.Client); profile.Ask && reason != "" {
+			return fmt.Errorf("%q: %q cannot have \"ask\": %s", key+".ask", profile.Client, reason)
 		}
 		if profile.Role != "" {
 			if _, err := scope.Role(&profile.Role, nil); err != nil {

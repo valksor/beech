@@ -76,7 +76,7 @@ func toolNames(client, tool string) []string {
 	switch {
 	case tool == "Task" || tool == "Agent":
 		return []string{"Task", "Agent"}
-	case client == Codex && tool == "apply_patch":
+	case patches(client) && tool == "apply_patch":
 		return []string{"apply_patch", "Edit", "Write", "MultiEdit"}
 	}
 	return []string{tool}

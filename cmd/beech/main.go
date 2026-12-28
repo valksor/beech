@@ -32,11 +32,13 @@ const usage = `usage:
   beech host                                  JSON lines on standard input and output, for a program that
                                               hosts agents, see docs/hosts.md
   beech ui                                    the page of Beech in your browser, for 30 minutes after its last use
-  beech connect <claude-code|codex> [--profile <path>] [--role <name>] [--run-tool] [--tools <search|direct>]
-                [--mcp-from-host] [--ask]
+  beech connect <claude-code|codex|opencode> [--profile <path>] [--role <name>] [--run-tool]
+                [--tools <search|direct>] [--mcp-from-host] [--ask]
                                               the MCP and hook entries for a client profile, and remember the
                                               profile, with --ask an "ask" of a hook goes to Claude Code
-  beech disconnect <claude-code|codex> [--profile <path>]
+  beech connect other [--role <name>] [--run-tool] [--tools <search|direct>]
+                                              the MCP entry for any other client, without hooks
+  beech disconnect <claude-code|codex|opencode> [--profile <path>]
                                               forget a profile, and say which entry to remove
   beech source add <address> [--ref <ref>] [--name <name>] [--package <name>]...
                                               show a marketplace, ask, and add it, with --name the name of a

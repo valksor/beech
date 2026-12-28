@@ -1,7 +1,7 @@
 # What the clients do
 
 Recorded with the real clients, temporary profiles and the scripted model of `beech-record`:
-Claude Code 2.1.357 and Codex 0.180.0, on macOS. The messages are in `testdata/clients/`.
+Claude Code 2.1.357 and Codex 0.180.0, on macOS. OpenCode has its own part below. The messages are in `testdata/clients/`.
 Repeat the recording for a new client version, because these facts can change.
 
 ## MCP
@@ -60,6 +60,28 @@ An event that Claude Code does not know in the settings gives a warning, and the
 A host that uses Claude Code's stream connection gets its hook callback and the hook entry gets its event for the
 same call at the same time, with the same `tool_use_id`. `PermissionRequest` has no call ID in the hook entry. If the
 host closes the connection, Claude Code refuses the call.
+
+## OpenCode
+
+Recorded with OpenCode 2.5.1 on macOS, in a temporary home with the scripted model.
+
+| | OpenCode |
+|---|---|
+| MCP entry | `mcp.servers` in `opencode.json` or `opencode.jsonc`. If both exist, both count, and the second wins |
+| Tools of an MCP server | Named `<server>_<tool>`. Without `"codemode": false`, the agent reaches them only through code in the tool `execute` |
+| Session ID in a tool call | Yes, in `_meta`, as `ai.opencode/sessionID` |
+| Environment of the MCP server | That of OpenCode and the `environment` of the entry |
+| Plugin | A folder by its absolute path under `plugins`, with options. A single file is skipped |
+| An error in `execute.before` | Blocks the call, and the agent reads the text. Also after 35 seconds |
+| An error in the hook `prompt` | The prompt is refused, and the person sees only `UnexpectedStatus: 500` |
+| Changed input, changed result | Used, also for a call inside `execute` |
+| The plugin throws at its start, or has a syntax error | **OpenCode continues without it, and says nothing** |
+| Command with another exit code than 0 | A call that worked, with the code in its result |
+| Synthetic message | With `resume: false` it waits for the next request. Without, a session that stopped goes on |
+| End of a turn | The event `session.execution.succeeded`. `opencode run` ends right after it |
+| Edits | `edit` and `write`, or `patch` in the form of Codex with models of OpenAI |
+
+A plugin gets the MCP server and the tool as `info.options.namespace` and `info.name`.
 
 ## Shell
 

@@ -46,7 +46,7 @@ func (f fields) with(name string, value any) (fields, error) {
 	return result, nil
 }
 
-// call is the event as a hook gets it. One patch of Codex gives a call for each file.
+// call is the event as a hook gets it. One patch of Codex or OpenCode gives a call for each file.
 type call struct {
 	fields fields
 	// names are those that a matcher can give it. They are nil when the event has nothing to match.
@@ -55,7 +55,7 @@ type call struct {
 	paths   []string
 	command string
 	patch   []operation
-	// part is one file of a patch of Codex. A changed input of it cannot be written back.
+	// part is one file of a patch. A changed input of it cannot be written back.
 	part bool
 }
 
@@ -78,6 +78,12 @@ func readEvent(client string, input []byte) (event, error) {
 	result := event{fields: fields{}}
 	if json.Unmarshal(input, &result.fields, lenient) != nil {
 		return event{}, errInput
+	}
+	if client == OpenCode {
+		var err error
+		if result.fields, err = fromOpenCode(result.fields); err != nil {
+			return event{}, err
+		}
 	}
 	result.name, result.session = result.fields.text("hook_event_name"), result.fields.text("session_id")
 	switch {
@@ -128,17 +134,17 @@ func (e *event) translate(view catalog.View) error {
 	return nil
 }
 
-// split makes the calls of the event. A Codex event is mapped to the form of Claude Code.
+// split makes the calls of the event. One of Codex, and a patch of OpenCode, is mapped to the form of Claude Code.
 func (e *event) split(client string) error {
 	native := newCall(client, e.name, e.fields)
 	e.calls, e.own = []call{native}, []call{native}
-	if client != Codex || !toolEvent(e.name) {
+	tool := e.fields.text("tool_name")
+	switch {
+	case !patches(client) || !toolEvent(e.name):
 		return nil
-	}
-	switch e.fields.text("tool_name") {
-	case "apply_patch":
+	case tool == "apply_patch":
 		return e.splitPatch(native)
-	case "Bash":
+	case tool == "Bash" && client == Codex:
 		var output string
 		if e.name != "PostToolUse" || json.Unmarshal(e.fields["tool_response"], &output, lenient) != nil {
 			return nil
@@ -229,10 +235,10 @@ func newCall(client, name string, event fields) call {
 
 // known reports whether the client has the event and Beech knows it.
 func known(client, name string) bool {
-	if client == Codex {
-		return slices.Contains(codexEvents, name)
+	if client == ClaudeCode {
+		return pkgformat.KnownEvent(name)
 	}
-	return pkgformat.KnownEvent(name)
+	return slices.Contains(Events(client), name)
 }
 
 // monitored is the call as a hook with a "Bash" matcher gets a command of the Monitor tool.

@@ -36,8 +36,11 @@ func DefaultDir(client string) (string, error) {
 		folder = ".claude"
 	case config.ClientCodex:
 		folder = ".codex"
+	case config.ClientOpenCode:
+		folder = filepath.Join(".config", "opencode")
 	default:
-		return "", fmt.Errorf("%q is not a client: use %s or %s", client, config.ClientClaude, config.ClientCodex)
+		return "", fmt.Errorf("%q is not a client that Beech knows: use %s, or %s for the entry of any other client",
+			client, strings.Join(config.Clients(), ", "), ClientOther)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -48,8 +51,11 @@ func DefaultDir(client string) (string, error) {
 
 // file is the file of the client that holds the user-level entries of the profile.
 func file(profile config.Profile) (string, error) {
-	if profile.Client == config.ClientCodex {
+	switch profile.Client {
+	case config.ClientCodex:
 		return filepath.Join(profile.Directory, "config.toml"), nil
+	case config.ClientOpenCode:
+		return openCodeFile(profile), nil
 	}
 	standard, err := DefaultDir(profile.Client)
 	if err != nil {
@@ -90,7 +96,10 @@ type Setup struct {
 
 // arguments are those of the entry of a profile.
 func arguments(profile config.Profile) []string {
-	args := []string{"mcp", "--profile", profile.ID()}
+	args := []string{"mcp"}
+	if profile.Client != ClientOther {
+		args = append(args, "--profile", profile.ID())
+	}
 	if profile.Role != "" {
 		args = append(args, "--role", profile.Role)
 	}
@@ -112,6 +121,23 @@ func passedOn(profile config.Profile) []string {
 	return []string{scope.RoleEnv, session.Env}
 }
 
+// newEntry starts Beech for a profile. It names the home folder only when that is not the default one.
+func newEntry(profile config.Profile) (entry, error) {
+	next := entry{Args: arguments(profile)}
+	var err error
+	if next.Command, err = program(); err != nil {
+		return entry{}, err
+	}
+	if _, ok := os.LookupEnv(store.HomeEnv); ok {
+		home, err := store.Open()
+		if err != nil {
+			return entry{}, err
+		}
+		next.Env = map[string]string{store.HomeEnv: home.Dir()}
+	}
+	return next, nil
+}
+
 // Prepare builds the entry of a profile.
 func Prepare(profile config.Profile) (Setup, error) {
 	var setup Setup
@@ -119,36 +145,26 @@ func Prepare(profile config.Profile) (Setup, error) {
 	if setup.File, err = file(profile); err != nil {
 		return Setup{}, err
 	}
-	next := entry{Args: arguments(profile)}
-	if next.Command, err = program(); err != nil {
+	next, err := newEntry(profile)
+	if err != nil {
 		return Setup{}, err
 	}
-	var home string
-	if _, ok := os.LookupEnv(store.HomeEnv); ok {
-		found, err := store.Open()
-		if err != nil {
-			return Setup{}, err
-		}
-		home = found.Dir()
-		next.Env = map[string]string{store.HomeEnv: home}
-	}
-
-	if profile.Client == config.ClientCodex {
+	switch profile.Client {
+	case config.ClientCodex:
 		next.EnvVars = passedOn(profile)
 		setup.Entry, err = tomlTable(next)
 		return setup, err
+	case config.ClientOpenCode:
+		setup.Entry, err = openCodeEntry(next)
+		return setup, err
 	}
-
-	data, err := json.Marshal(map[string]any{"mcpServers": map[string]entry{name: next}},
-		json.Deterministic(true), jsontext.WithIndent("  "))
-	if err != nil {
-		return Setup{}, fmt.Errorf("encode the entry: %w", err)
+	if setup.Entry, err = printed(map[string]any{"mcpServers": map[string]entry{name: next}}); err != nil {
+		return Setup{}, err
 	}
-	setup.Entry = string(data)
 
 	words := []string{"claude", "mcp", "add"}
 	// Claude Code reads the word after --env as one more value, so --scope must come between it and the name.
-	if home != "" {
+	if home := next.Env[store.HomeEnv]; home != "" {
 		words = append(words, "--env", catalog.ShellWord(store.HomeEnv+"="+home))
 	}
 	words = append(words, "--scope", "user", name, "--", catalog.ShellWord(next.Command))
@@ -203,7 +219,12 @@ func check(profile config.Profile, path string) (status, detail string, err erro
 	if err != nil {
 		return "", "", err
 	}
-	entries, err := servers(profile.Client, path)
+	var entries map[string]any
+	if profile.Client == config.ClientOpenCode {
+		entries, err = openCodeServers(profile)
+	} else {
+		entries, err = servers(profile.Client, path)
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return Missing, "the file does not exist", nil
@@ -267,6 +288,9 @@ func differences(server map[string]any, profile config.Profile, own string) []st
 	}
 	if enabled, ok := server["enabled"].(bool); ok && !enabled {
 		differs = append(differs, "it is turned off")
+	}
+	if server[codeMode] == true {
+		differs = append(differs, "codemode, which hides the tools of Beech")
 	}
 
 	env, _ := server["env"].(map[string]any)

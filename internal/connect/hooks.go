@@ -33,11 +33,11 @@ func hookFiles(profile config.Profile) []string {
 	return []string{filepath.Join(profile.Directory, "settings.json")}
 }
 
-// hookCommand is the command of each hook entry of a profile, so that Codex asks only once for trust.
-func hookCommand(profile config.Profile) (string, error) {
+// hookWords are the program and the arguments that answer the events of a profile.
+func hookWords(profile config.Profile) ([]string, error) {
 	path, err := program()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	words := []string{path, "hook", profile.Client, "--profile", profile.ID()}
 	if profile.Role != "" {
@@ -45,6 +45,15 @@ func hookCommand(profile config.Profile) (string, error) {
 	}
 	if profile.Ask {
 		words = append(words, "--ask")
+	}
+	return words, nil
+}
+
+// hookCommand is the command of each hook entry of a profile, so that Codex asks only once for trust.
+func hookCommand(profile config.Profile) (string, error) {
+	words, err := hookWords(profile)
+	if err != nil {
+		return "", err
 	}
 	command := catalog.ShellLine(words)
 	if _, ok := os.LookupEnv(store.HomeEnv); ok {
@@ -88,6 +97,14 @@ type HookSetup struct{ File, Entry string }
 
 // PrepareHooks builds the hook entry of a profile, in the form of the file of the client.
 func PrepareHooks(profile config.Profile) (HookSetup, error) {
+	if profile.Client == config.ClientOpenCode {
+		plugin, err := bridgeEntry(profile)
+		if err != nil {
+			return HookSetup{}, err
+		}
+		entry, err := printed(map[string]any{"plugins": []bridgePlugin{plugin}})
+		return HookSetup{File: openCodeFile(profile), Entry: entry}, err
+	}
 	command, err := hookCommand(profile)
 	if err != nil {
 		return HookSetup{}, err
