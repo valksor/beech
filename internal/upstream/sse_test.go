@@ -146,6 +146,42 @@ func TestSSECalls(t *testing.T) {
 	onlyInCredentials(t)
 }
 
+// The schema of the question names itself, and the answer is checked against it. That must not end Beech.
+func TestAQuestionThatNamesItself(t *testing.T) {
+	garden := events(t, nil, growing, func(server *mcp.Server) {
+		server.AddTool(&mcp.Tool{Name: "circle", InputSchema: map[string]any{"type": "object"}},
+			func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				_, err := request.Session.Elicit(ctx, &mcp.ElicitParams{
+					Message: "Which bed?", RequestedSchema: map[string]any{"type": "object", "$ref": "#"},
+				})
+				return nil, err
+			})
+	})
+	view := shed(t, declarations{"almanac": sseRemote(garden.URL+"/sse", nil)}, nil)
+	pool := NewPool(Events{})
+	defer func() {
+		if err := pool.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	session, release, err := pool.Use(context.Background(), view, named(t, view, "almanac"), Modes{Form: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	asking := session.Start(Request{Tool: "circle"}, nil)
+	if _, waiting, err := asking.Next(context.Background()); err != nil || !waiting {
+		t.Fatalf("no question: %v", err)
+	}
+	asking.Answer(&mcp.ElicitResult{Action: "accept", Content: map[string]any{"bed": "rose"}})
+	if result, _, err := asking.Next(context.Background()); err == nil && !result.IsError {
+		t.Errorf("the answer passed: %+v", result)
+	}
+	if result, _, err := session.Start(Request{Tool: "grow"}, nil).Next(context.Background()); err != nil || result.IsError {
+		t.Errorf("the next call: %v %+v", err, result)
+	}
+}
+
 func TestSSEServerThatEnds(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	garden := events(t, nil, func(server *mcp.Server) {

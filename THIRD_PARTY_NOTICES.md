@@ -229,7 +229,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## github.com/dlclark/regexp2/v2 v2.11.0
+## github.com/dlclark/regexp2/v2 v2.18.0
 
 ### ATTRIB
 
@@ -394,7 +394,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## github.com/dop251/goja v0.0.0-20261224144934-61795315d335
+## github.com/dop251/goja v0.0.0-20261227223636-5aa26726fbbb
 
 ### LICENSE
 
@@ -473,7 +473,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~
 
-## github.com/go-sourcemap/sourcemap v2.1.3+incompatible
+## github.com/go-sourcemap/sourcemap v2.1.4+incompatible
 
 ### LICENSE
 
@@ -505,7 +505,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~
 
-## github.com/google/jsonschema-go v0.4.3
+## github.com/google/jsonschema-go v0.4.4
 
 ### LICENSE
 
@@ -533,7 +533,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## github.com/google/pprof v0.0.0-20230207041349-798e818bf904
+## github.com/google/pprof v0.0.0-20261226191747-6a9d7e0fa8d5
 
 ### LICENSE
 
@@ -965,32 +965,27 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 ~~~~
 
-## github.com/segmentio/asm v1.1.3
+## github.com/segmentio/asm v1.2.1
 
 ### LICENSE
 
 ~~~~text
-MIT License
+MIT No Attribution
 
-Copyright (c) 2021 Segment
+Copyright 2023 Segment
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person obtaining a copy of this
+software and associated documentation files (the "Software"), to deal in the Software
+without restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
 ## github.com/segmentio/encoding v0.5.4
@@ -1128,7 +1123,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ~~~~
 
-## golang.org/x/oauth2 v0.35.0
+## golang.org/x/oauth2 v0.38.0
 
 ### LICENSE
 
@@ -1162,7 +1157,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~
 
-## golang.org/x/sync v0.24.0
+## golang.org/x/sync v0.25.0
 
 ### LICENSE
 
@@ -1345,7 +1340,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ~~~~
 
-## golang.org/x/text v0.43.0
+## golang.org/x/text v0.45.0
 
 ### LICENSE
 
@@ -1406,7 +1401,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ~~~~
 
-## golang.org/x/time v0.15.0
+## golang.org/x/time v0.16.0
 
 ### LICENSE
 
