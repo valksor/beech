@@ -1,0 +1,30 @@
+version: 2
+
+# Each entry waits 3 days, so that a bad release can be found before it arrives here.
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      go:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /.github/linux
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
