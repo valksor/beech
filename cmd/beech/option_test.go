@@ -200,3 +200,35 @@ func TestOptionsOfAnotherSourceWithTheSameName(t *testing.T) {
 	contains(t, list, "beds@garden zone: missing", "beds@garden token: missing", "beds@garden zone: not used")
 	lacks(t, list, "value shade")
 }
+
+func TestOptionWithSeveralValues(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	noRole(t)
+	dir := testrepo.Dir(t)
+	repo := testrepo.New(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"garden","plugins":[{"name":"beds","source":"./beds"}]}`,
+		"beds/.claude-plugin/plugin.json": `{"name":"beds","userConfig":{` +
+			`"zones":{"type":"string","multiple":true,"required":true},"tone":{"type":"string","options":["warm","cold"]},` +
+			`"count":{"type":"number","min":1,"max":3}}}`,
+		"beds/skills/plan/SKILL.md": skill("description: plans", "Zones [${user_config.zones}]."),
+	})
+	testrepo.Write(t, beech, map[string]string{"config.json": fmt.Sprintf(`{"version":1,"rules":[{"name":"beds",`+
+		`"directory":%q,"packages":["beds@garden"]}]}`, dir)})
+	t.Chdir(dir)
+	contains(t, yes(t, "source", "add", repo), "option zones (string, required, several values)",
+		"option tone (string, one of: warm, cold)", "option count (number, at least 1, at most 3)")
+	for key, value := range map[string]string{"zones": ",", "tone": "hot", "count": "4"} {
+		if output, err := entered(t, key, value); err == nil {
+			t.Errorf("%s must be refused: %s", key, output)
+		}
+	}
+	output, err := entered(t, "zones", "north, south")
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	contains(t, output, "Write a comma between the values, or a JSON array if a value has a comma.")
+	if output, err = plain(t, "", "load", "beds:plan"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	contains(t, output, "Zones [north,south].")
+}

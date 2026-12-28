@@ -138,9 +138,34 @@ func (r *reader) openBundle(folder, file string) (server Component, options []Co
 		return server, nil, fmt.Errorf("encode the server of the bundle: %w", err)
 	}
 	for _, key := range sortedKeys(manifest.Options) {
-		options = append(options, r.component(KindOption, option(key), file, manifest.Options[key]))
+		options = append(options, r.component(KindOption, option(key), file, filledDefault(manifest.Options[key], fill)))
 	}
 	return r.component(KindServer, manifest.Name, file, data), options, nil
+}
+
+// filledDefault has the folders in the default of an option of a bundle, which can be "${HOME}/Documents".
+func filledDefault(declaration jsontext.Value, fill func(string) string) jsontext.Value {
+	var keys map[string]any
+	if json.Unmarshal(declaration, &keys) != nil {
+		return declaration // reason: it is listed as one that cannot be read
+	}
+	switch value := keys["default"].(type) {
+	case string:
+		keys["default"] = fill(value)
+	case []any:
+		for i, one := range value {
+			if text, ok := one.(string); ok {
+				value[i] = fill(text)
+			}
+		}
+	default:
+		return declaration
+	}
+	data, err := json.Marshal(keys, json.Deterministic(true))
+	if err != nil {
+		return declaration // reason: what was just read can be encoded
+	}
+	return data
 }
 
 var (

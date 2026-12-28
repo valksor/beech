@@ -89,7 +89,7 @@ func (i installed) unfilled(key string, named []string) string {
 // textValues are what a text gets for ${user_config.KEY}. A sensitive value is not for an agent.
 func textValues(options []Option, into map[string]string) {
 	for _, option := range options {
-		value := option.Value
+		value := option.Joined(option.Value)
 		if option.Sensitive {
 			value = "[sensitive option " + option.Key + ": Beech does not put it into a text]"
 		}

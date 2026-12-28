@@ -84,12 +84,14 @@ func (r *remotes) openBundlesOf(
 	return opened, commits, nil
 }
 
-// waitingBundles is what a new approval changes for the MCP bundles of a package, as Waits says it.
+// waitingBundles is what a new approval changes for the MCP bundles and options of a package, as Waits says it.
 func waitingBundles(pkg pkgformat.Package) (result []string) {
 	for _, component := range pkg.Components {
 		switch {
 		case component.UntriedBundle():
 			result = append(result, "can open the MCP bundle "+component.Name+" of "+pkg.Name)
+		case component.Waits && component.Kind == pkgformat.KindOption:
+			result = append(result, "can use the option "+component.Name+" of "+pkg.Name+" with several values")
 		case component.Waits:
 			result = append(result, "can run the MCP server "+component.Name+" of "+pkg.Name+", which is from a bundle")
 		}

@@ -15,30 +15,37 @@ import (
 const optionPrefix = "CLAUDE_PLUGIN_OPTION_"
 
 // OptionValues are the userConfig values of a package that are set, by key, also the sensitive ones: a person entered
-// them for this package. The credential store is read only for a sensitive one.
+// them for this package. lists are the single values of the options that can have several. The credential store is read
+// only for a sensitive one.
 func OptionValues(
 	ctx context.Context, home store.Store, secretStore string, pkg catalog.Package,
-) (map[string]string, error) {
-	values := map[string]string{}
+) (values map[string]string, lists map[string][]string, err error) {
+	values, lists = map[string]string{}, map[string][]string{}
 	var stored map[string]string
 	if slices.ContainsFunc(pkg.Options, func(o catalog.Option) bool { return o.Sensitive && o.Set }) {
-		var err error
 		stored, err = secrets.Open(home, secretStore).
 			Values(ctx, secrets.Binding{Source: pkg.Source, Package: pkg.Name, Option: true})
 		if err != nil {
-			return nil, fmt.Errorf("read the options of %s: %w", pkg.Name, err)
+			return nil, nil, fmt.Errorf("read the options of %s: %w", pkg.Name, err)
 		}
 	}
 	for _, option := range pkg.Options {
+		if option.Multiple {
+			lists[option.Key] = nil // reason: also without a value, a bundle gets no argument for it
+		}
 		if !option.Set || option.Broken != "" {
 			continue
 		}
-		values[option.Key] = option.Value
-		if value, ok := stored[option.Key]; ok && option.Sensitive {
-			values[option.Key] = value
+		value := option.Value
+		if secret, ok := stored[option.Key]; ok && option.Sensitive {
+			value = secret
+		}
+		values[option.Key] = option.Joined(value)
+		if option.Multiple {
+			lists[option.Key] = option.List(value)
 		}
 	}
-	return values, nil
+	return values, lists, nil
 }
 
 // OptionEnv gives the values the names that the programs of a package read.

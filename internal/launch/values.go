@@ -54,7 +54,7 @@ func packageValues(ctx context.Context, home string, pkg catalog.Package) (given
 		return nil, nil, fmt.Errorf("the program did not start, because the stored values of %s cannot be read: %w",
 			pkg.Name, err)
 	}
-	if options, err = OptionValues(ctx, opened, settings.SecretStore, pkg); err != nil {
+	if options, _, err = OptionValues(ctx, opened, settings.SecretStore, pkg); err != nil {
 		return nil, nil, fmt.Errorf("the program did not start, because its options cannot be read: %w", err)
 	}
 	given = maps.Clone(pkg.Env)

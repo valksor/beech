@@ -102,13 +102,13 @@ func From(settings config.Config, sources map[string]store.Source, snapshots map
 		types := plainOptions(packages[key])
 		values := map[string]string{}
 		for _, option := range slices.Sorted(maps.Keys(options.Values)) {
-			kind, declared := types[option]
+			declaration, declared := types[option]
 			if !declared {
 				note("Not in the file: the value of the option %s of %s, which the package does not ask for as a plain one.",
 					option, key)
 				continue
 			}
-			values[option] = h.option(kind, options.Values[option])
+			values[option] = h.option(declaration, options.Values[option])
 		}
 		if len(values) > 0 {
 			put(&file.Options, key, config.Options{Source: h.short(options.Source), Values: values})
@@ -138,12 +138,12 @@ func put[V any](into *map[string]V, key string, value V) {
 	(*into)[key] = value
 }
 
-// plainOptions are the types of the options of a package that are no secret, by key.
-func plainOptions(pkg pkgformat.Package) map[string]string {
-	result := map[string]string{}
+// plainOptions are the options of a package that are no secret, by key.
+func plainOptions(pkg pkgformat.Package) map[string]pkgformat.Option {
+	result := map[string]pkgformat.Option{}
 	for _, option := range pkgformat.Options(pkg) {
 		if !option.Sensitive && option.Broken == "" {
-			result[option.Key] = option.Type
+			result[option.Key] = option
 		}
 	}
 	return result
@@ -151,9 +151,9 @@ func plainOptions(pkg pkgformat.Package) map[string]string {
 
 func pathType(kind string) bool { return kind == "directory" || kind == "file" }
 
-func (h home) option(kind, value string) string {
-	if pathType(kind) {
-		return h.short(value)
+func (h home) option(option pkgformat.Option, value string) string {
+	if pathType(option.Type) {
+		return option.Each(value, h.short)
 	}
 	return value
 }

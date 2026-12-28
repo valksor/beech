@@ -53,7 +53,9 @@ type Session struct {
 	// options are the userConfig values of the package by key, and secretOptions the sensitive ones of them.
 	options       map[string]string
 	secretOptions []string
-	expires       map[string]string // by variable, only for the values that have a date
+	// optionLists are the single values of the options that can have several.
+	optionLists map[string][]string
+	expires     map[string]string // by variable, only for the values that have a date
 
 	link link
 	// life ends each call and each read of the list.
@@ -183,7 +185,7 @@ func (s *Session) prepare(ctx context.Context, view catalog.View, home store.Sto
 	}); len(missing) > 0 {
 		return none, MissingError(s.server, missing)
 	}
-	filled, err := definition.Fill(s.server.Folders, lookup)
+	filled, err := definition.Spread(s.optionLists).Fill(s.server.Folders, lookup)
 	if err != nil {
 		return none, s.fail(Failed, "cannot be used: %v", err)
 	}
@@ -225,13 +227,13 @@ func (s *Session) readValues(ctx context.Context, view catalog.View, home store.
 		return err
 	}
 	pkg := view.ServerPackage(s.server)
-	if s.options, err = launch.OptionValues(ctx, home, settings.SecretStore, pkg); err != nil {
+	if s.options, s.optionLists, err = launch.OptionValues(ctx, home, settings.SecretStore, pkg); err != nil {
 		return err
 	}
 	s.secretOptions = nil
 	for _, option := range pkg.Options {
 		if option.Sensitive {
-			s.secretOptions = append(s.secretOptions, s.options[option.Key])
+			s.secretOptions = append(append(s.secretOptions, s.options[option.Key]), s.optionLists[option.Key]...)
 		}
 	}
 	entries, err := s.values.Entries()

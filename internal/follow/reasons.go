@@ -159,7 +159,7 @@ func supportReasons(old, next store.Snapshot) []string {
 // newBundleServers are the servers of bundles that only the new package has, and that need a new approval.
 func newBundleServers(was, pkg pkgformat.Package) (reasons []string) {
 	for _, component := range pkg.Components {
-		if component.Waits && !slices.ContainsFunc(was.Components, component.SameDeclaration) {
+		if component.Waits && component.Kind == pkgformat.KindServer && !slices.ContainsFunc(was.Components, component.SameDeclaration) {
 			reasons = append(reasons, fmt.Sprintf("%s has the MCP server %s from a bundle, which Beech could not run when "+
 				"you approved the source", pkg.Name, component.Name))
 		}

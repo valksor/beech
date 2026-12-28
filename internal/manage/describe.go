@@ -370,6 +370,7 @@ func optionLine(component pkgformat.Component) string {
 	if option.Sensitive {
 		marks = append(marks, "sensitive")
 	}
+	marks = append(marks, option.Limits()...)
 	if option.HasDefault {
 		marks = append(marks, "default "+option.Default)
 	}

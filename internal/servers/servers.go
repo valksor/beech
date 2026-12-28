@@ -59,6 +59,9 @@ type Definition struct {
 	OAuth OAuth
 
 	layout string
+	// bundle is true for a server of an MCP bundle, and lists are what Spread gives it.
+	bundle bool
+	lists  map[string][]string
 }
 
 // packageName finds a name that only a package has a value for.
@@ -102,7 +105,7 @@ func Read(component pkgformat.Component, layout string) (Definition, error) {
 }
 
 func read(component pkgformat.Component, layout string) (Definition, error) {
-	d := Definition{layout: layout}
+	d := Definition{layout: layout, bundle: strings.HasPrefix(component.File, pkgformat.BundlesFolder+"/")}
 	if component.Name == "" {
 		return d, errors.New("it has no name")
 	}

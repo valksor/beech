@@ -61,6 +61,12 @@ func (m Manager) option(name, key string) (*Change, error) {
 			line(&lines, "  %s", text)
 		}
 	}
+	for _, limit := range option.Limits() {
+		line(&lines, "  %s", limit)
+	}
+	if option.Multiple {
+		line(&lines, "  Write a comma between the values, or a JSON array if a value has a comma.")
+	}
 	input := InputValue
 	if option.Sensitive {
 		line(&lines, "  The servers, hooks and programs of this package get the value, and no text does.")
@@ -86,6 +92,7 @@ func (m Manager) option(name, key string) (*Change, error) {
 			if err := option.Check(value); err != nil {
 				return done, err
 			}
+			value = option.Each(value, func(one string) string { return one })
 			// The other place of a value is emptied, for an option that changed from or to sensitive.
 			values := secrets.Open(home, settings.SecretStore)
 			plain := &value

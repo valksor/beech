@@ -36,6 +36,8 @@ beech option list
 beech option remove tools@garden zone
 ```
 
+Beech refuses a value that is not in the list or the range of the declaration. If an option can have several values, write a comma between them, or a JSON array if a value has a comma. Programs and texts get them with a comma between, as in Claude Code.
+
 A sensitive value is stored like a secret. No text that an agent reads holds it, but the programs of the package get it. A required option without a value turns off what names it.
 
 ## Logins

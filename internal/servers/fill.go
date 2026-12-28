@@ -62,6 +62,18 @@ func (d Definition) Fill(folders Folders, stored func(name string) (string, bool
 	return filled, nil
 }
 
+// Spread makes an argument of a bundle that is only "${user_config.KEY}" one argument for each value of lists, as the
+// bundles ask for it. Other servers get the values in one text.
+func (d Definition) Spread(lists map[string][]string) Definition {
+	if d.bundle {
+		d.lists = map[string][]string{}
+		for key, list := range lists {
+			d.lists["${user_config."+key+"}"] = list
+		}
+	}
+	return d
+}
+
 // Missing lists the names that have no value and no default. has reports whether a person stored one.
 func (d Definition) Missing(has func(name string) bool) []string {
 	_, missing := d.substitute(func(name string) (string, bool) {
@@ -138,9 +150,15 @@ func (d Definition) substitute(lookup func(string) (string, bool)) (Definition, 
 			d.Dir = strings.ReplaceAll(d.Dir, mark, need(name))
 		}
 	}
-	for i := range d.Args {
-		d.Args[i] = expand(d.Args[i])
+	args := make([]string, 0, len(d.Args))
+	for _, arg := range d.Args {
+		if list, ok := d.lists[arg]; ok {
+			args = append(args, list...)
+		} else {
+			args = append(args, expand(arg))
+		}
 	}
+	d.Args = args
 	for key := range d.Env {
 		d.Env[key] = expand(d.Env[key])
 	}

@@ -297,23 +297,23 @@ func (c *comparison) options(
 		}
 		types := plainOptions(packages[key])
 		for _, name := range slices.Sorted(maps.Keys(options.Values)) {
-			kind, declared := types[name]
+			option, declared := types[name]
 			if !declared {
 				c.left = append(c.left, fmt.Sprintf("Left out: the value of the option %s of %s, which the package does "+
 					"not ask for as a plain one.", name, key))
 				continue
 			}
 			value := options.Values[name]
-			if pathType(kind) {
-				value = c.h.long(value)
+			if pathType(option.Type) {
+				value = option.Each(value, c.h.long)
 			}
 			entry := Entry{
 				Kind: KindOption, Name: key + " " + name,
-				File: Option{c.h.short(options.Source), c.h.option(kind, value)},
+				File: Option{c.h.short(options.Source), c.h.option(option, value)},
 			}
 			if here := settings.Options[key]; here.Values != nil {
 				if old, ok := here.Values[name]; ok {
-					entry.Here = Option{c.h.short(here.Source), c.h.option(kind, old)}
+					entry.Here = Option{c.h.short(here.Source), c.h.option(option, old)}
 					entry.Same = here.Source == options.Source && old == value
 				}
 			}

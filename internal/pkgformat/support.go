@@ -12,7 +12,7 @@ import (
 // and "type <name>" of a hook, and what else decides if something runs. What is not here has level 0. Each addition
 // takes the next level, so that nobody gets something that they approved as "not supported". Only tests change it.
 //
-// Handlers looks at the hooks, and Approve at the servers of bundles. Whatever else Beech learns to run needs a key and
+// Handlers looks at the hooks, and Approve at the servers of bundles and the options. Whatever else Beech learns to run needs a key and
 // a check of its own: a kind or a form of an MCP server, a shell of a hook, or a place where the parser did not find
 // hooks before.
 var Since = map[string]int{
@@ -24,10 +24,14 @@ var Since = map[string]int{
 	"type " + typeTool: 4,
 	itemHooks:          5,
 	bundles:            6,
+	multiple:           7,
 }
 
 // replacing is the rule that hooks of the marketplace entry replace those of the package.
 const replacing = "entry hooks replace"
+
+// multiple is a userConfig option with several values. What needs one was off before.
+const multiple = "several values of an option"
 
 // Support is the level of all that this Beech can run.
 func Support() int { return slices.Max(append(slices.Collect(maps.Values(Since)), 0)) }
@@ -46,8 +50,12 @@ func (m Marketplace) Approve(support int) {
 		m.Packages[i].Approval = Approval{support, m.Name}
 		for c := range m.Packages[i].Components {
 			component := &m.Packages[i].Components[c]
-			component.Waits = component.Kind == KindServer && support < Since[bundles] &&
-				strings.HasPrefix(component.File, BundlesFolder+"/")
+			switch component.Kind {
+			case KindServer:
+				component.Waits = support < Since[bundles] && strings.HasPrefix(component.File, BundlesFolder+"/")
+			case KindOption:
+				component.Waits = support < Since[multiple] && hasSeveral(component.Declaration)
+			}
 		}
 	}
 }
