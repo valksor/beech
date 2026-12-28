@@ -41,9 +41,15 @@ go build -o beech ./cmd/beech
 ./beech version
 ```
 
-The build needs the Go version of [`go.mod`](go.mod) or a newer one. The entry of a client holds the path of the program, so keep it in one place.
+The build needs the Go version of [`go.mod`](go.mod) or a newer one. Use the staging script to add the pinned scanner beside the executable.
 
-`scripts/build.sh 1.0.0` builds version 1.0.0 for macOS arm64, Linux arm64, and Linux amd64. It writes the archives and checksums to `dist/`. Each archive includes [the license](LICENSE) and [the notices](THIRD_PARTY_NOTICES.md). On Linux, the sandbox needs `bwrap`.
+```
+scripts/stage-ripwire.sh "$(go env GOOS)/$(go env GOARCH)" .
+```
+
+Keep `beech` and `libexec/ripwire/` together. Add a symbolic link to `beech` in a directory on your `PATH`. Client entries hold the path to Beech, so keep the bundle in one place.
+
+`scripts/build.sh 1.0.0` builds version 1.0.0 for macOS arm64, Linux arm64, and Linux amd64. It writes the archives and checksums to `dist/`. Each archive includes [the license](LICENSE) and [the notices](THIRD_PARTY_NOTICES.md). On Linux, the sandbox needs `bwrap`. The bundled scanner needs glibc 2.28 or newer; on Linux amd64 it also needs an x86-64-v3 CPU.
 
 Each push to `master` becomes a release. [CONTRIBUTING.md](CONTRIBUTING.md) has the rules, and [CHANGELOG.md](CHANGELOG.md) lists the releases.
 

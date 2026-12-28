@@ -113,6 +113,7 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 	if candidate.SameChoice() {
 		lines := Lines{}
 		line(&lines, "The marketplace %s is up to date: commit %s.", name, candidate.Snapshot.Commits[0].Commit)
+		PrintScanWarnings(&lines, candidate.Snapshot.ScanWarnings)
 		return &Change{Preview: Preview{Lines: lines, Nothing: true}, basis: basis}, nil
 	}
 	old, err := m.Home.Snapshot(name, before)

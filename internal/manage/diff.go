@@ -65,6 +65,7 @@ func Summarize(out *Lines, home store.Store, old, next store.Snapshot) error {
 	for _, commit := range next.Commits {
 		line(out, "  new commit: %s", commitText(commit))
 	}
+	PrintScanWarnings(out, next.ScanWarnings)
 	if len(changes) == 0 {
 		line(out, "Nothing in the packages changed.")
 	}

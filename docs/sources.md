@@ -33,6 +33,8 @@ A marketplace can list packages of other repositories. `--package` chooses them.
 
 The commit and the ID of the snapshot, each package with its version, license and dependencies, everything that can run, the runtimes that it needs, and the rules that already name a package.
 
+Beech scans staged sources with the bundled Ripwire before approval. A critical finding or a failed scan stops the change. The review shows warnings and reports parts of the snapshot that Ripwire skipped. Ripwire checks for known patterns such as prompt injection and exfiltration instructions.
+
 Beech uses skills, commands, agents, MCP servers, hooks of type `command`, programs in `bin/` and `userConfig` options. It does not run other kinds of hooks, PowerShell hooks, LSP servers, MCP bundles, monitors, workflows, themes, output styles, channels, apps or submodules. `beech source show` lists what is there and not supported.
 
 With `"strict": false`, the marketplace entry describes the package. If the package has its own `plugin.json` and the entry also names commands, agents, skills, hooks, output styles or themes, Beech refuses the package, as Claude Code does. Hooks written into the entry replace those of the package for the same event.
@@ -51,6 +53,8 @@ beech source unfollow garden
 ```
 
 With `follow`, Beech applies new commits while `beech mcp` runs, at most once an hour. **Anyone who can push to the source can then change code that runs on your computer.** Some changes still wait for `beech source update`, for example a new server address or a removed person-only mark.
+
+Follow scans new snapshots too. A scan refusal keeps the previous snapshot active. `beech source show <name>` shows the scan warnings for the active snapshot.
 
 ## Going back and removing
 

@@ -2,13 +2,54 @@
 package testrepo
 
 import (
+	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/valksor/beech/internal/sourcecheck"
 )
+
+// ScanMarker lets a test commit request a warning or a refusal from the test scanner.
+const ScanMarker = ".beech-test-scan"
+
+// Only test binaries import testrepo. Their Git fixtures use a scanner with no external dependency.
+func init() {
+	sourcecheck.Scan = fixtureScan
+}
+
+func fixtureScan(ctx context.Context, root string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	markets := filepath.Join(root, "marketplaces")
+	entries, err := os.ReadDir(markets)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		marker, err := os.ReadFile(filepath.Join(markets, entry.Name(), ScanMarker))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch strings.TrimSpace(string(marker)) {
+		case "warn":
+			return []string{"fixture scan warning"}, nil
+		case "refuse":
+			return nil, errors.New("fixture scan refused this source")
+		default:
+			return nil, errors.New("unknown fixture scan marker")
+		}
+	}
+	return nil, nil
+}
 
 // Isolate keeps a test away from the real home folder and returns the Beech home, which does not exist yet.
 func Isolate(t *testing.T) string {

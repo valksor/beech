@@ -22,6 +22,7 @@ function row(source, { act, target }) {
     facts([['Source', link(source.source)], ['Ref', source.ref],
       ['Commits', source.commits.map((commit) => commit.commit.slice(0, 12)).join(', ')],
       ['Packages', String(source.marketplace.packages.length)], ['Chosen', source.chosen],
+      ['Scan warnings', source.scan_warnings?.map(pageText)],
       ['Last check', day(source.last_check)], ['Last error', source.last_error && pageText(source.last_error)]]),
     h('div', { class: 'actions' },
       change('source-update', `Update ${name}`, 'Update'),

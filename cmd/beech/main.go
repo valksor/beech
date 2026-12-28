@@ -16,9 +16,11 @@ import (
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/launch"
+	"github.com/valksor/beech/internal/ripscan"
 	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/server"
+	"github.com/valksor/beech/internal/sourcecheck"
 )
 
 const usage = `usage:
@@ -146,6 +148,11 @@ config.json is a plain file, so a secret does not belong in --env or --header: s
 and write ${NAME} in the declaration of the server`
 
 func main() {
+	sourcecheck.Scan = ripscan.Check
+	runMain()
+}
+
+func runMain() {
 	// The sandbox of Linux starts Beech itself inside.
 	sandbox.RunRelay()
 	ctx, stop := context.Background(), context.CancelFunc(func() {})

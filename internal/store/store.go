@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/sourcecheck"
 )
 
 // HomeEnv names the environment value that replaces the location of the home folder.
@@ -132,7 +133,8 @@ func (s Store) Snapshot(name string, source Source) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("%s: %w", file, err)
 	}
 	var stored Snapshot
-	if old.Format == snapshotFormat {
+	// Format 6 has the same fields except for the optional scan warnings.
+	if old.Format == snapshotFormat || old.Format == 6 {
 		if err := DecodeJSON(file, data, &stored); err != nil {
 			return Snapshot{}, err
 		}
@@ -386,7 +388,23 @@ func (s Store) fetchCandidate(
 	if err != nil {
 		return nil, err
 	}
-	candidate.Snapshot.Dir = dest
+	if sourcecheck.Scan == nil {
+		return nil, errors.New("the source scanner is not configured")
+	}
+	candidate.Snapshot.ScanWarnings, err = sourcecheck.Scan(ctx, dest)
+	if err != nil {
+		return nil, fmt.Errorf("scan the staged source: %w", err)
+	}
+	checked, err := digest(dest)
+	if err != nil {
+		return nil, err
+	}
+	if checked != candidate.Snapshot.Digest {
+		return nil, errors.New("the staged source changed during the scan")
+	}
+	if err := candidate.Snapshot.save(); err != nil {
+		return nil, err
+	}
 	return candidate, nil
 }
 
@@ -514,6 +532,10 @@ func rebuild(ctx context.Context, candidate *Candidate, dir string) (err error) 
 	}
 	if built.ID != approved.ID || built.Digest != approved.Digest {
 		return errors.New("the second build differs from the one that you approved")
+	}
+	built.ScanWarnings = approved.ScanWarnings
+	if err := built.save(); err != nil {
+		return err
 	}
 	if err := place(temp, filepath.Join(dir, built.ID), built.Digest); err != nil {
 		return fmt.Errorf("activate the snapshot: %w", err)

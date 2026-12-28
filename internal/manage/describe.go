@@ -79,6 +79,7 @@ func Describe(out *Lines, snapshot store.Snapshot) {
 		}
 	}
 	line(out, "  snapshot: %s", snapshot.ID)
+	PrintScanWarnings(out, snapshot.ScanWarnings)
 	for _, component := range market.Unsupported {
 		line(out, "  not supported: %s %s", component.Kind, component.Name)
 	}
@@ -94,6 +95,14 @@ func Describe(out *Lines, snapshot store.Snapshot) {
 		}
 	}
 	PrintUnchosenDependencies(out, snapshot)
+}
+
+// PrintScanWarnings shows findings and coverage limits from the candidate's scan.
+func PrintScanWarnings(out *Lines, warnings []string) {
+	if len(warnings) > 0 {
+		line(out, "Ripwire scan warnings")
+		*out = append(*out, warnings...)
+	}
 }
 
 func DescribePackage(out *Lines, market string, pkg pkgformat.Package) {

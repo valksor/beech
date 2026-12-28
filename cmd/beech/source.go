@@ -185,7 +185,8 @@ type listed struct {
 	Marketplace string `json:"marketplace"`
 	store.Source
 	// Unapproved is that of shownSource.
-	Unapproved []string `json:"unapproved,omitempty"`
+	Unapproved   []string `json:"unapproved,omitempty"`
+	ScanWarnings []string `json:"scan_warnings,omitempty"`
 }
 
 func listSources(out io.Writer, home store.Store, asJSON bool) error {
@@ -197,7 +198,7 @@ func listSources(out io.Writer, home store.Store, asJSON bool) error {
 	for name, source := range sources {
 		// reason: "source show" and "show" say why a snapshot cannot be read, and the list still has its source
 		snapshot, _ := home.Snapshot(name, source)
-		list = append(list, listed{name, source, snapshot.Waits()})
+		list = append(list, listed{name, source, snapshot.Waits(), snapshot.ScanWarnings})
 	}
 	slices.SortFunc(list, func(a, b listed) int { return strings.Compare(a.Marketplace, b.Marketplace) })
 	if asJSON {
@@ -218,6 +219,7 @@ func listSources(out io.Writer, home store.Store, asJSON bool) error {
 			ref += "  followed"
 		}
 		line(out, "%s  %s  %s%s", source.Marketplace, source.Active, source.Address, ref)
+		show(out, func(l *manage.Lines) { manage.PrintScanWarnings(l, source.ScanWarnings) })
 		for _, note := range catalog.SourceNotes(source.Marketplace, source.Source, source.Unapproved) {
 			line(out, "  %s", note)
 		}

@@ -22,7 +22,7 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 6
+	snapshotFormat = 7
 )
 
 // Snapshot is the content of snapshot.json.
@@ -37,8 +37,9 @@ type Snapshot struct {
 	Digest  string   `json:"digest"`
 	// Support is pkgformat.Support of the Beech with which a person approved it. A check keeps that of the snapshot
 	// before, and a new parse does not change it.
-	Support     int                   `json:"support,omitzero"`
-	Marketplace pkgformat.Marketplace `json:"marketplace"`
+	Support      int                   `json:"support,omitzero"`
+	Marketplace  pkgformat.Marketplace `json:"marketplace"`
+	ScanWarnings []string              `json:"scan_warnings,omitempty"`
 }
 
 // Waits is what a new approval of the same commit changes, because this Beech reads or runs a package differently than
@@ -155,7 +156,7 @@ func build(
 		return result, fmt.Errorf("name the marketplace folder: %w", err)
 	}
 
-	result = Snapshot{Format: snapshotFormat, Source: commit.Source, Ref: ref, Commits: []Commit{commit},
+	result = Snapshot{Format: snapshotFormat, Dir: dest, Source: commit.Source, Ref: ref, Commits: []Commit{commit},
 		Support: others.level(), Marketplace: market}
 	market.Approve(result.Support)
 	for _, pkg := range market.Packages {
@@ -167,10 +168,15 @@ func build(
 	if result.Digest, err = digest(dest); err != nil {
 		return result, err
 	}
-	if err := WriteJSON(filepath.Join(dest, snapshotFile), result); err != nil {
-		return result, err
+	return result, nil
+}
+
+// save records the snapshot metadata and makes its content read-only.
+func (s Snapshot) save() error {
+	if err := WriteJSON(filepath.Join(s.Dir, snapshotFile), s); err != nil {
+		return err
 	}
-	return result, seal(dest)
+	return seal(s.Dir)
 }
 
 // shortCommit is the version of a package that declares none.
@@ -178,14 +184,15 @@ func shortCommit(commit string) string { return commit[:min(12, len(commit))] }
 
 // header is what each format of snapshot.json has, as far as a new parse needs it.
 type header struct {
-	Format      int      `json:"format"`
-	ID          string   `json:"id"`
-	Source      string   `json:"source"`
-	Ref         string   `json:"ref"`
-	Commits     []Commit `json:"commits"`
-	Digest      string   `json:"digest"`
-	Support     int      `json:"support"`
-	Marketplace struct {
+	Format       int      `json:"format"`
+	ID           string   `json:"id"`
+	Source       string   `json:"source"`
+	Ref          string   `json:"ref"`
+	Commits      []Commit `json:"commits"`
+	Digest       string   `json:"digest"`
+	Support      int      `json:"support"`
+	ScanWarnings []string `json:"scan_warnings"`
+	Marketplace  struct {
 		Unsupported []pkgformat.Component `json:"unsupported"`
 		Packages    []jsontext.Value      `json:"packages"`
 	} `json:"marketplace"`
@@ -233,7 +240,7 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 	}
 	market.Unsupported = append(market.Unsupported, submodules(old.Marketplace.Unsupported)...)
 	return Snapshot{Format: snapshotFormat, ID: old.ID, Source: old.Source, Ref: old.Ref, Commits: old.Commits,
-		Digest: old.Digest, Support: old.Support, Marketplace: market}, nil
+		Digest: old.Digest, Support: old.Support, Marketplace: market, ScanWarnings: old.ScanWarnings}, nil
 }
 
 // restore gives a parsed package its version again, and turns it off when the snapshot has no copy of it.

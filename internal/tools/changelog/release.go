@@ -31,7 +31,7 @@ var (
 const install = `
 ## Install
 
-Take the archive of your system and unpack it. Put the program ` + "`beech`" + ` in a folder of your ` + "`PATH`" + `. On Linux, the sandbox needs ` + "`bwrap`" + `.
+Take the archive of your system and unpack it. Keep ` + "`beech`" + ` and ` + "`libexec/ripwire/`" + ` together, and put a symbolic link to ` + "`beech`" + ` on your ` + "`PATH`" + `. On Linux, the sandbox needs ` + "`bwrap`" + `. The bundled scanner needs glibc 2.28 or newer, and Linux amd64 needs an x86-64-v3 CPU.
 
 The programs are not signed. macOS blocks an unsigned program that a browser downloaded, so download it with ` + "`gh release download`" + `. ` + "`SHA256SUMS`" + ` shows if a download is damaged. It does not show who built it.
 

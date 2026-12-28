@@ -106,12 +106,16 @@ jobs:
           docker rm --force --volumes "$NOTES" "$BUILD" || true
           test -z "$(docker ps --all --quiet --filter "name=$NOTES" --filter "name=$BUILD")"
 
-  # The build job has started the program of Linux on arm64. No runner has another processor.
+  # Each smoke test uses the archive that the release will publish.
   start:
     needs: build
     runs-on: macos-arm
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build.outputs.archives }}
@@ -123,14 +127,65 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/archives"
           shasum -a 256 --check SHA256SUMS
-          tar -xzf "beech-v$VERSION-darwin-arm64.tar.gz"
-          test "$(./beech version)" = "beech $VERSION, commit $GITHUB_SHA, darwin/arm64"
+          cd "$GITHUB_WORKSPACE"
+          .github/scripts/smoke-bundle.sh "$RUNNER_TEMP/archives/beech-v$VERSION-darwin-arm64.tar.gz" "$VERSION" "$GITHUB_SHA"
+
+  scan-linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: self-data
+            arch: arm64
+          - runner: ubuntu-24.04
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      SMOKE: beech-smoke-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+      VERSION: ${{ needs.build.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.archives }}
+          path: ${{ runner.temp }}/archives
+
+      - name: Verify the archive and build the sandbox image
+        run: |
+          (cd "$RUNNER_TEMP/archives" && sha256sum --check --strict SHA256SUMS)
+          docker build --tag beech-ci --iidfile "$RUNNER_TEMP/image" .github/linux
+
+      - name: Enable user namespaces on the hosted sandbox runner
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # These are the sandbox test container settings in ci.yml.
+      - name: Scan a source with the packaged program
+        run: |
+          docker run --init --name "$SMOKE" --cap-drop=ALL --security-opt no-new-privileges \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+            --memory 6g --pids-limit 4096 --volume "$PWD:/src:ro" --volume "$RUNNER_TEMP/archives:/archives:ro" \
+            "$(cat "$RUNNER_TEMP/image")" .github/scripts/smoke-bundle.sh \
+            "/archives/beech-v$VERSION-linux-$ARCH.tar.gz" "$VERSION" "$GITHUB_SHA"
+
+      - name: Remove the container
+        if: always()
+        run: docker rm --force --volumes "$SMOKE" || true
 
   # The only job that can write to the repository, so it runs no code from it. Its runner is a machine that other
   # repositories use too. Whoever has changed that machine could take the token while this job runs, and push to master.
   # A machine of GitHub would be safer, but its minutes are few.
   release:
-    needs: [build, start]
+    needs: [build, start, scan-linux]
     runs-on: self-data
     timeout-minutes: 10
     permissions:

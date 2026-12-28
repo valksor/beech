@@ -27,12 +27,14 @@ cp LICENSE "$folder/LICENSE"
 for platform in darwin/arm64 linux/arm64 linux/amd64; do
 	os=${platform%/*}
 	arch=${platform#*/}
+	rm -rf "$folder/libexec"
+	scripts/stage-ripwire.sh "$platform" "$folder"
 	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
 		-ldflags "-X github.com/valksor/beech/internal/buildinfo.Version=$version" \
 		-o "$folder/beech" ./cmd/beech
 	# The variable keeps the tar of macOS from adding files of its own.
 	COPYFILE_DISABLE=1 tar -czf "dist/beech-v$version-$os-$arch.tar.gz" -C "$folder" \
-		beech LICENSE THIRD_PARTY_NOTICES.md
+		beech LICENSE THIRD_PARTY_NOTICES.md libexec/ripwire
 done
 
 cd dist

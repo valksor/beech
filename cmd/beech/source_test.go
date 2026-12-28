@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 		if learned := os.Getenv(newSupport); learned != "" {
 			pkgformat.Since[learned] = pkgformat.Support() + 1
 		}
-		main()
+		runMain()
 		os.Exit(0)
 	}
 	os.Exit(m.Run())

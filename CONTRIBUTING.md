@@ -13,7 +13,9 @@ BEECH_HOME=/dev/null/none go test -race ./...
 - `BEECH_HOME` keeps the tests away from your own Beech.
 - `lint.sh` needs `shellcheck`, and gets the other tools itself.
 - After a change of `go.mod`, run `go run ./internal/tools/notices`.
-- `scripts/build.sh 1.0.0` builds the archives of version 1.0.0 into `dist/`.
+- `scripts/build.sh 1.0.0` downloads and verifies Ripwire 0.7.3, then builds the archives of version 1.0.0 into `dist/`.
+- `scripts/stage-ripwire.sh "$(go env GOOS)/$(go env GOARCH)" .` stages the scanner beside a source build.
+- When the Ripwire pin changes, update the archive checksums in `scripts/stage-ripwire.sh` and the binary checksums in `internal/ripscan/scan.go`. Refresh `scripts/ripwire-notices/` from the pinned source tree.
 
 ## The changelog
 
@@ -35,6 +37,7 @@ The workflow adds the section of the version to `CHANGELOG.md` and commits that 
 - A merge of an update by Dependabot is also a release.
 - While one release runs, the next push waits. A newer push takes the place of a waiting one and has its changes too, but not its `[minor]` or `[major]`.
 - A push after the start of a run stops that release, because `master` has moved on. The newer push makes the release.
+- The release checks a source scan from each archive before publication. Linux amd64 uses a GitHub-hosted runner.
 - The programs are not signed. `SHA256SUMS` shows a damaged download, not who built it.
 
 ### When a release stops
