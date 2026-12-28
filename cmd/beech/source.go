@@ -44,7 +44,7 @@ func runSource(ctx context.Context, args []string) error {
 	case "show":
 		flags.BoolVar(&asJSON, "json", false, "")
 		want = 1
-	case "update", "rollback", "remove", "follow", "unfollow":
+	case "update", "rollback", "rename", "remove", "follow", "unfollow":
 		want = 1
 	default:
 		return errors.New("unknown command\n" + usage)
@@ -62,6 +62,8 @@ func runSource(ctx context.Context, args []string) error {
 		return updateSource(ctx, values[0])
 	case "rollback":
 		return rollbackSource(ctx, values[0])
+	case "rename":
+		return renamePackages(ctx, values[0], false)
 	case "remove":
 		return removeSource(ctx, values[0])
 	case "follow":

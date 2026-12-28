@@ -22,6 +22,27 @@ type selection struct {
 	add, remove []string
 }
 
+// renamed is the selection with the new names that a marketplace gives to its packages.
+func (s selection) renamed(name func(string) (string, bool)) selection {
+	list := func(names []string) []string {
+		if names == nil {
+			return nil
+		}
+		result := []string{}
+		for _, old := range names {
+			if next, ok := name(old); ok {
+				old = next
+			}
+			if !slices.Contains(result, old) {
+				result = append(result, old)
+			}
+		}
+		return result
+	}
+	s.chosen, s.read = list(s.chosen), list(s.read)
+	return s
+}
+
 // apply gives the names that are read, out of those that entries name other repositories with, and the choice that
 // state.json gets. many says that there are too many repositories to read all of them.
 func (s selection) apply(named []string, many, added bool) (read map[string]bool, chosen []string) {

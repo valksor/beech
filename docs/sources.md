@@ -69,6 +69,18 @@ beech source remove garden
 
 `package remove` takes a package out of the rules and roles, and removes its data and values. Beech refuses it while another package needs that one. `source remove` removes the snapshots, the data and the stored values. The rules and roles stay, and apply again if you add the source again.
 
+## Packages with a new name
+
+A marketplace can give a package a new name, in the `renames` of its `marketplace.json`. After `update`, `choose` or `rollback`, Beech shows the old and the new name, and asks if the new one gets what you set for the old one: rules, roles, grants, options, declared programs, read-only marks and data. The tools of its servers keep their names.
+
+Stored values and logins have a second question. A value never goes to a package of another repository, or to a server with another address. Store it again for the new name.
+
+```
+beech source rename garden
+```
+
+This command asks again later. It also finishes a change that was stopped. If both names already have data, or two old names have the same new name, Beech changes nothing and says what to do. `follow` never changes a name.
+
 ## Servers that you add
 
 An MCP server does not need a package.

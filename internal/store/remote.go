@@ -33,28 +33,35 @@ type entryOrigin struct {
 	origin pkgformat.Origin
 }
 
-// entryOrigins are the entries of a stored tree that the parser would read from another repository.
-func entryOrigins(dir string) ([]entryOrigin, error) {
-	var found []entryOrigin
-	_, err := pkgformat.Parse(dir, func(name string, origin *pkgformat.Origin) (string, error) {
+// entryOrigins are the entries of a stored tree that the parser would read from another repository. renamed gives the
+// new name of a package.
+func entryOrigins(dir string) (found []entryOrigin, renamed func(string) (string, bool), err error) {
+	market, err := pkgformat.Parse(dir, func(name string, origin *pkgformat.Origin) (string, error) {
 		found = append(found, entryOrigin{name, *origin})
 		return "", errors.New("listed only")
 	})
 	if errors.Is(err, pkgformat.ErrLoose) {
-		return nil, nil // reason: such a source has no entries
+		err = nil // reason: such a source has no entries
 	}
-	return found, err
+	return found, market.Renamed, err
 }
 
 // prefetch decides which entries are read, and reads their repositories. A check reads only known addresses.
-func (r *remotes) prefetch(ctx context.Context, entries []entryOrigin, local bool) error {
+func (r *remotes) prefetch(
+	ctx context.Context, entries []entryOrigin, renamed func(string) (string, bool), local bool,
+) error {
 	var names []string
 	addresses := map[string]bool{}
 	for _, entry := range entries {
 		names = append(names, entry.name)
 		addresses[entry.origin.Address] = true
 	}
-	r.read, r.chosen = r.selection.apply(names, len(addresses) > maxUnchosen, r.added)
+	selected := r.selection
+	if r.known == nil {
+		// A check leaves this to a person: the old name is gone there, and that is a reason to wait.
+		selected = selected.renamed(renamed)
+	}
+	r.read, r.chosen = selected.apply(names, len(addresses) > maxUnchosen, r.added)
 
 	wanted := map[repository]pkgformat.Origin{}
 	for _, entry := range entries {

@@ -48,6 +48,8 @@ const usage = `usage:
   beech source show <marketplace> [--json]    what a marketplace contains
   beech source update <marketplace>           show what changed, ask, and switch to it
   beech source rollback <marketplace>         go back to the previous snapshot
+  beech source rename <marketplace>           give what you set for a package to its new name in the marketplace,
+                                              which update and rollback also ask
   beech source follow <marketplace>           apply new commits without approval, after a question
   beech source unfollow <marketplace>         stop that
   beech source remove <marketplace>           remove the marketplace, its snapshots and its data

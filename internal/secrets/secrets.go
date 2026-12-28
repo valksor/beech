@@ -303,6 +303,56 @@ func (s Store) changeLogin(ctx context.Context, old Entry, change func(*Entry) e
 	return store.WriteJSON(s.file(), content{version, entries})
 }
 
+// Rename gives values another binding. next has the new binding for each old one that changes. A value is sealed again,
+// because its binding is part of the encryption. Nothing changes when a value has a new binding already.
+func (s Store) Rename(ctx context.Context, next map[Binding]Binding) (err error) {
+	unlock, err := s.home.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	entries, err := s.Entries()
+	if err != nil {
+		return err
+	}
+	there := map[Binding]bool{}
+	for _, entry := range entries {
+		there[entry.Binding] = true
+	}
+	var key []byte
+	changed := false
+	for i, entry := range entries {
+		binding, ok := next[entry.Binding]
+		if !ok {
+			continue
+		}
+		if there[binding] {
+			return fmt.Errorf("%s has a value %s already", binding.Package, binding.Variable)
+		}
+		if entry.Sealed != nil {
+			if key == nil {
+				if key, err = s.readKey(ctx); err != nil {
+					return err
+				}
+			}
+			value, err := open(key, entry)
+			if err != nil {
+				return err
+			}
+			if entry.Sealed, err = seal(key, binding, value); err != nil {
+				return err
+			}
+		}
+		entry.Binding, changed = binding, true
+		entries[i], there[binding] = entry, true
+	}
+	if !changed {
+		return nil
+	}
+	return store.WriteJSON(s.file(), content{version, entries})
+}
+
 // Remove deletes each value whose binding fits. It needs no key, so it also works for a wrong store.
 func (s Store) Remove(ctx context.Context, fits func(Binding) bool) (err error) {
 	unlock, err := s.home.Lock(ctx)

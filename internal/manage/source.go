@@ -157,6 +157,7 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 				return done, fmt.Errorf("the marketplace is updated, but its runtimes are not recorded: %w", err)
 			}
 			m.printMissing(&done.After, name)
+			m.printRenames(ctx, &done.After, name)
 			return done, nil
 		},
 	}, nil
@@ -202,6 +203,7 @@ func (m Manager) RollbackSource(ctx context.Context, name string) (*Change, erro
 				}
 				line(&done.Lines, "Rolled back the marketplace %s.", name)
 				m.cleanup(ctx, &done)
+				m.printRenames(ctx, &done.After, name)
 				return done, nil
 			},
 		}, nil

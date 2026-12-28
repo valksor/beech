@@ -133,7 +133,7 @@ func (s Store) Snapshot(name string, source Source) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("%s: %w", file, err)
 	}
 	var stored Snapshot
-	// Format 6 and 7 have the same fields, except for the optional scan warnings and the MCP bundles.
+	// From format 6, there are only more optional fields.
 	if old.Format <= snapshotFormat && old.Format >= 6 {
 		if err := DecodeJSON(file, data, &stored); err != nil {
 			return Snapshot{}, err

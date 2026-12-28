@@ -44,11 +44,64 @@ func switchSource(
 		return err
 	}
 	defer func() { err = errors.Join(err, change.Close()) }()
-	return settle(ctx, change)
+	if err := settle(ctx, change); err != nil {
+		return err
+	}
+	return renamePackages(ctx, name, true)
 }
 
 func rollbackSource(ctx context.Context, name string) error {
-	return decide(ctx, func(m manage.Manager) (*manage.Change, error) { return m.RollbackSource(ctx, name) })
+	if err := decide(ctx, func(m manage.Manager) (*manage.Change, error) {
+		return m.RollbackSource(ctx, name)
+	}); err != nil {
+		return err
+	}
+	return renamePackages(ctx, name, true)
+}
+
+// renamePackages asks about the packages that have a new name. Stored values have a question of their own. after means
+// that another command has succeeded before, so that nothing to do needs no text, and a no is no failure.
+func renamePackages(ctx context.Context, name string, after bool) error {
+	m, err := openManager()
+	if err != nil {
+		return err
+	}
+	change, err := m.RenamePackages(ctx, name)
+	if err != nil {
+		return err
+	}
+	if after && (change.Nothing || change.OnlyValues) {
+		return nil
+	}
+	if !change.Nothing {
+		if err := requireTerminal(); err != nil {
+			return err
+		}
+	}
+	printLines(os.Stdout, change.Lines)
+	if change.Nothing {
+		return nil
+	}
+	refused := func(err error) bool { return errors.Is(err, errNotApproved) && ctx.Err() == nil }
+	if err := confirm(ctx, change.Question); err != nil {
+		if after && refused(err) {
+			line(os.Stdout, "The old names stay.")
+			return nil
+		}
+		return err
+	}
+	var answer manage.Answer
+	if change.Offer != "" {
+		switch err := confirm(ctx, change.Offer); {
+		case err == nil:
+			answer.Yes = true
+		case refused(err):
+			line(os.Stdout, "The stored values stay with the old names.")
+		default:
+			return err
+		}
+	}
+	return tell(change.Apply(ctx, answer))
 }
 
 func followSource(ctx context.Context, name string, follow bool) error {

@@ -79,6 +79,8 @@ type Report struct {
 // Change waits for the yes of a person.
 type Change struct {
 	Preview
+	// OnlyValues means that a change of names is done but for the stored values, which a person can leave as they are.
+	OnlyValues bool
 	// basis is what the change stands on and the preview does not show.
 	basis []string
 	apply func(context.Context, Answer) (Report, error)

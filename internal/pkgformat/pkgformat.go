@@ -43,6 +43,8 @@ type Marketplace struct {
 	Unsupported []Component `json:"unsupported,omitempty"`
 	// Loose means that the source has no manifest, and its skills are one package.
 	Loose bool `json:"loose,omitzero"`
+	// Renames are the former names of packages with the next one, or nothing for a package that is gone.
+	Renames map[string]string `json:"renames,omitempty"`
 }
 
 // Package is one plugin entry of a marketplace.
@@ -142,6 +144,23 @@ func ValidName(name string) bool {
 // fetch gets the packages of other repositories. Without it, they are not available.
 func Parse(dir string, fetch Fetch) (Marketplace, error) { return ParseCopied(dir, fetch, nil) }
 
+// keys reads the names of former packages, and lists the keys that Beech does not know.
+func (m *Marketplace) keys(top object, listed *reader, file string) {
+	for _, key := range sortedKeys(top) {
+		switch key {
+		case "name", "owner", "metadata", "plugins", "description", "version", "$schema", "interface":
+			continue
+		case "renames":
+			renames, err := readRenames(top[key])
+			if err == nil {
+				m.Renames = renames
+				continue
+			}
+		}
+		m.Unsupported = append(m.Unsupported, listed.component("unknown-key", key, file, top[key]))
+	}
+}
+
 // Local gives the folder to read a package of the marketplace from, or nothing for the folder dir in place.
 type Local func(name, dir string) (folder string, err error)
 
@@ -184,13 +203,7 @@ func ParseCopied(dir string, fetch Fetch, local Local) (Marketplace, error) {
 	if err != nil {
 		return market, fmt.Errorf("%s: %w", file, err)
 	}
-	for _, key := range sortedKeys(top) {
-		switch key {
-		case "name", "owner", "metadata", "plugins", "description", "version", "$schema", "interface":
-		default:
-			market.Unsupported = append(market.Unsupported, listed.component("unknown-key", key, file, top[key]))
-		}
-	}
+	market.keys(top, listed, file)
 
 	seen := map[string]bool{}
 	for index, entry := range entries {

@@ -28,6 +28,8 @@ Each change first shows what it does. Then one button with the name of the chang
 
 The page does not choose packages of a source that you added already. Use `beech source choose` for that.
 
+If an update or a rollback gives packages other names, the page names the command that changes your rules: `beech source rename`.
+
 A change of a rule, a role, a project or a grant keeps its name. For an entry with a value that the page cannot keep, such as a value with a line break, the page has no change form and says what to use.
 
 ## Who can approve

@@ -22,7 +22,7 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 8
+	snapshotFormat = 9
 )
 
 // Snapshot is the content of snapshot.json.
@@ -133,11 +133,11 @@ func build(
 	var copies limits
 	copied := map[string]bool{}
 	local := strings.HasPrefix(commit.Source, "/")
-	listed, err := entryOrigins(filepath.Join(dest, unnamed))
+	listed, renamed, err := entryOrigins(filepath.Join(dest, unnamed))
 	if err != nil {
 		return result, err
 	}
-	if err := others.prefetch(ctx, listed, local); err != nil {
+	if err := others.prefetch(ctx, listed, renamed, local); err != nil {
 		return result, err
 	}
 	market, err := parse(filepath.Join(dest, unnamed), others.reader(ctx, root, dest, &copies),
