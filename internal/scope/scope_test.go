@@ -23,7 +23,7 @@ func write(t *testing.T, path, text string) {
 }
 
 // repo returns a repository and a worktree of it outside its tree.
-func repo(t *testing.T, worktreeArgs ...string) (main, tree string) {
+func repo(t *testing.T) (main, tree string) {
 	t.Helper()
 	base := tempDir(t)
 	main, tree = filepath.Join(base, "main"), filepath.Join(base, "elsewhere", "tree")
@@ -31,7 +31,7 @@ func repo(t *testing.T, worktreeArgs ...string) (main, tree string) {
 	testrepo.Git(t, main, "", "init", "-q")
 	testrepo.Git(t, main, "", "add", ".")
 	testrepo.Git(t, main, "", "commit", "-qm", "x")
-	testrepo.Git(t, main, "", append(append([]string{"worktree", "add", "-q"}, worktreeArgs...), tree)...)
+	testrepo.Git(t, main, "", "worktree", "add", "-q", tree)
 	return main, tree
 }
 
@@ -46,10 +46,15 @@ func locate(t *testing.T, dir string) Location {
 
 func TestLocateWorktree(t *testing.T) {
 	t.Parallel()
-	for name, args := range map[string][]string{"absolute": nil, "relative": {"--relative-paths"}} {
+	for name, relative := range map[string]bool{"absolute": false, "relative": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			main, tree := repo(t, args...)
+			main, tree := repo(t)
+			if relative {
+				// What "git worktree add --relative-paths" writes, which Git has only since 2.48.
+				write(t, filepath.Join(tree, ".git"), "gitdir: ../../main/.git/worktrees/tree\n")
+				write(t, filepath.Join(main, ".git", "worktrees", "tree", "gitdir"), "../../../../elsewhere/tree/.git\n")
+			}
 			want := Location{Dir: filepath.Join(tree, "sub"), MainDir: filepath.Join(main, "sub")}
 			if got := locate(t, filepath.Join(tree, "sub")); got != want {
 				t.Errorf("got %+v, want %+v", got, want)

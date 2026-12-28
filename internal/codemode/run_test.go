@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -126,6 +129,11 @@ func TestTheTimeLimit(t *testing.T) {
 }
 
 func TestTheMemoryLimit(t *testing.T) {
+	// There the runtime of Go meets the limit of the system in another way, and says nothing about memory.
+	if info, ok := debug.ReadBuildInfo(); runtime.GOOS == "linux" && ok &&
+		slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
+		t.Skip("on Linux, the memory limit is tested without -race")
+	}
 	limits := codemode.Defaults()
 	for _, code := range []string{
 		`const texts = []; for (;;) texts.push("x".repeat(64 << 20) + texts.length)`,
