@@ -194,11 +194,17 @@ func onlyInCredentials(t *testing.T) {
 
 func splitLines(text string) []string { return strings.Fields(text) }
 
-// gone reports that no process of the numbers runs.
+// gone reports that no process of the numbers runs. A child of a server is not a child of Beech, so the system clears it
+// away, a moment after its end.
 func gone(t *testing.T, numbers []int) {
 	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
 	for _, pid := range numbers {
-		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		err := syscall.Kill(pid, 0)
+		for ; err == nil && time.Now().Before(deadline); err = syscall.Kill(pid, 0) {
+			time.Sleep(time.Millisecond)
+		}
+		if !errors.Is(err, syscall.ESRCH) {
 			t.Errorf("the process %d still runs: %v", pid, err)
 		}
 	}
