@@ -41,7 +41,8 @@ func (s Store) Cleanup(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	return errors.Join(s.cleanStore(current), s.cleanClaude(), s.cleanFetches(), s.cleanQueues(ctx), s.cleanSessions())
+	return errors.Join(s.cleanStore(current), s.cleanClaude(), s.cleanFetches(), s.cleanQueues(ctx), s.cleanSessions(),
+		s.cleanHookSessions())
 }
 
 // cleanFetches removes what a crash left. A newer folder can still wait for the answer of a person.

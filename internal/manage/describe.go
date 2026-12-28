@@ -210,6 +210,12 @@ func handlerText(handler pkgformat.Handler) string {
 		return "not supported: " + text + " (" + handler.Unsupported + ")"
 	}
 	var marks []string
+	if handler.Item != "" {
+		marks = append(marks, "after the "+strings.Replace(handler.Item, "/", " ", 1)+" was loaded")
+		if handler.Once {
+			marks = append(marks, "once")
+		}
+	}
 	if handler.If != "" {
 		marks = append(marks, "only if "+handler.If)
 	}
@@ -285,8 +291,10 @@ func itemText(pkg string, item pkgformat.Item) string {
 	if len(item.Servers) > 0 {
 		marks += " [MCP servers, not started: " + strings.Join(item.Servers, ", ") + "]"
 	}
-	if len(item.Unsupported) > 0 {
-		marks += " [not supported: " + strings.Join(item.Unsupported, ", ") + "]"
+	// The hooks of an item have lines of their own.
+	unsupported := slices.DeleteFunc(slices.Clone(item.Unsupported), func(key string) bool { return key == "hooks" })
+	if len(unsupported) > 0 {
+		marks += " [not supported: " + strings.Join(unsupported, ", ") + "]"
 	}
 	return fmt.Sprintf("%s %s:%s%s: %s", item.Kind, pkg, item.Name, marks, item.Description)
 }

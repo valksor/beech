@@ -34,6 +34,8 @@ type answer struct {
 	// failure is set for a run that failed, and refused are the hosts that its sandbox did not let it reach.
 	failure *Failure
 	refused []string
+	// blocked is a block with exit code 2.
+	blocked bool
 }
 
 var (

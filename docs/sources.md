@@ -35,7 +35,7 @@ The commit and the ID of the snapshot, each package with its version, license an
 
 Beech scans staged sources with the bundled Ripwire before approval. A critical finding or a failed scan stops the change. The review shows warnings and reports parts of the snapshot that Ripwire skipped. Ripwire checks for known patterns such as prompt injection and exfiltration instructions.
 
-Beech uses skills, commands, agents, MCP servers, hooks of type `command`, programs in `bin/` and `userConfig` options. It does not run other kinds of hooks, PowerShell hooks, LSP servers, MCP bundles, monitors, workflows, themes, output styles, channels, apps or submodules. `beech source show` lists what is there and not supported.
+Beech uses skills, commands, agents, MCP servers, hooks of the types `command`, `http` and `mcp_tool`, programs in `bin/` and `userConfig` options. It does not run other kinds of hooks, PowerShell hooks, LSP servers, MCP bundles, monitors, workflows, themes, output styles, channels, apps or submodules. `beech source show` lists what is there and not supported.
 
 With `"strict": false`, the marketplace entry describes the package. If the package has its own `plugin.json` and the entry also names commands, agents, skills, hooks, output styles or themes, Beech refuses the package, as Claude Code does. Hooks written into the entry replace those of the package for the same event.
 

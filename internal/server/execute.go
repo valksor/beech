@@ -187,6 +187,10 @@ func innerRequest(outer *mcp.CallToolRequest, tool string, arguments json.RawMes
 	for _, key := range []string{"progressToken", "claudecode/toolUseId", "callId", mcp.MetaKeyProtocolVersion} {
 		delete(meta, key)
 	}
+	// The call ID named the session.
+	if session := sessionOf(outer); session != "" {
+		meta["sessionId"] = session
+	}
 	return &mcp.CallToolRequest{
 		Session: outer.Session, Extra: outer.Extra,
 		Params: &mcp.CallToolParamsRaw{Meta: meta, Name: tool, Arguments: arguments},

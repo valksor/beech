@@ -40,8 +40,18 @@ func aroundCall(view catalog.View, request *mcp.CallToolRequest, tool string, in
 	}
 	return &hookedCall{event: hooks.ToolEvent{
 		View: view, Env: os.Environ(), Tool: tool, Input: input, OwnProjectHooks: inClaudeCode(view, request),
-		Session: text("sessionId"), CallID: cmp.Or(text("claudecode/toolUseId"), text("callId")),
+		Session: sessionOf(request), CallID: cmp.Or(text("claudecode/toolUseId"), text("callId")),
 	}}
+}
+
+// sessionOf is the session that the client sends, or the one in which "beech hook" saw the call. It is "" for neither.
+func sessionOf(request *mcp.CallToolRequest) string {
+	meta := request.Params.GetMeta()
+	if id, _ := meta["sessionId"].(string); id != "" {
+		return id
+	}
+	call, _ := meta["claudecode/toolUseId"].(string)
+	return hooks.SessionOfCall(call)
 }
 
 // inClaudeCode reports whether the client is Claude Code, which runs the hooks of a project itself.
@@ -97,8 +107,13 @@ func (s *session) loaded(ctx context.Context, view catalog.View, request *mcp.Ca
 		}
 	}
 	result := &mcp.CallToolResult{}
+	var note string
 	if err == nil && item != nil {
 		recordItem(ctx, view, *item)
+		// One supporting file does not start the item.
+		if in.File == "" && !helper {
+			note = hooks.StartItem(view, view.Session.ClientID(around.event.Session), *item)
+		}
 	}
 	if err != nil {
 		result.SetError(withProblems(err, view))
@@ -110,6 +125,9 @@ func (s *session) loaded(ctx context.Context, view catalog.View, request *mcp.Ca
 		result = around.after(ctx, result, text)
 	}
 	// A further block, so that the text of the item stays as it is.
+	if note != "" {
+		result.Content = append(result.Content, &mcp.TextContent{Text: note})
+	}
 	if err == nil && len(view.Problems) > 0 {
 		result.Content = append(result.Content, &mcp.TextContent{Text: problemText(view)})
 	}

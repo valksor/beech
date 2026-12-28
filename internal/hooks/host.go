@@ -134,6 +134,7 @@ func RunHost(ctx context.Context, sent HostEvent) (_ HostAnswer, err error) {
 	if err != nil {
 		return none, err
 	}
+	r.follow(result)
 	// Only a person that the host can ask keeps an "ask", and only before the call.
 	r.request.Ask = r.project.Session.Person && sent.Name == "PreToolUse"
 	r.refuseAsk(&result)

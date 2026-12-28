@@ -77,6 +77,7 @@ func (r *runner) enqueue(jobs []job) []job {
 	for _, j := range jobs {
 		err := r.add(j)
 		if err == nil {
+			r.worked(j.hook)
 			continue
 		}
 		h := j.hook

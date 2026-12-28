@@ -33,11 +33,15 @@ func RequiredHooks(view catalog.View, names, programs, explicit []string) ([]con
 			return nil, fmt.Errorf("--required: %q is not a hook", text)
 		}
 		required := config.Required{Hook: text}
+		var item string
 		for _, hook := range view.Hooks() {
 			if hook.Package != ref.PackageRef() || !hook.Fits(ref.Name) {
 				continue
 			}
 			switch {
+			case hook.Item != "":
+				item = hook.Item
+				continue
 			case hook.Unsupported != "":
 				return nil, fmt.Errorf("%q cannot be required: %s", text, hook.Unsupported)
 			case hook.Async:
@@ -49,6 +53,10 @@ func RequiredHooks(view catalog.View, names, programs, explicit []string) ([]con
 			if !slices.Contains(required.Events, event) {
 				required.Events = append(required.Events, event)
 			}
+		}
+		if len(required.Events) == 0 && item != "" {
+			return nil, fmt.Errorf("%q cannot be required: it runs only after its %s was loaded", text,
+				strings.Replace(item, "/", " ", 1))
 		}
 		if len(required.Events) == 0 {
 			return nil, fmt.Errorf("--required: no installed package has the hook %q: \"beech source show\" lists them", text)

@@ -122,6 +122,9 @@ func Command(ctx context.Context, request CommandRequest) (_ CommandAnswer, err 
 		if answer.Text, err = view.Text(item, request.Arguments); err != nil {
 			return CommandAnswer{}, err
 		}
+		if note := StartItem(view, r.event.session, item); note != "" {
+			answer.Message = strings.TrimSpace(answer.Message + "\n" + note)
+		}
 	}
 	return answer, nil
 }

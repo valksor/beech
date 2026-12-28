@@ -78,6 +78,9 @@ func (r *runner) one(j job) answer {
 	if err == nil {
 		err = r.check(j, &result)
 	}
+	if err == nil && !result.blocked {
+		r.worked(j.hook)
+	}
 	switch {
 	case err != nil:
 		result = r.keepDeny(j, result, r.failed(j, err, stderr), err)
@@ -247,6 +250,7 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 		result, err = readPortable(name, ran.ExitCode, ran.Stdout)
 	} else {
 		result, err = readAnswer(name, ran.ExitCode, ran.Stdout, ran.Stderr, r.strict(h))
+		result.blocked = ran.ExitCode == 2
 	}
 	if err == nil && !command.Decides() {
 		err = undecided(&result)

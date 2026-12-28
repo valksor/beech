@@ -21,13 +21,15 @@ const (
 )
 
 type shownHook struct {
-	Name     string `json:"name"`
-	Package  string `json:"package"`
-	Event    string `json:"event"`
-	Matcher  string `json:"matcher,omitempty"`
-	If       string `json:"if,omitempty"`
-	Type     string `json:"type,omitempty"`
-	Async    bool   `json:"async,omitzero"`
+	Name    string `json:"name"`
+	Package string `json:"package"`
+	Event   string `json:"event"`
+	Matcher string `json:"matcher,omitempty"`
+	If      string `json:"if,omitempty"`
+	Type    string `json:"type,omitempty"`
+	Async   bool   `json:"async,omitzero"`
+	// Item is the skill or command that a session has to load first, as "<kind>/<name>".
+	Item     string `json:"item,omitzero"`
 	Required bool   `json:"required,omitzero"`
 	// Command is the start of the command, for a name that does not tell which it is.
 	Command string `json:"command,omitempty"`
@@ -53,7 +55,7 @@ func addHooks(out *shown, view catalog.View) {
 	for _, hook := range installed {
 		entry := shownHook{
 			Name: hook.Name, Package: hook.Package, Event: hook.Event, Matcher: hook.Matcher, If: hook.If,
-			Type: hook.Type, Async: hook.Async, Command: unnamedCommand(hook),
+			Type: hook.Type, Async: hook.Async, Item: hook.Item, Command: unnamedCommand(hook),
 			UnreadableMatcher: hooks.Unreadable(hook.Matcher, hook.Event), matched: hook.Matched,
 		}
 		entry.Required = slices.ContainsFunc(requirements, func(r catalog.Requirement) bool { return r.Fits(hook) })
@@ -168,6 +170,9 @@ func hookText(hook shownHook) string {
 	}
 	if hook.UnreadableMatcher {
 		text += ", Beech cannot read its matcher, so it runs for each call"
+	}
+	if hook.Item != "" {
+		text += ", after the " + strings.Replace(hook.Item, "/", " ", 1) + " was loaded"
 	}
 	text += ": " + hook.State
 	for _, gap := range hook.NotEnforced {

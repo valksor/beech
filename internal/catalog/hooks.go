@@ -37,8 +37,10 @@ type Requirement struct {
 	Open bool
 }
 
-// Fits reports whether the requirement is for the hook.
-func (r Requirement) Fits(h Hook) bool { return r.Package == h.Package && h.Fits(r.Name) }
+// Fits reports whether the requirement is for the hook. One of a skill runs only sometimes, so it serves none.
+func (r Requirement) Fits(h Hook) bool {
+	return h.Item == "" && r.Package == h.Package && h.Fits(r.Name)
+}
 
 // Hooks lists the hooks of each available package, by package and declaration. Roles do not filter them.
 func (v View) Hooks() []Hook {

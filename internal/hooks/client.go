@@ -67,6 +67,8 @@ type event struct {
 	calls, own []call
 	// unreadable is a patch that Beech cannot read, so that there are no calls for Claude-shaped hooks.
 	unreadable bool
+	// item is the command that a person started as a prompt of Beech.
+	item *catalog.Item
 }
 
 // errInput never quotes the input.
@@ -112,6 +114,7 @@ func (e *event) translate(view catalog.View) error {
 	if i < 0 {
 		return nil
 	}
+	e.item = &items[i]
 	command := items[i].Package + ":" + items[i].Info.Name
 	prompt := strings.TrimSpace("/" + command + " " + e.fields.text("command_args"))
 	for _, set := range [][2]string{

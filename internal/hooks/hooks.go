@@ -94,6 +94,7 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 		defer func() { request.Ran(event.name, failed) }()
 	}
 	if event.ofBeech() {
+		event.keepCall()
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, Limits(request.Client, event.name).Total)
@@ -110,6 +111,7 @@ func Run(ctx context.Context, request Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.follow(verdict)
 	return r.reply(verdict)
 }
 
@@ -246,7 +248,7 @@ func (h *found) native() bool {
 
 // runs reports whether the hook can run for the event at all.
 func (r *runner) runs(e event, h *found) bool {
-	return h.Reason == "" && h.Unsupported == "" && h.Event == e.name
+	return h.Reason == "" && h.Unsupported == "" && h.Event == e.name && r.loaded(h)
 }
 
 // fit is the call as the hook gets it, if its matcher takes it. weak says that an allow and a changed input of the

@@ -52,6 +52,14 @@ Other hooks run around that call, but no other hook that calls a tool. So give s
 
 The MCP server of Beech uses the connection that is open already. `beech hook` and a host start the server for each event and end it after that, which is slow for an event at each tool call. As in Claude Code, such a hook does not run at `Setup` or when a session starts or resumes.
 
+## Hooks of a skill
+
+A skill or command can have hooks in its front matter. They run only after the session loaded that item, or after you started it as a prompt. They end with the session, also at `/clear`. A hook with `once: true` ends after its first run that worked. As in Claude Code, hooks of an agent of a package do not run.
+
+Beech has to know the session. Codex and hosts send it. In Claude Code, `beech hook` tells it to the server, so the profile needs both entries of Beech. `beech load` in a shell knows it only with a session handle. If Beech does not know the session, the text of the skill says that its hooks do not run.
+
+A rule cannot require such a hook, because it runs only sometimes.
+
 ## Required hooks
 
 `--required <package>/hook/<Event>:<file>` requires a hook. `--required-program` also needs a program on its `PATH`. `--required-explicit` also needs an answer with a decision. Beech blocks what the hook guards when it is missing, off, without its program, failed or too slow.

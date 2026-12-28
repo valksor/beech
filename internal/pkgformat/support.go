@@ -20,6 +20,7 @@ var Since = map[string]int{
 	"event ConfigChange": 2, "event PreModelSwitch": 2, "event Elicitation": 2, "event ElicitationResult": 2,
 	"type " + typeHTTP: 3,
 	"type " + typeTool: 4,
+	itemHooks:          5,
 }
 
 // replacing is the rule that hooks of the marketplace entry replace those of the package.
@@ -69,7 +70,11 @@ func (h Handler) replaced(approval Approval) Handler {
 
 // waits turns a handler off that this Beech can run, and that was not supported when a person approved it.
 func (h Handler) waits(approval Approval) Handler {
-	if h.Unsupported == "" && max(Since["event "+h.Event], Since["type "+h.Type]) > approval.Support {
+	level := max(Since["event "+h.Event], Since["type "+h.Type])
+	if h.Item != "" {
+		level = max(level, Since[itemHooks])
+	}
+	if h.Unsupported == "" && level > approval.Support {
 		h.Waits = true
 		h.Unsupported = fmt.Sprintf("it was not supported when you approved it: run \"beech source update %s\"",
 			approval.Market)

@@ -71,6 +71,10 @@ type Handler struct {
 	Timeout float64
 	// Async is also true for "asyncRewake", and Block for "onFailure": "block".
 	Async, Block bool
+	// Item is the skill or command that has the hook in its front matter, as "<kind>/<name>". The hook runs only in a
+	// session that loaded the item, and with Once only until it worked.
+	Item string
+	Once bool
 	// Portable is a hook of the Agent Plugins format, and Codex one of a package in the Codex layout.
 	Portable, Codex bool
 	// Unsupported says why Beech cannot run it.
@@ -89,7 +93,11 @@ func Handlers(pkg Package) []Handler {
 		var found []Handler
 		switch component.Kind {
 		case "hook":
-			found = groupHandlers(component, pkg.Layout == layoutCodex)
+			if codex := pkg.Layout == layoutCodex; component.ofItem() != "" {
+				found = itemHandlers(component, codex)
+			} else {
+				found = groupHandlers(component, codex)
+			}
 		case "portable-hook":
 			found = []Handler{portableHandler(component)}
 		}
@@ -97,7 +105,7 @@ func Handlers(pkg Package) []Handler {
 			if handler.Type == typeTool {
 				handler = handler.ofPackage(pkg.Name)
 			}
-			if component.Replaced {
+			if component.Replaced && handler.Item == "" {
 				handler = handler.replaced(pkg.Approval)
 			}
 			result = append(result, handler.waits(pkg.Approval))
@@ -135,6 +143,7 @@ func handler(result Handler, raw jsontext.Value) Handler {
 		Async       bool     `json:"async"`
 		AsyncRewake bool     `json:"asyncRewake"`
 		OnFailure   string   `json:"onFailure"`
+		Once        any      `json:"once"`
 	}
 	if json.Unmarshal(raw, &value) != nil {
 		result.Unsupported = "its declaration cannot be read"
@@ -143,6 +152,7 @@ func handler(result Handler, raw jsontext.Value) Handler {
 	result.Type, result.Shell = value.Type, value.Shell
 	result.Command, result.Args, result.If, result.Timeout = value.Command, value.Args, value.If, value.Timeout
 	result.Async, result.Block = value.Async || value.AsyncRewake, value.OnFailure == "block"
+	result.Once = value.Once == true
 	words := slices.Concat([]string{value.Command}, value.Args)
 	if value.Args == nil {
 		words = ShellWords(value.Command)
