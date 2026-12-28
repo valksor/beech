@@ -1,20 +1,16 @@
 # Both jobs run on machines that also do other work. So there is no pull_request trigger: a pull request brings its own
 # workflow file, and nobody has read that yet. Before the repository becomes public, it must lose its access to these
 # runners, because then each fork could name them.
+#
+# release.yml calls this workflow on each push to master. A start by hand tests without a release.
 name: CI
 
 on:
-  push:
-    branches: [master]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# One run at a time. A run that waits gives way to a newer one.
-concurrency:
-  group: ci
-  cancel-in-progress: false
 
 jobs:
   linux:
@@ -22,16 +18,17 @@ jobs:
     runs-on: self-data
     timeout-minutes: 45
     env:
-      IMAGE: beech-ci
       TESTS: beech-tests-${{ github.run_id }}-${{ github.run_attempt }}
       BUILD: beech-build-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the check of the changelog reads the history and the tags
 
+      # The containers take the image by its ID, because another run can give the name to another image.
       - name: Build the image
-        run: docker build --tag "$IMAGE" .github/linux
+        run: docker build --tag beech-ci --iidfile "$RUNNER_TEMP/image" .github/linux
 
       # The three "unconfined" options let bwrap make its namespaces. The user, the capabilities and the limits stay
       # narrow, and the container gets no socket of Docker.
@@ -43,10 +40,18 @@ jobs:
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
             --cpus "$((cpus < 4 ? cpus : 4))" --memory 6g --pids-limit 4096 \
             --volume "$PWD:/src:ro" --env GOFLAGS=-buildvcs=false --env BEECH_HOME=/dev/null/none \
-            "$IMAGE" sleep infinity
+            "$(cat "$RUNNER_TEMP/image")" sleep infinity
 
+      # Only a push has a commit before it.
       - name: Lint
-        run: docker exec "$TESTS" .github/scripts/lint.sh
+        env:
+          CHANGELOG_SINCE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            docker exec --env CHANGELOG_SINCE "$TESTS" .github/scripts/lint.sh
+          else
+            docker exec "$TESTS" .github/scripts/lint.sh
+          fi
 
       - name: Test the sandbox
         run: docker exec "$TESTS" .github/scripts/sandbox-tests.sh
@@ -65,14 +70,15 @@ jobs:
         run: |
           docker run --init --name "$BUILD" --cap-drop=ALL --security-opt no-new-privileges \
             --memory 6g --pids-limit 4096 --volume "$PWD:/src:ro" \
-            "$IMAGE" .github/scripts/build.sh "$VERSION"
+            "$(cat "$RUNNER_TEMP/image")" .github/scripts/build.sh "$VERSION"
 
       # Only plain files with these names, because the upload follows links.
-      - name: Take the programs out
+      - name: Take the archives out
+        env:
+          VERSION: 0.0.0-ci.${{ github.sha }}
         run: |
           mkdir dist
-          for name in beech-darwin-arm64 beech-darwin-amd64 beech-linux-arm64 beech-linux-amd64 \
-            LICENSE THIRD_PARTY_NOTICES.md SHA256SUMS; do
+          for name in "beech-v$VERSION-"{darwin,linux}-{arm64,amd64}.tar.gz SHA256SUMS; do
             docker cp "$BUILD:/home/tester/beech/dist/$name" "dist/$name"
             test ! -L "dist/$name"
             test -f "dist/$name"

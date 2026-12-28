@@ -43,7 +43,9 @@ go build -o beech ./cmd/beech
 
 The build needs the Go version of [`go.mod`](go.mod) or a newer one. The entry of a client holds the path of the program, so keep it in one place.
 
-`scripts/build.sh 1.0.0` builds version 1.0.0 for macOS and Linux, arm64 and amd64, into `dist/`, with [the license](LICENSE), [the notices](THIRD_PARTY_NOTICES.md) and checksums. On Linux, the sandbox needs `bwrap`.
+`scripts/build.sh 1.0.0` builds version 1.0.0 for macOS and Linux, arm64 and amd64: an archive for each into `dist/`, with [the license](LICENSE) and [the notices](THIRD_PARTY_NOTICES.md), and checksums. On Linux, the sandbox needs `bwrap`.
+
+Each push to `master` becomes a release. [CONTRIBUTING.md](CONTRIBUTING.md) has the rules, and [CHANGELOG.md](CHANGELOG.md) lists the releases.
 
 ## Documents
 

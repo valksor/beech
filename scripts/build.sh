@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Beech for macOS and Linux into dist/. The argument is the version.
+# Builds Beech for macOS and Linux into dist/: an archive for each system, and the checksums. The argument is the version.
 set -eu
 
 if [ $# -ne 1 ]; then
@@ -17,21 +17,27 @@ esac
 cd "$(dirname "$0")/.."
 mkdir -p dist
 # Only what this script writes, so that a failed build leaves no old file behind.
-rm -f dist/beech-* dist/LICENSE dist/THIRD_PARTY_NOTICES.md dist/SHA256SUMS
+rm -f dist/beech-* dist/SHA256SUMS
+
+folder=$(mktemp -d)
+trap 'rm -rf "$folder"' EXIT
+go run ./internal/tools/notices "$folder/THIRD_PARTY_NOTICES.md"
+cp LICENSE "$folder/LICENSE"
 
 for os in darwin linux; do
 	for arch in arm64 amd64; do
 		CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
 			-ldflags "-X github.com/valksor/beech/internal/buildinfo.Version=$version" \
-			-o "dist/beech-$os-$arch" ./cmd/beech
+			-o "$folder/beech" ./cmd/beech
+		# The variable keeps the tar of macOS from adding files of its own.
+		COPYFILE_DISABLE=1 tar -czf "dist/beech-v$version-$os-$arch.tar.gz" -C "$folder" \
+			beech LICENSE THIRD_PARTY_NOTICES.md
 	done
 done
-go run ./internal/tools/notices dist/THIRD_PARTY_NOTICES.md
-cp LICENSE dist/LICENSE
 
 cd dist
 if command -v sha256sum >/dev/null; then
-	sha256sum beech-* LICENSE THIRD_PARTY_NOTICES.md >SHA256SUMS
+	sha256sum beech-* >SHA256SUMS
 else
-	shasum -a 256 beech-* LICENSE THIRD_PARTY_NOTICES.md >SHA256SUMS
+	shasum -a 256 beech-* >SHA256SUMS
 fi
