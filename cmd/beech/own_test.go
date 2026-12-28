@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,9 +56,34 @@ func serveOwn(folder, name string, args []string) error {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: name + " ran " + tool}}}, nil
 		})
 	}
+	if slices.Contains(args, "asks") {
+		addAsking(server, folder)
+	}
 	// reason: the end of the input is the normal end
 	_ = server.Run(context.Background(), &mcp.StdioTransport{})
 	return nil
+}
+
+// addAsking adds a tool that asks a person, and one that waits for the end of the call.
+func addAsking(server *mcp.Server, folder string) {
+	object := map[string]any{"type": "object"}
+	server.AddTool(&mcp.Tool{Name: "ask", InputSchema: object},
+		func(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if answer, ok := request.Params.InputResponses["q"].(*mcp.ElicitResult); ok {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "answer " + answer.Action}}}, nil
+			}
+			return &mcp.CallToolResult{RequestState: "s", InputRequests: mcp.InputRequestMap{
+				"q": &mcp.ElicitParams{Message: "Which bed?", RequestedSchema: object},
+			}}, nil
+		})
+	server.AddTool(&mcp.Tool{Name: "wait", InputSchema: object},
+		func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if err := os.WriteFile(filepath.Join(folder, "waits"), []byte(strconv.Itoa(os.Getpid())+"."), 0o600); err != nil {
+				return nil, err
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
 }
 
 func factsOf(t *testing.T, folder, name string) facts {

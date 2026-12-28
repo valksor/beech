@@ -73,8 +73,13 @@ func seeds(t *testing.T, dir string) catalog.Package {
 // beechIn starts beech in dir and returns both outputs apart.
 func beechIn(t *testing.T, dir string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	return beechWith(t, dir, "", args...)
+}
+
+func beechWith(t *testing.T, dir, input string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	run := command(t, args...)
-	run.Dir = dir
+	run.Dir, run.Stdin = dir, strings.NewReader(input)
 	var out, problems strings.Builder
 	run.Stdout, run.Stderr = &out, &problems
 	err = run.Run()

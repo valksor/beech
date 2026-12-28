@@ -58,6 +58,13 @@ const usage = `usage:
   beech run [--role <name>] [--project <directory>] [--session <handle>]
             <package> -- <command> [<argument>...]
                                               a program with the environment of a package
+  beech search [<words>] [--kind <kind>] [--limit <n>]
+  beech load <name> [--file <file>] [--kind <kind>] [-- <argument>...]
+  beech call <tool> [--input <json>|-]
+  beech write <tool> [--input <json>|-]       what the tools of "beech mcp" do, for a shell: find, read, run a
+                                              read-only tool or a declared program, and run any other tool,
+                                              each with [--role <name>] [--project <directory>]
+                                              [--session <handle>] [--json], see docs/shell.md
   beech command <package>:<command> [--role <name>] [-- <argument>...]
                                               start a command or a skill in a terminal, also one that only a
                                               person may run, without a session
@@ -155,6 +162,9 @@ func main() {
 	if err != nil {
 		// An error can quote a file name or a message of a Git server.
 		fmt.Fprintln(os.Stderr, "beech:", escapeLines(err.Error()))
+		if errors.As(err, new(usageError)) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -196,6 +206,12 @@ func run(ctx context.Context, args []string) error {
 			return runProgram(ctx, args[1:])
 		case "command":
 			return runCommand(ctx, args[1:])
+		case "search":
+			return runSearch(ctx, args[1:])
+		case "load":
+			return runLoad(ctx, args[1:])
+		case "call", "write":
+			return runCall(ctx, args[0], args[1:])
 		case "program":
 			return runPrograms(ctx, args[1:])
 		case "secret":

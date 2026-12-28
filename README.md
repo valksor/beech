@@ -58,6 +58,7 @@ Each push to `master` becomes a release. [CONTRIBUTING.md](CONTRIBUTING.md) has 
 - [Connect a host](docs/hosts.md)
 - [A second computer](docs/second-computer.md)
 - [Code mode](docs/code-mode.md)
+- [The tools from a shell](docs/shell.md)
 - [Dashboard](docs/dashboard.md)
 - [Limits](docs/limits.md)
 

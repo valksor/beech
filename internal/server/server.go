@@ -116,6 +116,11 @@ func (i input) Read(p []byte) (int, error) {
 // Run serves the caller until the client or ctx ends, and returns after each program that it started has ended.
 // It contacts nothing and waits for nothing at startup, and a broken file is a problem in the answers of the tools.
 func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.WriteCloser) error {
+	return run(ctx, caller, in, out, true)
+}
+
+// run is Run. follow also checks the followed sources, which a client with only one call must not wait for.
+func run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.WriteCloser, follow bool) error {
 	started := time.Now()
 	ending, end := context.WithCancel(ctx)
 	defer end()
@@ -164,7 +169,9 @@ func Run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	done := make(chan struct{})
 	ticker := time.NewTicker(watchInterval)
 	var checking sync.WaitGroup
-	checking.Go(func() { keepFollowed(ending, caller) })
+	if follow {
+		checking.Go(func() { keepFollowed(ending, caller) })
+	}
 	go func() {
 		defer close(done)
 		defer ticker.Stop()
