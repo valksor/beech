@@ -17,7 +17,7 @@ esac
 cd "$(dirname "$0")/.."
 mkdir -p dist
 # Only what this script writes, so that a failed build leaves no old file behind.
-rm -f dist/beech-* dist/THIRD_PARTY_NOTICES.md dist/SHA256SUMS
+rm -f dist/beech-* dist/LICENSE dist/THIRD_PARTY_NOTICES.md dist/SHA256SUMS
 
 for os in darwin linux; do
 	for arch in arm64 amd64; do
@@ -27,10 +27,11 @@ for os in darwin linux; do
 	done
 done
 go run ./internal/tools/notices dist/THIRD_PARTY_NOTICES.md
+cp LICENSE dist/LICENSE
 
 cd dist
 if command -v sha256sum >/dev/null; then
-	sha256sum beech-* THIRD_PARTY_NOTICES.md >SHA256SUMS
+	sha256sum beech-* LICENSE THIRD_PARTY_NOTICES.md >SHA256SUMS
 else
-	shasum -a 256 beech-* THIRD_PARTY_NOTICES.md >SHA256SUMS
+	shasum -a 256 beech-* LICENSE THIRD_PARTY_NOTICES.md >SHA256SUMS
 fi

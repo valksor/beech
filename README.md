@@ -43,7 +43,7 @@ go build -o beech ./cmd/beech
 
 The build needs the Go version of [`go.mod`](go.mod) or a newer one. The entry of a client holds the path of the program, so keep it in one place.
 
-`scripts/build.sh 1.0.0` builds version 1.0.0 for macOS and Linux, arm64 and amd64, into `dist/`, with [the notices](THIRD_PARTY_NOTICES.md) and checksums. On Linux, the sandbox needs `bwrap`.
+`scripts/build.sh 1.0.0` builds version 1.0.0 for macOS and Linux, arm64 and amd64, into `dist/`, with [the license](LICENSE), [the notices](THIRD_PARTY_NOTICES.md) and checksums. On Linux, the sandbox needs `bwrap`.
 
 ## Documents
 
@@ -58,3 +58,7 @@ The build needs the Go version of [`go.mod`](go.mod) or a newer one. The entry o
 - [Code mode](docs/code-mode.md)
 - [Dashboard](docs/dashboard.md)
 - [Limits](docs/limits.md)
+
+## License
+
+Beech has the [BSD 3-Clause License](LICENSE). The licenses of the code that it contains are in [the notices](THIRD_PARTY_NOTICES.md).
