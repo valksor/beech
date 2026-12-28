@@ -35,6 +35,8 @@ The commit and the ID of the snapshot, each package with its version, license an
 
 Beech uses skills, commands, agents, MCP servers, hooks of type `command`, programs in `bin/` and `userConfig` options. It does not run other kinds of hooks, PowerShell hooks, LSP servers, MCP bundles, monitors, workflows, themes, output styles, channels, apps or submodules. `beech source show` lists what is there and not supported.
 
+A newer Beech can support more than the one with which you approved a source. What it can run for the first time stays off until you approve the source again with `beech source update <name>`, also without a new commit. `beech show`, `source list` and `source show` name what waits. `follow` never gives this approval.
+
 **The approval covers the files of the source. It does not cover what a program downloads when it runs.**
 
 ## New commits without approval

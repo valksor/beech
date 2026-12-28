@@ -56,6 +56,8 @@ type Handler struct {
 	Portable, Codex bool
 	// Unsupported says why Beech cannot run it.
 	Unsupported string
+	// Waits means that only a new approval is missing. Unsupported says so too.
+	Waits bool
 }
 
 // Fits reports whether the last part of a reference names the handler: with the event or for all events.
@@ -71,6 +73,9 @@ func Handlers(pkg Package) []Handler {
 		case "portable-hook":
 			result = append(result, portableHandler(component))
 		}
+	}
+	for i := range result {
+		result[i] = result[i].waits(pkg.Approval)
 	}
 	return result
 }

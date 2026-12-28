@@ -370,7 +370,7 @@ A person can also run `beech command beds:frost -- north bed` in a terminal. Tha
 | Field | Meaning |
 |---|---|
 | `sources` | `name`, `source`, `ref`, `commit`, `last_check`, `error` (of the last check) and `packages` with `name`, `version`, `revision` |
-| `approvals` | new versions that wait for a person: `source`, `commit`, `reasons`, `command` |
+| `approvals` | new versions, and hooks and packages that this version of Beech can use for the first time, that wait for a person: `source`, `commit`, `reasons`, `command` |
 | `logins` | `server`, `service`, `set`, and `ended`: `true` if the person has to log in again |
 | `missing` | `server`, `variable` and `command` of a value that is not stored, or `message` about an option |
 | `not_enforced` | hooks that do not run as the rules say: `client`, `profile`, `package`, `hook`, `event`, `reason` |

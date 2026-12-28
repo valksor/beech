@@ -145,7 +145,7 @@ func describeComponents(out *Lines, pkg pkgformat.Package, canRun bool) {
 		if slices.Contains(runnable, component.Kind) != canRun {
 			continue
 		}
-		for _, text := range componentLines(component, pkg.Layout) {
+		for _, text := range componentLines(pkg, component) {
 			line(out, "  %s", text)
 		}
 	}
@@ -164,14 +164,13 @@ func dependencyText(dependency pkgformat.Dependency) string {
 }
 
 // componentLines describe a component. A hook has one line for each of its handlers.
-func componentLines(component pkgformat.Component, layout string) []string {
+func componentLines(pkg pkgformat.Package, component pkgformat.Component) []string {
 	if component.Kind == pkgformat.KindOption {
 		return []string{optionLine(component)}
 	}
 	if component.Kind == "hook" || component.Kind == "portable-hook" {
-		single := pkgformat.Package{Layout: layout, Components: []pkgformat.Component{component}}
 		var result []string
-		for _, handler := range pkgformat.Handlers(single) {
+		for _, handler := range pkgformat.Handlers(pkg.Only(component)) {
 			result = append(result, handlerText(handler))
 		}
 		if len(result) > 0 {
@@ -179,7 +178,7 @@ func componentLines(component pkgformat.Component, layout string) []string {
 		}
 		return []string{"not supported: " + describeComponent(component)}
 	}
-	return []string{componentText(component, layout)}
+	return []string{componentText(pkg, component)}
 }
 
 // handlerText is one readable line of a hook: its event, matcher and command.
@@ -244,9 +243,9 @@ func privacyLines(pkg pkgformat.Package) []string {
 	return result
 }
 
-func componentText(component pkgformat.Component, layout string) string {
+func componentText(pkg pkgformat.Package, component pkgformat.Component) string {
 	if slices.Contains(runnable, component.Kind) {
-		return "can run" + support(component, layout) + ": " + describeComponent(component)
+		return "can run" + support(pkg, component) + ": " + describeComponent(component)
 	}
 	return "not supported: " + describeComponent(component)
 }
@@ -280,8 +279,8 @@ func itemText(pkg string, item pkgformat.Item) string {
 	return fmt.Sprintf("%s %s:%s%s: %s", item.Kind, pkg, item.Name, marks, item.Description)
 }
 
-func support(component pkgformat.Component, layout string) string {
-	if catalog.Runs(component, layout) {
+func support(pkg pkgformat.Package, component pkgformat.Component) string {
+	if catalog.Runs(pkg, component) {
 		return ""
 	}
 	return ", not supported yet"

@@ -152,16 +152,31 @@ func (c *connection) sourceStatus(home store.Store, result *statusAnswer) error 
 			}
 		}
 		result.Sources = append(result.Sources, found)
-		if waiting := source.Waiting; waiting != nil {
-			reasons := []string{}
-			for _, reason := range waiting.Reasons {
-				reasons = append(reasons, c.clean(reason))
-			}
-			result.Approvals = append(result.Approvals,
-				approvalStatus{name, waiting.Commit, reasons, "beech source update " + catalog.ShellWord(name)})
-		}
+		result.Approvals = append(result.Approvals, c.approvals(name, source, snapshot)...)
 	}
 	return nil
+}
+
+// approvals are what waits for a person: more of the active commit, and a newer commit.
+func (c *connection) approvals(name string, source store.Source, active store.Snapshot) (result []approvalStatus) {
+	add := func(commit string, reasons []string) {
+		cleaned := []string{}
+		for _, reason := range reasons {
+			cleaned = append(cleaned, c.clean(reason))
+		}
+		result = append(result, approvalStatus{name, commit, cleaned, "beech source update " + catalog.ShellWord(name)})
+	}
+	var more []string
+	for _, what := range active.Waits() {
+		more = append(more, "this Beech can also use "+what)
+	}
+	if len(more) > 0 {
+		add(active.Revision(""), more)
+	}
+	if source.Waiting != nil {
+		add(source.Waiting.Commit, source.Waiting.Reasons)
+	}
+	return result
 }
 
 // missing are the values that servers and options need. With a session, only the servers that it gets count.

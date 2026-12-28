@@ -62,12 +62,16 @@ type Package struct {
 	Origin *Origin `json:"origin,omitzero"`
 	// Unavailable says why the package is not offered.
 	Unavailable string `json:"unavailable,omitempty"`
+	// NoCopy means that it is unavailable only because the snapshot of an older Beech has no copy of it.
+	NoCopy bool `json:"-"`
 	// NotChosen means that the other repository of the package was not read, because a person did not choose it.
 	NotChosen    bool         `json:"not_chosen,omitzero"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`
 	Items        []Item       `json:"items,omitempty"`
 	// Components are declared by the package, but Beech does not run them yet.
 	Components []Component `json:"components,omitempty"`
+	// Approval is that of the snapshot. Without one, the package gets what the first releases could run.
+	Approval Approval `json:"-"`
 }
 
 // Dependency names a package that must be on for another one to work.

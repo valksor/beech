@@ -112,7 +112,9 @@ func (s Store) PrepareCheck(ctx context.Context, name string, seen Source) (*Can
 		}
 	}
 	candidate, err := s.fetchCandidate(ctx, seen.Address, seen.Ref,
-		&remotes{known: known, selection: selection{chosen: seen.Chosen, read: readBefore(old)}}, s.keptName(name, seen))
+		&remotes{
+			known: known, support: old.Support, selection: selection{chosen: seen.Chosen, read: readBefore(old)},
+		}, s.keptName(name, seen))
 	if err != nil {
 		return nil, err
 	}

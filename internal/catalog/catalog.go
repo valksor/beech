@@ -173,7 +173,7 @@ func Resolve(caller Caller) View {
 	sources, kept, err := home.Installed()
 	problem(err)
 
-	packages, order, marketOnly := installedPackages(home, sources, problem)
+	packages, order, marketOnly, waits := installedPackages(home, sources, problem)
 	view.marketOnly = marketOnly
 	readOptions(packages, settings, home, problem)
 	r := newResolution(packages)
@@ -215,7 +215,7 @@ func Resolve(caller Caller) View {
 	}
 	view.Notes = r.notes(matching, role, settings.OwnServers)
 	for _, market := range slices.Sorted(maps.Keys(sources)) {
-		view.Notes = append(view.Notes, SourceNotes(market, sources[market])...)
+		view.Notes = append(view.Notes, SourceNotes(market, sources[market], waits[market])...)
 	}
 
 	// refusal says why the caller does not get what the reference names in the package, or nothing.

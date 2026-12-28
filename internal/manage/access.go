@@ -47,7 +47,7 @@ func accessLines(home store.Store, old, next store.Snapshot) (Lines, error) {
 			if !slices.Contains(runnable, component.Kind) {
 				continue
 			}
-			for _, text := range componentLines(component, pkg.Layout) {
+			for _, text := range componentLines(*pkg, component) {
 				line(&result, "%s: %s", pkg.Name, text)
 			}
 		}
@@ -58,7 +58,7 @@ func accessLines(home store.Store, old, next store.Snapshot) (Lines, error) {
 			line(&result, "%s", executableText(pkg.Name, program.Item, program.File))
 		}
 	}
-	return result, nil
+	return append(result, supportLines(old, next)...), nil
 }
 
 // dependencyAndFileLines are each new dependency, and then each changed file of a package that can run something.

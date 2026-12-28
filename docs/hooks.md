@@ -61,7 +61,7 @@ beech project list
 beech project remove ~/garden
 ```
 
-The directory is the top of a repository, or has a folder `.claude`. With `on`, a new or changed hook runs at once, also one from a branch that you checked out. With `pinned`, only what you approved runs, while the files that it names do not change. If you run `project set` again on a `pinned` project, a yes also approves what changed since, and Beech shows that first. Project hooks get no values of rules and no stored values.
+The directory is the top of a repository, or has a folder `.claude`. With `on`, a new or changed hook runs at once, also one from a branch that you checked out, and one that only a newer Beech supports. With `pinned`, only what you approved runs, while the files that it names do not change. If you run `project set` again on a `pinned` project, a yes also approves what changed since, and Beech shows that first. Project hooks get no values of rules and no stored values.
 
 **Claude Code runs project hooks outside the sandbox of Beech, and an `ask` there asks you.** `--sandbox` confines them only in other clients.
 

@@ -1,0 +1,55 @@
+package pkgformat
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"slices"
+)
+
+// Since has what Beech learned to run after its first releases, with the support level that brought it: "event <name>"
+// and "type <name>" of a hook. What is not here has level 0. Each addition takes the next level, so that nobody gets
+// something that they approved as "not supported". Only tests change it.
+//
+// Only Handlers looks at it. Whatever else Beech learns to run needs a key and a check of its own: a kind or a form of
+// an MCP server, a shell of a hook, or a place where the parser did not find hooks before.
+var Since = map[string]int{}
+
+// Support is the level of all that this Beech can run.
+func Support() int { return slices.Max(append(slices.Collect(maps.Values(Since)), 0)) }
+
+// Approval says what a person saw when they approved a package.
+type Approval struct {
+	// Support is the level of the Beech that showed it.
+	Support int
+	// Market is the marketplace to approve again.
+	Market string
+}
+
+// Approve gives each package of the marketplace the level of its approval.
+func (m Marketplace) Approve(support int) {
+	for i := range m.Packages {
+		m.Packages[i].Approval = Approval{support, m.Name}
+	}
+}
+
+// Only is the package with one of its components, to read that one as Handlers does.
+func (p Package) Only(component Component) Package {
+	return Package{Name: p.Name, Layout: p.Layout, Approval: p.Approval, Components: []Component{component}}
+}
+
+// SameDeclaration reports whether both are the same declaration in the same place.
+func (c Component) SameDeclaration(other Component) bool {
+	return c.Kind == other.Kind && c.Name == other.Name && c.File == other.File &&
+		bytes.Equal(c.Declaration, other.Declaration)
+}
+
+// waits turns a handler off that this Beech can run, and that was not supported when a person approved it.
+func (h Handler) waits(approval Approval) Handler {
+	if h.Unsupported == "" && max(Since["event "+h.Event], Since["type "+h.Type]) > approval.Support {
+		h.Waits = true
+		h.Unsupported = fmt.Sprintf("it was not supported when you approved it: run \"beech source update %s\"",
+			approval.Market)
+	}
+	return h
+}

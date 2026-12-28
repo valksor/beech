@@ -13,6 +13,10 @@ function sources(state, act) {
         source.waiting.reasons.join('; ')}`, 'Review update', () => act({
         action: 'source-update', body: { source: name }, title: `Update ${name}`, button: 'Update source',
       })),
+      source.unapproved && item('warn', 'Update', `${name}: this Beech can also use ${source.unapproved.join(', ')}`,
+        'Review update', () => act({
+          action: 'source-update', body: { source: name }, title: `Update ${name}`, button: 'Update source',
+        })),
       source.last_error && item('bad', 'Check failed', `${name}: ${pageText(source.last_error)}`),
     ];
   });

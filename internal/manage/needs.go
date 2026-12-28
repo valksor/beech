@@ -61,9 +61,7 @@ func SeemsToNeed(root string, pkg pkgformat.Package) []string {
 	for _, component := range pkg.Components {
 		switch component.Kind {
 		case "hook", "portable-hook":
-			for _, handler := range pkgformat.Handlers(pkgformat.Package{
-				Layout: pkg.Layout, Components: []pkgformat.Component{component},
-			}) {
+			for _, handler := range pkgformat.Handlers(pkg.Only(component)) {
 				command := strings.Join(append([]string{handler.Command}, handler.Args...), " ")
 				read(command)
 				found[hereDocument] = found[hereDocument] || strings.Contains(command, "<<")

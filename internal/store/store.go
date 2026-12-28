@@ -143,6 +143,7 @@ func (s Store) Snapshot(name string, source Source) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("read the stored tree of %q again: %w", name, err)
 	}
 	stored.Dir = dir
+	stored.Marketplace.Approve(stored.Support)
 	return stored, nil
 }
 
@@ -226,6 +227,8 @@ type Candidate struct {
 	others *remotes
 	// followed means that a check fetched it.
 	followed bool
+	// more means that the approval can turn on something in the same commit.
+	more bool
 }
 
 func (c *Candidate) repo() string { return filepath.Join(c.temp, "repo") }
@@ -233,9 +236,9 @@ func (c *Candidate) repo() string { return filepath.Join(c.temp, "repo") }
 // Chosen is the choice that the source gets, or nil without one.
 func (c *Candidate) Chosen() []string { return c.others.chosen }
 
-// SameChoice reports that an approval changes neither the snapshot nor the choice.
+// SameChoice reports that an approval changes neither the snapshot, nor what of it can run, nor the choice.
 func (c *Candidate) SameChoice() bool {
-	return c.Before != nil && c.Snapshot.ID == c.Before.Active &&
+	return c.Before != nil && !c.more && c.Snapshot.ID == c.Before.Active &&
 		(Source{Chosen: c.Chosen()}).choice() == (Source{Chosen: c.Before.Chosen}).choice()
 }
 
@@ -309,7 +312,7 @@ func (s Store) prepareSource(ctx context.Context, name string, change selection)
 	if err := s.keeps(name, source, candidate); err != nil {
 		return nil, errors.Join(err, candidate.Close())
 	}
-	candidate.Before = &source
+	candidate.Before, candidate.more = &source, len(old.Waits()) > 0
 	return candidate, nil
 }
 
@@ -432,6 +435,9 @@ func (s Store) activate(ctx context.Context, current *state, candidate *Candidat
 	}
 	// The state of now, which can have a newer check than the one that was seen.
 	next := current.Marketplaces[name]
+	if err := s.sameApproval(name, next, candidate); err != nil {
+		return err
+	}
 	next.Address, next.Ref, next.Active = approved.Source, approved.Ref, approved.ID
 	next.Chosen = candidate.Chosen()
 	next.Waiting, next.LastError = nil, ""
@@ -458,6 +464,22 @@ func (s Store) activate(ctx context.Context, current *state, candidate *Candidat
 	}
 	s.keepNames(current, name, approved)
 	current.Marketplaces[name] = next
+	return nil
+}
+
+// sameApproval refuses what a check fetched before a person approved the active snapshot again. The ID stays the same
+// then, so the state does not show it.
+func (s Store) sameApproval(name string, now Source, candidate *Candidate) error {
+	if !candidate.followed {
+		return nil
+	}
+	active, err := s.Snapshot(name, now)
+	if err != nil {
+		return fmt.Errorf("read the active snapshot: %w", err)
+	}
+	if active.Support != candidate.Snapshot.Support {
+		return errors.New("a person approved the marketplace again during the check: the next check applies the commit")
+	}
 	return nil
 }
 
@@ -504,8 +526,12 @@ func place(built, target, digest string) error {
 	aside := ""
 	switch _, err := os.Lstat(target); {
 	case err == nil:
-		if whole(target, built, digest) {
+		sameFiles, sameHeader := whole(target, built, digest)
+		if sameFiles && sameHeader {
 			return nil
+		}
+		if sameFiles {
+			return replaceHeader(built, target)
 		}
 		// A program can hold the changed folder, so the cleanup removes it, not this step.
 		aside = fmt.Sprintf("%s.changed-%d", target, now().UnixNano())
@@ -527,15 +553,25 @@ func place(built, target, digest string) error {
 	return nil
 }
 
-// whole reports whether a stored snapshot still is what a new build of it gives.
-func whole(stored, built, want string) bool {
+// replaceHeader replaces only snapshot.json, so that no hook finds the active snapshot missing. A program that runs now
+// loses its lock, but a snapshot stays for days after its last use.
+func replaceHeader(built, target string) error {
+	if err := os.Chmod(target, 0o700); err != nil {
+		return fmt.Errorf("make the snapshot writable: %w", err)
+	}
+	err := os.Rename(filepath.Join(built, snapshotFile), filepath.Join(target, snapshotFile))
+	return errors.Join(err, os.Chmod(target, 0o555))
+}
+
+// whole reports whether the files and snapshot.json of a stored snapshot still are what a new build of it gives.
+func whole(stored, built, want string) (sameFiles, sameHeader bool) {
 	found, err := digest(stored)
 	if err != nil || found != want {
-		return false // reason: a folder that cannot be read is not whole
+		return false, false // reason: a folder that cannot be read is not whole
 	}
 	have, haveErr := os.ReadFile(filepath.Join(stored, snapshotFile))
 	fresh, freshErr := os.ReadFile(filepath.Join(built, snapshotFile))
-	return haveErr == nil && freshErr == nil && bytes.Equal(have, fresh)
+	return true, haveErr == nil && freshErr == nil && bytes.Equal(have, fresh)
 }
 
 // Rollback makes the previous snapshot active and the active one previous. seen is the source that a person saw.

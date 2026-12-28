@@ -87,7 +87,7 @@ func ProjectNotes(entry config.Project, project projecthooks.Project) []string {
 		notes = append(notes, "A new or changed hook, or a changed file that it names, does not run until "+
 			"\"beech project approve\".")
 	} else {
-		notes = append(notes, "A new or changed hook runs at once.")
+		notes = append(notes, "A new or changed hook runs at once, and one that only a newer Beech supports.")
 	}
 	notes = append(notes, project.Problems...)
 	if project.Disabled {

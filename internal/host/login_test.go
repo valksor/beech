@@ -10,6 +10,7 @@ import (
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/connect"
+	"github.com/valksor/beech/internal/pkgformat"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testlogin"
 	"github.com/valksor/beech/internal/testrepo"
@@ -270,6 +271,19 @@ func TestStatusOfSourcesAndProfiles(t *testing.T) {
 		`"reasons":["the package beds has a new hook"],"source":"garden"}]`
 	if got := c.call("status", ""); quoted(t, got["approvals"]) != waits {
 		t.Errorf("%v", quoted(t, got["approvals"]))
+	}
+
+	// What only a new approval turns on waits too, at the commit that is active.
+	active, err := home.Load("garden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgformat.Since["event PreToolUse"] = 1
+	again := quoted(t, c.call("status", "")["approvals"])
+	delete(pkgformat.Since, "event PreToolUse")
+	if !strings.Contains(again, `"reasons":["this Beech can also use the hook PreToolUse:guard.sh of beds",`) ||
+		!strings.Contains(again, `"commit":"`+active.Revision("")+`"`) {
+		t.Errorf("%s", again)
 	}
 
 	// A profile without the hook entry does not enforce a hook, and one with it does.

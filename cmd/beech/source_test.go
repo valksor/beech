@@ -23,6 +23,9 @@ import (
 // runAsMain makes the test binary act as beech, so that the tests start it as a program.
 const runAsMain = "BEECH_TEST_MAIN"
 
+// newSupport names something of pkgformat.Since that only the program under test knows, as a newer Beech.
+const newSupport = "BEECH_TEST_SUPPORT"
+
 func TestMain(m *testing.M) {
 	// First, because the program in the sandbox of Linux does not get the variables of the test.
 	sandbox.RunRelay()
@@ -36,6 +39,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(runAsMain) != "" {
 		// No test ever opens a browser.
 		ui.OpenAddress = standInBrowser
+		if learned := os.Getenv(newSupport); learned != "" {
+			pkgformat.Since[learned] = pkgformat.Support() + 1
+		}
 		main()
 		os.Exit(0)
 	}

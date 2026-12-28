@@ -72,6 +72,7 @@ func Summarize(out *Lines, home store.Store, old, next store.Snapshot) error {
 		line(out, "")
 		PrintChange(out, market, change)
 	}
+	*out = append(*out, supportLines(old, next)...)
 	PrintUnchosenDependencies(out, next)
 	missing := func(ref config.Ref) bool { return ref.Marketplace == market && !has(next, ref) }
 	mentions := configured(out, home).Mentions(missing)
@@ -84,6 +85,31 @@ func Summarize(out *Lines, home store.Store, old, next store.Snapshot) error {
 		}
 	}
 	return nil
+}
+
+// supportLines are the hooks of unchanged declarations that run on only one side of the change, because one of the
+// approvals is of an older Beech.
+func supportLines(old, next store.Snapshot) (result Lines) {
+	before := map[string]pkgformat.Package{}
+	for _, pkg := range old.Marketplace.Packages {
+		before[pkg.Name] = pkg
+	}
+	for _, pkg := range next.Marketplace.Packages {
+		was := before[pkg.Name]
+		for _, component := range pkg.Components {
+			if !slices.ContainsFunc(was.Components, component.SameDeclaration) {
+				continue
+			}
+			// The same declaration gives the same handlers in the same order.
+			earlier := pkgformat.Handlers(was.Only(component))
+			for i, handler := range pkgformat.Handlers(pkg.Only(component)) {
+				if earlier[i].Waits != handler.Waits {
+					line(&result, "%s: %s", pkg.Name, handlerText(handler))
+				}
+			}
+		}
+	}
+	return result
 }
 
 // has reports whether a snapshot has the package or the item of a reference.
@@ -133,9 +159,9 @@ func PrintChange(out *Lines, market string, change store.PackageChange) {
 		line(out, "  license: %s to %s", Declared(old.License), Declared(next.License))
 	}
 	printDelta(out, change.Dependencies, oneLine(dependencyText))
-	printDelta(out, change.Components, func(component pkgformat.Component) []string {
-		return componentLines(component, next.Layout)
-	})
+	printSides(out, change.Components,
+		func(component pkgformat.Component) []string { return componentLines(*old, component) },
+		func(component pkgformat.Component) []string { return componentLines(*next, component) })
 	for _, text := range privacyLines(*next) {
 		line(out, "  %s", text)
 	}
@@ -165,21 +191,27 @@ func PrintChange(out *Lines, market string, change store.PackageChange) {
 }
 
 func printDelta[T any](out *Lines, delta store.Delta[T], text func(T) []string) {
-	each := func(label string, value T) {
-		for _, one := range text(value) {
+	printSides(out, delta, text, text)
+}
+
+// printSides is printDelta for what the two sides describe in their own way.
+func printSides[T any](out *Lines, delta store.Delta[T], before, after func(T) []string) {
+	each := func(label string, lines []string) {
+		for _, one := range lines {
 			line(out, "  %s: %s", label, one)
 		}
 	}
 	for _, value := range delta.Added {
-		each("added", value)
+		each("added", after(value))
 	}
 	for _, value := range delta.Removed {
-		each("removed", value)
+		each("removed", before(value))
 	}
 	for _, pair := range delta.Changed {
-		each("changed", pair.New)
-		if !slices.Equal(text(pair.Old), text(pair.New)) {
-			for _, one := range text(pair.Old) {
+		was, is := before(pair.Old), after(pair.New)
+		each("changed", is)
+		if !slices.Equal(was, is) {
+			for _, one := range was {
 				line(out, "    was: %s", one)
 			}
 		}

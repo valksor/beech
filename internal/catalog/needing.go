@@ -19,7 +19,7 @@ func Needing(home store.Store, settings config.Config, target string) ([]string,
 		return nil, err
 	}
 	var failed []error
-	packages, _, _ := installedPackages(home, sources, func(err error) { failed = append(failed, err) })
+	packages, _, _, _ := installedPackages(home, sources, func(err error) { failed = append(failed, err) })
 	if len(failed) > 0 {
 		return nil, errors.Join(failed...)
 	}
@@ -64,15 +64,18 @@ func newResolution(packages map[string]installed) resolution {
 // belong to no package, by marketplace.
 func installedPackages(
 	home store.Store, sources map[string]store.Source, problem func(error),
-) (packages map[string]installed, order []string, marketOnly map[string][]pkgformat.Component) {
+) (
+	packages map[string]installed, order []string, marketOnly map[string][]pkgformat.Component, waits map[string][]string,
+) {
 	packages, marketOnly = map[string]installed{}, map[string][]pkgformat.Component{}
+	waits = map[string][]string{}
 	for _, market := range slices.Sorted(maps.Keys(sources)) {
 		snapshot, err := home.Snapshot(market, sources[market])
 		if err != nil {
 			problem(err)
 			continue
 		}
-		marketOnly[market] = snapshot.Marketplace.Unsupported
+		marketOnly[market], waits[market] = snapshot.Marketplace.Unsupported, snapshot.Waits()
 		for _, pkg := range snapshot.Marketplace.Packages {
 			key := pkg.Name + "@" + market
 			packages[key] = installed{
@@ -82,7 +85,7 @@ func installedPackages(
 			order = append(order, key)
 		}
 	}
-	return packages, order, marketOnly
+	return packages, order, marketOnly, waits
 }
 
 // has reports whether what the reference names in its package is installed, or declared for its source.

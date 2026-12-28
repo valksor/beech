@@ -22,16 +22,16 @@ type NotRun struct {
 }
 
 // Runs reports whether Beech runs or reads anything of the component.
-func Runs(component pkgformat.Component, layout string) bool {
+func Runs(pkg pkgformat.Package, component pkgformat.Component) bool {
 	switch component.Kind {
 	case "program", pkgformat.KindOption:
 		return true
 	case pkgformat.KindServer:
-		_, err := servers.Read(component, layout)
+		_, err := servers.Read(component, pkg.Layout)
 		return err == nil
 	case "hook", "portable-hook":
-		single := pkgformat.Package{Layout: layout, Components: []pkgformat.Component{component}}
-		return slices.ContainsFunc(pkgformat.Handlers(single), func(h pkgformat.Handler) bool { return h.Unsupported == "" })
+		return slices.ContainsFunc(pkgformat.Handlers(pkg.Only(component)),
+			func(h pkgformat.Handler) bool { return h.Unsupported == "" })
 	}
 	return false
 }
@@ -54,7 +54,7 @@ func (v View) NotRun() []NotRun {
 	for _, key := range slices.Sorted(maps.Keys(v.packages)) {
 		entry := v.packages[key]
 		for _, component := range entry.pkg.Components {
-			if !Runs(component, entry.pkg.Layout) {
+			if !Runs(entry.pkg, component) {
 				add(entry.market, key, component)
 			}
 		}

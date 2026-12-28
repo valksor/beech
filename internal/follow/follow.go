@@ -72,8 +72,8 @@ func apply(
 	}
 	// Not the last valid copy: it can lack the newest rule.
 	settings, _, unread := config.Read(home.Dir())
-	reasons := append(Reasons(old, candidate.Snapshot, settings, unread),
-		choiceReasons(old, candidate.Snapshot, source.Chosen)...)
+	reasons := slices.Concat(Reasons(old, candidate.Snapshot, settings, unread),
+		choiceReasons(old, candidate.Snapshot, source.Chosen), supportReasons(old, candidate.Snapshot))
 	if len(reasons) > 0 {
 		return &store.Waiting{Commit: newCommit(old, candidate.Snapshot), Reasons: reasons}, nil
 	}

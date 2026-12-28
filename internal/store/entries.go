@@ -23,6 +23,8 @@ type remotes struct {
 	dir string
 	// known are the addresses that a check can contact. It is nil when a person runs the command.
 	known map[string]bool
+	// support is the level of the approval that a check keeps.
+	support int
 	// added means a new source.
 	added     bool
 	selection selection
@@ -36,6 +38,14 @@ type remotes struct {
 	// failed and submodules are of the last build, by package name.
 	failed     map[string]error
 	submodules map[string][]string
+}
+
+// level is that of the approval of what is read: a person approves all that this Beech can run.
+func (r *remotes) level() int {
+	if r.known != nil {
+		return r.support
+	}
+	return pkgformat.Support()
 }
 
 type repository struct{ address, ref, sha string }

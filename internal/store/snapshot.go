@@ -22,20 +22,44 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 4
+	snapshotFormat = 5
 )
 
 // Snapshot is the content of snapshot.json.
 type Snapshot struct {
 	Format int `json:"format"`
 	// Dir is where the snapshot is on disk.
-	Dir         string                `json:"-"`
-	ID          string                `json:"id"`
-	Source      string                `json:"source"`
-	Ref         string                `json:"ref,omitempty"`
-	Commits     []Commit              `json:"commits"`
-	Digest      string                `json:"digest"`
+	Dir     string   `json:"-"`
+	ID      string   `json:"id"`
+	Source  string   `json:"source"`
+	Ref     string   `json:"ref,omitempty"`
+	Commits []Commit `json:"commits"`
+	Digest  string   `json:"digest"`
+	// Support is pkgformat.Support of the Beech with which a person approved it. A check keeps that of the snapshot
+	// before, and a new parse does not change it.
+	Support     int                   `json:"support,omitzero"`
 	Marketplace pkgformat.Marketplace `json:"marketplace"`
+}
+
+// Waits is what a new approval of the same commit can turn on, because this Beech can use more than the one that a
+// person approved it with.
+func (s Snapshot) Waits() []string {
+	var result []string
+	for _, pkg := range s.Marketplace.Packages {
+		if pkg.NoCopy {
+			result = append(result, "the package "+pkg.Name)
+		}
+		for _, handler := range pkgformat.Handlers(pkg) {
+			if handler.Waits {
+				result = append(result, "the hook "+handler.Name+" of "+pkg.Name)
+			}
+		}
+	}
+	return result
+}
+
+func noCopy(market string) string {
+	return fmt.Sprintf("the snapshot has no copy of this package: run \"beech source update %s\"", market)
 }
 
 // Commit is one commit that the snapshot holds.
@@ -128,7 +152,9 @@ func build(
 		return result, fmt.Errorf("name the marketplace folder: %w", err)
 	}
 
-	result = Snapshot{Format: snapshotFormat, Source: commit.Source, Ref: ref, Commits: []Commit{commit}, Marketplace: market}
+	result = Snapshot{Format: snapshotFormat, Source: commit.Source, Ref: ref, Commits: []Commit{commit},
+		Support: others.level(), Marketplace: market}
+	market.Approve(result.Support)
 	for _, pkg := range market.Packages {
 		if pkg.Origin != nil && pkg.Origin.Commit != "" {
 			result.Commits = append(result.Commits, Commit{pkg.Origin.Address, pkg.Origin.Commit, pkg.Name})
@@ -155,6 +181,7 @@ type header struct {
 	Ref         string   `json:"ref"`
 	Commits     []Commit `json:"commits"`
 	Digest      string   `json:"digest"`
+	Support     int      `json:"support"`
 	Marketplace struct {
 		Unsupported []pkgformat.Component `json:"unsupported"`
 		Packages    []jsontext.Value      `json:"packages"`
@@ -163,10 +190,12 @@ type header struct {
 
 // storedPackage is what a new parse cannot know of a package of another repository.
 type storedPackage struct {
-	Name       string                `json:"name"`
-	Origin     *pkgformat.Origin     `json:"origin"`
-	NotChosen  bool                  `json:"not_chosen"`
-	Components []pkgformat.Component `json:"components"`
+	Name      string            `json:"name"`
+	Origin    *pkgformat.Origin `json:"origin"`
+	NotChosen bool              `json:"not_chosen"`
+	// Unavailable is why the repository gave nothing.
+	Unavailable string                `json:"unavailable"`
+	Components  []pkgformat.Component `json:"components"`
 }
 
 // reparse reads the stored tree with the parser of this Beech. It adds what only the commit knew.
@@ -175,7 +204,8 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 	for _, raw := range old.Marketplace.Packages {
 		var pkg storedPackage
 		// reason: a package of another form has nothing that this Beech can use
-		if json.Unmarshal(raw, &pkg) == nil && pkg.Origin != nil && (pkg.Origin.Commit != "" || pkg.NotChosen) {
+		if json.Unmarshal(raw, &pkg) == nil && pkg.Origin != nil &&
+			(pkg.Origin.Commit != "" || pkg.NotChosen || pkg.Unavailable != "") {
 			kept[pkg.Name] = pkg
 		}
 	}
@@ -189,15 +219,18 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 	}
 	for i := range market.Packages {
 		pkg := &market.Packages[i]
-		if kept[pkg.Name].NotChosen {
+		switch was, known := kept[pkg.Name]; {
+		case was.NotChosen:
 			skip(name, pkg)
-		} else if pkg.Unavailable == "" {
-			restore(dir, name, pkg, old.Commits[0].Commit, kept[pkg.Name])
+		case pkg.Unavailable == "":
+			restore(dir, name, pkg, old.Commits[0].Commit, was)
+		case !known && pkg.Origin != nil:
+			pkg.NoCopy = true
 		}
 	}
 	market.Unsupported = append(market.Unsupported, submodules(old.Marketplace.Unsupported)...)
 	return Snapshot{Format: snapshotFormat, ID: old.ID, Source: old.Source, Ref: old.Ref, Commits: old.Commits,
-		Digest: old.Digest, Marketplace: market}, nil
+		Digest: old.Digest, Support: old.Support, Marketplace: market}, nil
 }
 
 // restore gives a parsed package its version again, and turns it off when the snapshot has no copy of it.
@@ -211,7 +244,7 @@ func restore(dir, market string, pkg *pkgformat.Package, commit string, kept sto
 	}
 	if _, err := os.Stat(PackageDir(dir, market, pkg.Name, pkg.Version)); err != nil {
 		*pkg = pkgformat.Package{Name: pkg.Name, Version: pkg.Version, Description: pkg.Description,
-			Origin: pkg.Origin, Unavailable: "the snapshot has no copy of this package: add the source again"}
+			Origin: pkg.Origin, Unavailable: noCopy(market), NoCopy: true}
 	}
 }
 
@@ -226,9 +259,12 @@ func submodules(components []pkgformat.Component) []pkgformat.Component {
 func storedEntries(dir, market string, kept map[string]storedPackage) pkgformat.Fetch {
 	return func(name string, origin *pkgformat.Origin) (string, error) {
 		found, ok := kept[name]
+		if found.Unavailable != "" {
+			return "", errors.New(found.Unavailable)
+		}
 		versions, err := os.ReadDir(filepath.Join(dir, "cache", market, name))
 		if !ok || err != nil || len(versions) != 1 {
-			return "", errors.New("the snapshot has no copy of this package: run \"beech source update\"")
+			return "", errors.New(noCopy(market))
 		}
 		origin.Commit, origin.Fetched = found.Origin.Commit, found.Origin.Fetched
 		return PackageDir(dir, market, name, versions[0].Name()), nil

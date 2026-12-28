@@ -18,7 +18,7 @@ function row(source, { act, target }) {
   }, button);
   return h('article', { class: name === target ? 'entry target' : 'entry' },
     h('h3', {}, name, ' ', following && badge('followed'), source.paused && badge('paused', 'warn'),
-      source.waiting && badge('update waits', 'warn')),
+      (source.waiting || source.unapproved) && badge('update waits', 'warn')),
     facts([['Source', link(source.source)], ['Ref', source.ref],
       ['Commits', source.commits.map((commit) => commit.commit.slice(0, 12)).join(', ')],
       ['Packages', String(source.marketplace.packages.length)], ['Chosen', source.chosen],

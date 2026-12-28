@@ -89,6 +89,8 @@ type shownSource struct {
 	LastError string         `json:"last_error,omitempty"`
 	Waiting   *store.Waiting `json:"waiting,omitzero"`
 	Applied   []store.Change `json:"applied,omitzero"`
+	// Unapproved is what this Beech can use only after a new approval of the same commit.
+	Unapproved []string `json:"unapproved,omitempty"`
 	// Chosen are the packages of other repositories that a person chose.
 	Chosen []string `json:"chosen,omitzero"`
 }
@@ -99,7 +101,7 @@ func shownSourceOf(name string, source store.Source, snapshot store.Snapshot) sh
 	return shownSource{
 		Snapshot: snapshot, Previous: source.Previous, Follow: source.Follow, Paused: source.Paused,
 		LastCheck: source.LastCheck, LastError: source.LastError, Waiting: source.Waiting, Applied: source.Applied,
-		Chosen: source.Chosen,
+		Chosen: source.Chosen, Unapproved: snapshot.Waits(),
 	}
 }
 
@@ -130,7 +132,7 @@ func showSource(out io.Writer, home store.Store, name string, asJSON bool) error
 		line(out, "")
 		line(out, "Followed: a new commit is applied without your approval, except when it needs one.")
 	}
-	for _, note := range catalog.SourceNotes(name, source) {
+	for _, note := range catalog.SourceNotes(name, source, snapshot.Waits()) {
 		line(out, "%s", note)
 	}
 	return nil
@@ -182,6 +184,8 @@ func addSource(ctx context.Context, address, ref, given string, packages []strin
 type listed struct {
 	Marketplace string `json:"marketplace"`
 	store.Source
+	// Unapproved is that of shownSource.
+	Unapproved []string `json:"unapproved,omitempty"`
 }
 
 func listSources(out io.Writer, home store.Store, asJSON bool) error {
@@ -191,7 +195,9 @@ func listSources(out io.Writer, home store.Store, asJSON bool) error {
 	}
 	list := []listed{}
 	for name, source := range sources {
-		list = append(list, listed{name, source})
+		// reason: "source show" and "show" say why a snapshot cannot be read, and the list still has its source
+		snapshot, _ := home.Snapshot(name, source)
+		list = append(list, listed{name, source, snapshot.Waits()})
 	}
 	slices.SortFunc(list, func(a, b listed) int { return strings.Compare(a.Marketplace, b.Marketplace) })
 	if asJSON {
@@ -212,7 +218,7 @@ func listSources(out io.Writer, home store.Store, asJSON bool) error {
 			ref += "  followed"
 		}
 		line(out, "%s  %s  %s%s", source.Marketplace, source.Active, source.Address, ref)
-		for _, note := range catalog.SourceNotes(source.Marketplace, source.Source) {
+		for _, note := range catalog.SourceNotes(source.Marketplace, source.Source, source.Unapproved) {
 			line(out, "  %s", note)
 		}
 	}

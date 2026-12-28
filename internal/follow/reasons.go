@@ -125,6 +125,29 @@ func hookReasons(
 	}
 }
 
+// supportReasons looks for what only the new snapshot has, and what this Beech can use only after a new approval. What
+// waited before stays off, and stops no commit.
+func supportReasons(old, next store.Snapshot) []string {
+	var reasons []string
+	before := byName(old.Marketplace)
+	for _, pkg := range next.Marketplace.Packages {
+		if before[pkg.Name].NoCopy && pkg.Unavailable == "" {
+			reasons = append(reasons, fmt.Sprintf(
+				"this Beech can use %s, and the one with which you approved the source could not", pkg.Name))
+		}
+		waited := pkgformat.Handlers(before[pkg.Name])
+		for _, handler := range pkgformat.Handlers(pkg) {
+			if handler.Waits && !slices.ContainsFunc(waited, func(h pkgformat.Handler) bool {
+				return h.Name == handler.Name && h.Waits
+			}) {
+				reasons = append(reasons, fmt.Sprintf("%s has a new hook %s of a kind that Beech could not run when you "+
+					"approved the source", pkg.Name, handler.Name))
+			}
+		}
+	}
+	return reasons
+}
+
 func byName(market pkgformat.Marketplace) map[string]pkgformat.Package {
 	packages := map[string]pkgformat.Package{}
 	for _, pkg := range market.Packages {

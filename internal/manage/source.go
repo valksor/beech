@@ -146,7 +146,11 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 			if err := m.Home.Activate(ctx, candidate); err != nil {
 				return done, err
 			}
-			line(&done.Lines, "Updated the marketplace %s. To go back, run: beech source rollback %s", name, name)
+			if before.Active == candidate.Snapshot.ID {
+				line(&done.Lines, "Updated the marketplace %s. Its commit is the same.", name)
+			} else {
+				line(&done.Lines, "Updated the marketplace %s. To go back, run: beech source rollback %s", name, name)
+			}
 			m.cleanup(ctx, &done)
 			if err := RecordRuntimes(ctx, m.Home, found); err != nil {
 				return done, fmt.Errorf("the marketplace is updated, but its runtimes are not recorded: %w", err)

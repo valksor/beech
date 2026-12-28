@@ -11,8 +11,13 @@ import (
 )
 
 // SourceNotes says what a person should know about following a source. An agent cannot act on it.
-func SourceNotes(name string, source store.Source) []string {
+// waits is Snapshot.Waits of the active snapshot.
+func SourceNotes(name string, source store.Source, waits []string) []string {
 	var notes []string
+	if len(waits) > 0 {
+		notes = append(notes, fmt.Sprintf("this Beech can also use %s. You approved the marketplace %s before that. "+
+			"Run: beech source update %s", strings.Join(waits, ", "), name, name))
+	}
 	if source.Waiting != nil {
 		notes = append(notes, fmt.Sprintf("the marketplace %s waits for approval of commit %s, because: %s. "+
 			"Run: beech source update %s", name, source.Waiting.Commit, strings.Join(source.Waiting.Reasons, "; "), name))

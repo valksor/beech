@@ -104,9 +104,11 @@ func groupHooks(directory, source, event string, group jsontext.Value) []Hook {
 	}
 	// reason: a group that cannot be read becomes one unsupported handler below
 	_ = json.Unmarshal(group, &declared, loose...)
-	handlers := pkgformat.Handlers(pkgformat.Package{Components: []pkgformat.Component{
-		{Kind: "hook", Name: event, Declaration: group},
-	}})
+	// With "pinned", the approval lists each hook that can run. With "on", a person accepted each new one.
+	handlers := pkgformat.Handlers(pkgformat.Package{
+		Approval:   pkgformat.Approval{Support: pkgformat.Support()},
+		Components: []pkgformat.Component{{Kind: "hook", Name: event, Declaration: group}},
+	})
 	var result []Hook
 	for i, handler := range handlers {
 		raw := group
