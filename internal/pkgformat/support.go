@@ -12,8 +12,8 @@ import (
 // and "type <name>" of a hook, and what else decides if something runs. What is not here has level 0. Each addition
 // takes the next level, so that nobody gets something that they approved as "not supported". Only tests change it.
 //
-// Handlers looks at the hooks, and Approve at the servers of bundles and the options. Whatever else Beech learns to run needs a key and
-// a check of its own: a kind or a form of an MCP server, a shell of a hook, or a place where the parser did not find
+// Handlers looks at the hooks, and Approve at the servers of bundles, the options and the language servers. Whatever
+// else Beech learns to run needs a key and a check of its own: a kind or a form of an MCP server, a shell of a hook, or a place where the parser did not find
 // hooks before.
 var Since = map[string]int{
 	replacing:     1,
@@ -25,6 +25,7 @@ var Since = map[string]int{
 	itemHooks:          5,
 	bundles:            6,
 	multiple:           7,
+	languages:          8,
 }
 
 // replacing is the rule that hooks of the marketplace entry replace those of the package.
@@ -32,6 +33,9 @@ const replacing = "entry hooks replace"
 
 // multiple is a userConfig option with several values. What needs one was off before.
 const multiple = "several values of an option"
+
+// languages are the language servers.
+const languages = "language servers"
 
 // Support is the level of all that this Beech can run.
 func Support() int { return slices.Max(append(slices.Collect(maps.Values(Since)), 0)) }
@@ -55,6 +59,8 @@ func (m Marketplace) Approve(support int) {
 				component.Waits = support < Since[bundles] && strings.HasPrefix(component.File, BundlesFolder+"/")
 			case KindOption:
 				component.Waits = support < Since[multiple] && hasSeveral(component.Declaration)
+			case KindLanguage:
+				component.Waits = support < Since[languages]
 			}
 		}
 	}

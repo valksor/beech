@@ -50,7 +50,7 @@ func (s Snapshot) Waits() []string {
 		if pkg.NoCopy {
 			result = append(result, "can use the package "+pkg.Name)
 		}
-		result = append(result, waitingBundles(pkg)...)
+		result = append(result, waitingComponents(pkg)...)
 		for _, handler := range pkgformat.Handlers(pkg) {
 			switch what := handler.Name + " of " + pkg.Name; {
 			case handler.Waits && handler.Unsupported == "":

@@ -26,6 +26,9 @@ const (
 // KindServer is the kind of a component that declares an MCP server.
 const KindServer = "mcp-server"
 
+// KindLanguage is the kind of a component that declares a language server.
+const KindLanguage = "lsp-server"
+
 // The layouts of a package. Claude is empty, so that a stored snapshot does not change.
 const (
 	layoutClaude = ""

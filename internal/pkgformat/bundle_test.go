@@ -58,6 +58,16 @@ func TestBundleServer(t *testing.T) {
 	}
 }
 
+func TestLanguageServersNeedAnApproval(t *testing.T) {
+	market := Marketplace{Name: "m", Packages: []Package{{Components: []Component{{Kind: KindLanguage, Name: "soil"}}}}}
+	for support, waits := range map[int]bool{Since[languages] - 1: true, Since[languages]: false} {
+		market.Approve(support)
+		if got := market.Packages[0].Components[0].Waits; got != waits {
+			t.Errorf("support %d: %t", support, got)
+		}
+	}
+}
+
 func TestBundlesThatGiveNoServer(t *testing.T) {
 	config := `"server":{"type":"node","mcp_config":{"command":"node"}}`
 	for name, test := range map[string]struct{ manifest, want string }{

@@ -29,6 +29,9 @@ func Runs(pkg pkgformat.Package, component pkgformat.Component) bool {
 	case pkgformat.KindServer:
 		_, err := servers.Read(component, pkg.Layout)
 		return err == nil
+	case pkgformat.KindLanguage:
+		_, err := servers.ReadLanguage(component)
+		return err == nil
 	case "hook", "portable-hook":
 		return slices.ContainsFunc(pkgformat.Handlers(pkg.Only(component)),
 			func(h pkgformat.Handler) bool { return h.Unsupported == "" })

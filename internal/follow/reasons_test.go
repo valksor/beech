@@ -399,9 +399,10 @@ func TestNewContentOfABundle(t *testing.T) {
 	}
 }
 
-// The server of a bundle is new support, so a source that an older Beech approved waits.
-func TestBundleServerWithAnOlderApproval(t *testing.T) {
+// The server of a bundle and a language server are new support, so a source that an older Beech approved waits.
+func TestServersWithAnOlderApproval(t *testing.T) {
 	server := pkgformat.Component{Kind: pkgformat.KindServer, Name: "soil", File: pkgformat.BundlesFolder + "/x/manifest.json"}
+	language := pkgformat.Component{Kind: pkgformat.KindLanguage, Name: "loam", File: ".lsp.json"}
 	of := func(support int, components ...pkgformat.Component) store.Snapshot {
 		market := pkgformat.Marketplace{Name: "m", Packages: []pkgformat.Package{{Name: "a", Components: components}}}
 		market.Approve(support)
@@ -410,7 +411,13 @@ func TestBundleServerWithAnOlderApproval(t *testing.T) {
 	if got := supportReasons(of(1), of(1, server)); len(got) != 1 || !strings.Contains(got[0], "soil from a bundle") {
 		t.Errorf("%q", got)
 	}
-	if got := supportReasons(of(pkgformat.Support()), of(pkgformat.Support(), server)); len(got) != 0 {
+	if got := supportReasons(of(1), of(1, language)); len(got) != 1 || !strings.Contains(got[0], "the language server loam") {
+		t.Errorf("%q", got)
+	}
+	if got := supportReasons(of(1, language), of(1, language)); len(got) != 0 {
+		t.Errorf("waited before: %q", got)
+	}
+	if got := supportReasons(of(pkgformat.Support()), of(pkgformat.Support(), server, language)); len(got) != 0 {
 		t.Errorf("%q", got)
 	}
 }

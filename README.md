@@ -59,6 +59,7 @@ Each push to `master` becomes a release. [CONTRIBUTING.md](CONTRIBUTING.md) has 
 - [Credentials](docs/credentials.md)
 - [Sources and servers](docs/sources.md)
 - [Hooks](docs/hooks.md)
+- [Language servers](docs/language-servers.md)
 - [The sandbox](docs/sandbox.md)
 - [Clients](docs/clients.md)
 - [Connect a host](docs/hosts.md)

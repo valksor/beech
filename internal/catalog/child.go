@@ -88,6 +88,7 @@ func (v *View) limitTo(agent pkgformat.Item, key string) {
 			}
 		}
 	}
+	v.noLanguages = v.noLanguages || !grants(agent, "LSP")
 	unresolved := v.limitServers(agent, key)
 	v.limitClient(agent, unresolved)
 }

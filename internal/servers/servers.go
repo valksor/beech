@@ -199,16 +199,7 @@ func read(component pkgformat.Component, layout string) (Definition, error) {
 		return d, err
 	}
 
-	seen, options := map[string]bool{}, map[string]bool{}
-	d.substitute(func(name string) (string, bool) {
-		if key, ok := OptionName(name); ok {
-			options[key] = true
-		} else if !fromBeech(name) {
-			seen[name] = true
-		}
-		return "", false
-	})
-	d.Variables, d.Options = slices.Sorted(maps.Keys(seen)), slices.Sorted(maps.Keys(options))
+	d.Variables, d.Options = d.names(false), d.names(true)
 	// A shell would read a value as a part of the command.
 	if strings.Contains(d.HeadersHelper, "${user_config.") {
 		return d, errors.New("\"headersHelper\" cannot use ${user_config.*}: read CLAUDE_PLUGIN_OPTION_<KEY> in it")

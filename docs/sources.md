@@ -37,7 +37,7 @@ The commit and the ID of the snapshot, each package with its version, license an
 
 Beech scans staged sources with the bundled Ripwire before approval. A critical finding or a failed scan stops the change. The review shows warnings and reports parts of the snapshot that Ripwire skipped. Ripwire checks for known patterns such as prompt injection and exfiltration instructions.
 
-Beech uses skills, commands, agents, MCP servers, hooks of the types `command`, `http` and `mcp_tool`, programs in `bin/` and `userConfig` options. It does not run other kinds of hooks, PowerShell hooks, LSP servers, monitors, workflows, themes, output styles, channels, apps or submodules. `beech source show` lists what is there and not supported.
+Beech uses skills, commands, agents, MCP servers, hooks of the types `command`, `http` and `mcp_tool`, programs in `bin/`, [language servers](language-servers.md) and `userConfig` options. It does not run other kinds of hooks, PowerShell hooks, monitors, workflows, themes, output styles, channels, apps or submodules. `beech source show` lists what is there and not supported.
 
 Beech opens the MCP bundles (`.mcpb` and `.dxt`) that a package names, before you approve, so the approval covers their files. A bundle gives one MCP server. Its settings are options of the package, named `<server>__<setting>`. A bundle from an `https://` address counts by its SHA-256: other content at the same address needs a new approval, also with `follow`. If Beech cannot open a bundle, the rest of the package works, and `beech source show` gives the reason.
 

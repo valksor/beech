@@ -81,9 +81,10 @@ type View struct {
 	Programs []Program
 	// Write means that the role lets the caller run programs.
 	Write bool
-	// Child is set in a child session with an agent, and noPrograms when that agent does not allow them.
-	Child      *Child
-	noPrograms bool
+	// Child is set in a child session with an agent, and the other two when that agent does not allow programs or
+	// language servers.
+	Child                   *Child
+	noPrograms, noLanguages bool
 	// Direct is that of the caller, and Profile too.
 	Direct  bool
 	Profile string

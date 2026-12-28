@@ -34,7 +34,7 @@ type declared struct {
 }
 
 var componentKinds = map[string]string{
-	"hooks": "hook", "mcpServers": "mcp-server", "lspServers": "lsp-server", "userConfig": "user-config",
+	"hooks": "hook", "mcpServers": "mcp-server", "lspServers": KindLanguage, "userConfig": "user-config",
 	"channels": "channel", "outputStyles": "output-style", "workflows": "workflow", "themes": "theme",
 	"monitors": "monitor", "experimental": "experimental", "types": "module",
 }

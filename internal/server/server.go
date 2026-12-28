@@ -21,6 +21,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	profiles "github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/lsp"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/upstream"
@@ -78,6 +79,9 @@ type session struct {
 	// seen is what the listed tools and prompts were made from.
 	seen files
 	pool *upstream.Pool
+	// languages are the running language servers, and lspListed is the listed tool as text. lock is for it.
+	languages *lsp.Pool
+	lspListed string
 	// reading means that call_read is listed, and writers has the description of each write_<server> tool.
 	reading bool
 	writers map[string]string
@@ -138,6 +142,7 @@ func run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	// Standard error is the log of the client.
 	problem := func(err error) { fmt.Fprintln(os.Stderr, "beech:", err) }
 	s.pool = upstream.NewPool(upstream.Events{ListChanged: func() { s.look() }, Completed: s.completed, Problem: problem})
+	s.languages = lsp.NewPool(problem)
 	s.server = mcp.NewServer(&mcp.Implementation{Name: "beech", Version: buildinfo.Version}, &mcp.ServerOptions{
 		Instructions: describe(view),
 		// A server that starts with no prompts can get some later.
@@ -193,7 +198,7 @@ func run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	<-done
 	s.cancelHeld(func(*held) bool { return true })
 	s.dropAsks()
-	closing := s.pool.Close()
+	closing := errors.Join(s.pool.Close(), s.languages.Close())
 	checking.Wait()
 	recording.Wait()
 	return errors.Join(err, closing)
@@ -328,6 +333,7 @@ func (s *session) register(view catalog.View) {
 			s.server.RemoveTools("run")
 		}
 	}
+	s.registerLSP(view)
 	if description != s.description {
 		s.description = description
 		mcp.AddTool(s.server, &mcp.Tool{

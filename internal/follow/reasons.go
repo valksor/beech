@@ -136,7 +136,7 @@ func supportReasons(old, next store.Snapshot) []string {
 			reasons = append(reasons, fmt.Sprintf(
 				"this Beech can use %s, and the one with which you approved the source could not", pkg.Name))
 		}
-		reasons = append(reasons, newBundleServers(before[pkg.Name], pkg)...)
+		reasons = append(reasons, newServers(before[pkg.Name], pkg)...)
 		waited := pkgformat.Handlers(before[pkg.Name])
 		for _, handler := range pkgformat.Handlers(pkg) {
 			// The event has what the person and the agent write, so a person approves each address, variable and tool.
@@ -156,12 +156,16 @@ func supportReasons(old, next store.Snapshot) []string {
 	return reasons
 }
 
-// newBundleServers are the servers of bundles that only the new package has, and that need a new approval.
-func newBundleServers(was, pkg pkgformat.Package) (reasons []string) {
+// newServers are the servers that only the new package has, and that need a new approval.
+func newServers(was, pkg pkgformat.Package) (reasons []string) {
+	texts := map[string]string{
+		pkgformat.KindServer: "the MCP server %s from a bundle", pkgformat.KindLanguage: "the language server %s",
+	}
 	for _, component := range pkg.Components {
-		if component.Waits && component.Kind == pkgformat.KindServer && !slices.ContainsFunc(was.Components, component.SameDeclaration) {
-			reasons = append(reasons, fmt.Sprintf("%s has the MCP server %s from a bundle, which Beech could not run when "+
-				"you approved the source", pkg.Name, component.Name))
+		text, server := texts[component.Kind]
+		if server && component.Waits && !slices.ContainsFunc(was.Components, component.SameDeclaration) {
+			reasons = append(reasons, fmt.Sprintf("%s has "+text+", which Beech could not run when you approved "+
+				"the source", pkg.Name, component.Name))
 		}
 	}
 	return reasons

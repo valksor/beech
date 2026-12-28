@@ -270,7 +270,7 @@ Each item has:
 
 `beech show <directory> --json` has the same list in `catalog`, for a terminal.
 
-`not_run` lists the components of the packages of this session that Beech does not run, for example a language server. Your program can support them itself. Each has `marketplace`, `package`, `kind`, `name`, `file`, `digest` and `declaration`, which is the text of the package.
+`not_run` lists the components of the packages of this session that Beech does not run, for example a monitor. Your program can support them itself. Each has `marketplace`, `package`, `kind`, `name`, `file`, `digest` and `declaration`, which is the text of the package.
 
 ## `hook`
 

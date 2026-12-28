@@ -26,6 +26,7 @@ import (
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/codemode"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/lsp/lsptest"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/secrets"
 	"github.com/valksor/beech/internal/store"
@@ -36,6 +37,7 @@ import (
 const marker = "beech-test-garden"
 
 func TestMain(m *testing.M) {
+	lsptest.Main()
 	if len(os.Args) > 3 && os.Args[1] == marker {
 		serveGarden(os.Args[2], os.Args[3])
 		os.Exit(0)
