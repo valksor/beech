@@ -24,11 +24,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == clientMark {
 		said, err := client(os.Args[2], os.Args[3])
 		fmt.Println(said)
+		// Not os.Exit: with -cover, it adds a warning to the output that the tests compare.
 		if err != nil {
 			fmt.Println(err)
-			os.Exit(1)
+			syscall.Exit(1)
 		}
-		os.Exit(0)
+		syscall.Exit(0)
 	}
 	os.Exit(m.Run())
 }
