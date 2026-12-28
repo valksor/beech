@@ -2,6 +2,17 @@
 
 All releases of Beech, the newest first. The release workflow writes this file from the entries in the folder `changelog`. Do not change it by hand.
 
+## 0.1.1 - 2026-12-28
+
+### Fixes
+
+- [`167eaf2`](https://github.com/valksor/beech/commit/167eaf2db94ba751857ebdd1bc7917bbb4dad158) - An MCP server can ask you a question with a form. If the description of the form referred to itself, your answer ended Beech. Now only that call fails, and the server stays usable.
+
+### Chores
+
+- [`746550c`](https://github.com/valksor/beech/commit/746550c25667e92a80f686f5c1e84b422ad80935) - The guide says for how long the jobs of a stopped release can run again: 3 days, not 7.
+- [`167eaf2`](https://github.com/valksor/beech/commit/167eaf2db94ba751857ebdd1bc7917bbb4dad158) - Beech uses newer versions of its Go modules. The engine that runs the short programs of agents has fixes for endless loops and crashes.
+
 ## 0.1.0 - 2026-12-28
 
 ### Features
