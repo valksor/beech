@@ -213,8 +213,13 @@ func runLoad(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	arguments := catalog.JoinArguments(typed)
+	// Those of a prompt of a server are one JSON object, which gets no quotes.
+	if len(typed) == 1 && strings.HasPrefix(typed[0], "{") && strings.Contains(values[0], "__") {
+		arguments = typed[0]
+	}
 	return flags.once(ctx, caller, "load", map[string]any{
-		"name": values[0], "arguments": catalog.JoinArguments(typed), "file": *file, "kind": *kind,
+		"name": values[0], "arguments": arguments, "file": *file, "kind": *kind,
 	}, printContent)
 }
 

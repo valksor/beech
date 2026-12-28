@@ -36,7 +36,7 @@ var watchInterval = 2 * time.Second
 
 type searchInput struct {
 	Query string `json:"query,omitempty" jsonschema:"words that must all be in the name, package or description"`
-	Kind  string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool, server or program"`
+	Kind  string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool, server, program, resource or prompt"`
 	Limit int    `json:"limit,omitempty" jsonschema:"most matches to return: 20 by default, at most 100"`
 }
 
@@ -61,10 +61,10 @@ type searchOutput struct {
 }
 
 type loadInput struct {
-	Name      string `json:"name" jsonschema:"name as search returns it: <package>:<name>, <server>__<tool>, a server or a program"`
-	Arguments string `json:"arguments,omitempty" jsonschema:"arguments of the command or skill, as a person types them"`
+	Name      string `json:"name" jsonschema:"name as search returns it: <package>:<name>, <server>__<tool>, a server, a program, or <server>__ with the address of a resource or the name of a prompt"`
+	Arguments string `json:"arguments,omitempty" jsonschema:"arguments of the command or skill, as a person types them, or those of a prompt of a server as a JSON object"`
 	File      string `json:"file,omitempty" jsonschema:"one supporting file of the item, instead of its text"`
-	Kind      string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool, server or program, if two have the name"`
+	Kind      string `json:"kind,omitempty" jsonschema:"skill, command, agent, tool, server, program, resource or prompt, if two have the name"`
 }
 
 type session struct {
@@ -83,6 +83,8 @@ type session struct {
 	writers map[string]string
 	// directs are the tools of servers that are listed as tools of Beech, by their names. lock is for it.
 	directs map[string]directTool
+	// natives are the listed resources and prompts of servers. lock is for it.
+	natives map[string]native
 	// shown is for shownWrite: whether the client got a tool as a write in its last answer that had it.
 	shown      sync.Mutex
 	shownWrite map[string]bool
@@ -146,8 +148,8 @@ func run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	})
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name: "load",
-		Description: "Read a skill or command, the brief of an agent, a tool, a program, or a server with its tools, " +
-			"by a name from search. With file, read one supporting file of an item.",
+		Description: "Read a skill or command, the brief of an agent, a tool, a program, a server with its tools, or a " +
+			"resource or prompt of a server, by a name from search. With file, read one supporting file of an item.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		Meta:        alwaysLoad(),
 	}, s.load)
@@ -270,7 +272,7 @@ func alwaysLoad() mcp.Meta { return mcp.Meta{"anthropic/alwaysLoad": true} }
 type files struct {
 	location        scope.Location
 	config, sources string
-	// lists is when a tool list was saved, which changes what is listed only for a caller with direct tools.
+	// lists is when a list of a server was saved.
 	lists time.Time
 	// session is the file of the session of a host.
 	session string
@@ -301,11 +303,9 @@ func watched(caller catalog.Caller) files {
 		data, _ := os.ReadFile(caller.SessionFile)
 		result.session = string(data)
 	}
-	if caller.Direct {
-		// reason: without the folder no list is saved
-		if info, err := os.Stat(upstream.ListFolder(home.Dir())); err == nil {
-			result.lists = info.ModTime()
-		}
+	// reason: without the folder no list is saved
+	if info, err := os.Stat(upstream.ListFolder(home.Dir())); err == nil {
+		result.lists = info.ModTime()
 	}
 	return result
 }
@@ -337,6 +337,7 @@ func (s *session) register(view catalog.View) {
 			Meta:        alwaysLoad(),
 		}, s.search)
 	}
+	s.registerNatives(view)
 	next := prompts(view, s.caller.Profile)
 	gone := slices.DeleteFunc(slices.Collect(maps.Keys(s.prompts)), func(name string) bool {
 		_, ok := next[name]
@@ -383,7 +384,7 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 ) {
 	view := s.look()
 	out := searchOutput{Matches: []match{}, Problems: view.Problems}
-	if err := checkKind(in.Kind, kindTool, kindServer, kindProgram); err != nil {
+	if err := checkKind(in.Kind, otherKinds...); err != nil {
 		return nil, out, withProblems(err, view)
 	}
 	words := strings.Fields(strings.ToLower(in.Query))
@@ -408,14 +409,14 @@ func (s *session) search(_ context.Context, _ *mcp.CallToolRequest, in searchInp
 			others = append(others, found)
 		}
 	}
-	// The tools come after the items, the servers after the tools, and the programs after the servers.
+	// The order is: items, tools, servers, resources and prompts, programs.
 	more := searchServers(view, in.Kind, contains)
 	out.Problems = append(out.Problems, more.problems...)
 	var programs []match
 	if in.Kind == "" || in.Kind == kindProgram {
 		programs = programMatches(view, contains)
 	}
-	all := slices.Concat(byName, others, more.tools, more.servers, programs)
+	all := slices.Concat(byName, others, more.tools, more.servers, more.contents, programs)
 	limit := in.Limit
 	if limit <= 0 {
 		limit = defaultLimit
@@ -432,9 +433,15 @@ func (s *session) load(ctx context.Context, request *mcp.CallToolRequest, in loa
 		return refused, nil, nil
 	}
 	view := s.look()
+	if want, ok, err := wanted(view, in); ok {
+		if err != nil {
+			return answered(view, nil, err), nil, nil
+		}
+		return s.loadContent(ctx, view, request, want), nil, nil
+	}
 	text, item, err := s.read(ctx, view, modesOf(request), in)
-	// The read can have saved the list of a server, and its tools are listed before the answer.
-	if view.Direct {
+	// The read can have saved the lists of a server, and what they have is listed before the answer.
+	if item == nil {
 		s.look()
 	}
 	return s.loaded(ctx, view, request, in, text, item, err), nil, nil
@@ -445,7 +452,7 @@ func (s *session) load(ctx context.Context, request *mcp.CallToolRequest, in loa
 func (s *session) read(ctx context.Context, view catalog.View, modes upstream.Modes, in loadInput) (
 	text string, item *catalog.Item, err error,
 ) {
-	if err := checkKind(in.Kind, kindTool, kindServer, kindProgram); err != nil {
+	if err := checkKind(in.Kind, otherKinds...); err != nil {
 		return "", nil, err
 	}
 	switch in.Kind {
@@ -491,6 +498,9 @@ func (s *session) readOther(
 	}
 	return "", notFound
 }
+
+// otherKinds are what search and load know besides the items.
+var otherKinds = []string{kindTool, kindServer, kindProgram, kindResource, kindPrompt}
 
 // checkKind accepts the kinds of items, and the further ones that are given.
 func checkKind(kind string, more ...string) error {

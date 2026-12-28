@@ -665,7 +665,7 @@ func TestLoadToolsAndServers(t *testing.T) {
 		}
 	}
 	if got := c.load(map[string]any{"name": "beds", "kind": "plugin"}); !got.IsError ||
-		!strings.Contains(said(got), "use skill, command, agent, tool, server or program") {
+		!strings.Contains(said(got), "use skill, command, agent, tool, server, program, resource or prompt") {
 		t.Errorf("kind: %s", said(got))
 	}
 

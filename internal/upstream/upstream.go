@@ -67,6 +67,8 @@ type Session struct {
 
 	lock  sync.Mutex
 	tools []*mcp.Tool
+	// content is what this connection listed besides the tools, or nil.
+	content *Content
 	// calls are those that run, the oldest first, and asking counts the questions without an answer.
 	calls           []*Call
 	asking, started int
@@ -144,6 +146,8 @@ func dial(ctx context.Context, view catalog.View, server catalog.Server, with li
 	}
 	if err := saveList(s.home, server, s.tools); err != nil {
 		s.Warnings = append(s.Warnings, "the tool list is not saved: "+err.Error())
+	} else if err := s.noteContent(); err != nil { // beside the list, so a folder that fails is named once
+		s.Warnings = append(s.Warnings, "the resources and prompts are not noted: "+err.Error())
 	}
 	ready = true
 	close(s.opened)
@@ -356,14 +360,26 @@ func (s *Session) reread() {
 	}
 }
 
-// noCache takes the time to live from each tool list, so that the SDK never answers a list from its cache.
+// noCache takes the time to live from each list and resource, so that the SDK never answers from its cache.
 func noCache(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
 		result, err := next(ctx, method, request)
-		if list, ok := result.(*mcp.ListToolsResult); ok && list != nil {
-			list.TTLMs = 0
+		if err != nil {
+			return result, err
 		}
-		return result, err
+		switch found := result.(type) {
+		case *mcp.ListToolsResult:
+			found.TTLMs = 0
+		case *mcp.ListResourcesResult:
+			found.TTLMs = 0
+		case *mcp.ListResourceTemplatesResult:
+			found.TTLMs = 0
+		case *mcp.ListPromptsResult:
+			found.TTLMs = 0
+		case *mcp.ReadResourceResult:
+			found.TTLMs = 0
+		}
+		return result, nil
 	}
 }
 
@@ -381,7 +397,7 @@ func (s *Session) list(ctx context.Context) ([]*mcp.Tool, error) {
 			tools = append(tools, tool)
 		}
 	}
-	tools, err := s.redactTools(tools)
+	tools, err := redactIn(s, tools)
 	if err != nil {
 		return nil, err
 	}

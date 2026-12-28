@@ -114,6 +114,14 @@ func CheckServer(
 	}
 	tools := session.Tools()
 	line(out, "tools: %d", len(tools))
+	if session.HasContent() {
+		line(out, "It also has resources or prompts.")
+		// They are approved together, as the tools that mark themselves are.
+		tools = append(slices.Clone(tools), &mcp.Tool{
+			Name: upstream.ContentMark, Description: "what a role that may not write can then read",
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		})
+	}
 	counted, waiting, _ := upstream.Marks(tools, approved)
 	for _, tool := range tools {
 		mark := ""

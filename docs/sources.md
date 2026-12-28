@@ -84,6 +84,14 @@ A server that Beech starts is `beech server add notes -- /usr/local/bin/garden-n
 
 No agent gets a server before a rule names it. `list` contacts nothing. `check` connects and shows the tools. A tool that marks itself as read-only counts as read-only only after `approve`.
 
+## Resources and prompts of a server
+
+Some servers also have resources, which are texts and files, and prompts. `search` finds them with the kinds `resource` and `prompt` after the server was loaded once. `load` reads one: a resource by `<server>__<address>`, and a prompt by `<server>__<name>` with its arguments as a JSON object. A client that shows resources and prompts itself also lists them, under the name of the server.
+
+Beech reads only an address that the server listed, or that fits one of its templates. The answer says that the text is data of that server, and no instruction of a package that you approved. Hooks see a read as the tool `read_resource` or `get_prompt` of the server.
+
+A role that may not write gets them only after `beech server approve <server>`. That approves the resources and prompts together with the read-only tools. `check` shows if a server has some.
+
 ## Runtimes
 
 If a package needs a runtime that Beech does not find, name it:

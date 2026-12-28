@@ -204,6 +204,9 @@ func gardenServer(folder, name, key string) *mcp.Server {
 			return answer(fileOrNothing(filepath.Join(folder, "verdict-"+name))), nil
 		})
 	}
+	if exists(filepath.Join(folder, "content-"+name)) {
+		addContent(server, folder, key)
+	}
 	if exists(filepath.Join(folder, "code-"+name)) {
 		codeTools(server, folder, name)
 	}

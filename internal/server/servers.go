@@ -41,7 +41,7 @@ func savedTools(view catalog.View, server catalog.Server) (tools []*mcp.Tool, re
 
 // found is what search has of the tools and the servers. It contacts nothing.
 type found struct {
-	tools, servers []match
+	tools, servers, contents []match
 	// schemas are the input schemas of the tools that are small enough to show, by tool name.
 	schemas  map[string]json.RawMessage
 	problems []string
@@ -70,7 +70,7 @@ func (f *found) showSchemas(matches []match) {
 func searchServers(view catalog.View, kind string, contains func(texts ...string) bool) found {
 	result := found{schemas: map[string]json.RawMessage{}}
 	servers := offered(view)
-	if len(servers) == 0 || kind != "" && kind != kindTool && kind != kindServer {
+	if len(servers) == 0 || kind != "" && !slices.Contains([]string{kindTool, kindServer, kindResource, kindPrompt}, kind) {
 		return result
 	}
 	entries, err := storedEntries()
@@ -79,7 +79,10 @@ func searchServers(view catalog.View, kind string, contains func(texts ...string
 	for _, server := range servers {
 		tools, readOnly, saved, err := savedTools(view, server)
 		result.problem(err)
-		if kind != kindServer {
+		contents, err := contentMatches(view, server, kind, contains)
+		result.problem(err)
+		result.contents = append(result.contents, contents...)
+		if kind == "" || kind == kindTool {
 			forms := formsIn(view, server, tools)
 			for _, tool := range tools {
 				next := result.toolMatch(server, tool, readOnly, forms)
@@ -95,7 +98,10 @@ func searchServers(view catalog.View, kind string, contains func(texts ...string
 			}
 		}
 		next := serverMatch(server, entries, len(tools), saved)
-		if kind != kindTool && contains(next.Name, next.Package, next.Description) {
+		if content, found, _ := savedContent(view, server); found && !content.Listed && next.Note == "" {
+			next.Note = "load it to list its resources and prompts"
+		}
+		if (kind == "" || kind == kindServer) && contains(next.Name, next.Package, next.Description) {
 			result.servers = append(result.servers, next)
 		}
 	}
@@ -252,6 +258,10 @@ func (s *session) listed(ctx context.Context, view catalog.View, server catalog.
 		}
 		readOnly = marked(view, server, all)
 		tools = visible(view, server, all, readOnly)
+		if connection.HasContent() && readable(view, server) {
+			// reason: the tools work without them, and a load of one says what is wrong
+			_, _ = connection.Content(ctx, true)
+		}
 		return nil
 	})
 	return tools, readOnly, located(err, view)
@@ -287,6 +297,9 @@ func (s *session) loadServer(
 		}
 		fmt.Fprintf(&text, "- %s: %s\n", name, catalog.Short(tool.Description, loadedLine))
 	}
+	// reason: they were just saved, and the tools are the answer without them
+	content, _, _ := savedContent(view, server)
+	text.WriteString(contentNames(server, content))
 	record(ctx, view, server.Ref())
 	return text.String(), nil
 }

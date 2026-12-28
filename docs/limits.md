@@ -40,7 +40,8 @@ What Beech does not do, or does not protect against.
 
 - A server or program of a package does not get the session ID of the client. Only a session of a host gives one.
 - Each session of a client starts its own servers.
-- Beech passes the tools of the servers on, not their resources or prompts.
+- Beech reads the resources and prompts of a server when it is loaded, and not when they change. It has no subscriptions, and it counts the first 1000 of each kind.
+- A client lists the resources and prompts of a server itself, but not its resource templates.
 
 ## Files
 

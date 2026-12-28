@@ -56,6 +56,14 @@ func serveOwn(folder, name string, args []string) error {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: name + " ran " + tool}}}, nil
 		})
 	}
+	if slices.Contains(args, "content") {
+		server.AddPrompt(&mcp.Prompt{Name: "plan", Arguments: []*mcp.PromptArgument{{Name: "bed"}}},
+			func(_ context.Context, request *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+				return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
+					{Role: "user", Content: &mcp.TextContent{Text: "plan for " + request.Params.Arguments["bed"]}},
+				}}, nil
+			})
+	}
 	if slices.Contains(args, "asks") {
 		addAsking(server, folder)
 	}

@@ -15,7 +15,7 @@ beech call <tool> --input '{"bed": "north"}'
 | Command | What it does |
 |---|---|
 | `beech search [<words>] [--kind <kind>] [--limit <n>]` | what the agent gets here, with the command that uses each match |
-| `beech load <name> [--file <file>] [--kind <kind>] [-- <argument>...]` | the text of a skill, a command, an agent, a tool or a server |
+| `beech load <name> [--file <file>] [--kind <kind>] [-- <argument>...]` | the text of a skill, a command, an agent, a tool, a server, or a resource or prompt of a server |
 | `beech call <tool> [--input <json>\|-]` | runs a read-only tool, or a program that you declared with `beech program add` |
 | `beech write <tool> [--input <json>\|-]` | runs any other tool, if the role may write |
 
