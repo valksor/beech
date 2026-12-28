@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -38,6 +39,9 @@ func KnownEvent(event string) bool {
 // CanStop reports whether a hook of the event can stop something, so that it can be required.
 func CanStop(event string) bool { return hookEvents[event] }
 
+// typeHTTP is the type of a hook that sends its event to an address.
+const typeHTTP = "http"
+
 // Handler is one entry of an inner "hooks" list of a package, or one portable hook.
 type Handler struct {
 	Event, Matcher string
@@ -49,6 +53,10 @@ type Handler struct {
 	Command    string
 	// Args is nil when the command is a command of a shell.
 	Args []string
+	// URL is where a hook of the type "http" sends its event, with Headers. Only Variables can have a value there.
+	URL       string
+	Headers   map[string]string
+	Variables []string
 	// Shell is that of the declaration, such as "powershell".
 	Shell string
 	// Digest is that of the declaration.
@@ -133,6 +141,8 @@ func handler(result Handler, raw jsontext.Value) Handler {
 	switch {
 	case !KnownEvent(result.Event):
 		result.Unsupported = fmt.Sprintf("the event %q is not known", result.Event)
+	case value.Type == typeHTTP && !result.Codex:
+		return result.request(raw)
 	case value.Type != "command":
 		result.Unsupported = fmt.Sprintf("the type %q is not supported", value.Type)
 	case value.Shell == "powershell":
@@ -144,6 +154,45 @@ func handler(result Handler, raw jsontext.Value) Handler {
 		result.Unsupported = `"${user_config.*}" in a command of a shell is not supported: use "args"`
 	}
 	return result.named(raw, words)
+}
+
+// request reads a hook that sends its event to an address.
+func (h Handler) request(raw jsontext.Value) Handler {
+	var value struct {
+		URL       string            `json:"url"`
+		Headers   map[string]string `json:"headers"`
+		Variables []string          `json:"allowedEnvVars"`
+	}
+	if json.Unmarshal(raw, &value) != nil {
+		h.Unsupported = "its declaration cannot be read"
+		return h.named(raw, nil)
+	}
+	h.URL, h.Headers, h.Variables = value.URL, value.Headers, value.Variables
+	address, err := url.Parse(value.URL)
+	if err != nil || address.Hostname() == "" || address.Scheme != "https" && address.Scheme != "http" {
+		h.Unsupported = "its address is not one of HTTP"
+		return h.named(raw, nil)
+	}
+	switch {
+	case h.Event == "SessionStart" || h.Event == "Setup":
+		h.Unsupported = "Claude Code runs no hook of this type at " + h.Event
+	case h.Async:
+		h.Unsupported = "only a hook with a command can be async"
+	}
+	h.File = address.Hostname()
+	return h.named(raw, nil)
+}
+
+// Sends says where the hook sends its event, and with which variables. It is empty for a hook with a command.
+func (h Handler) Sends() string {
+	if h.URL == "" {
+		return ""
+	}
+	text := "POST " + h.URL
+	if len(h.Variables) > 0 {
+		text += " with the values of " + strings.Join(slices.Sorted(slices.Values(h.Variables)), ", ")
+	}
+	return text
 }
 
 func portableHandler(component Component) Handler {

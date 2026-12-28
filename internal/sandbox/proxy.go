@@ -70,11 +70,45 @@ type proxy struct {
 	running sync.WaitGroup
 }
 
-func startProxy(origins []config.Origin, system string, notify func(string)) (_ *proxy, err error) {
-	p := &proxy{allowed: map[string]bool{}, notify: notify, tunnels: map[net.Conn]bool{}, port: relayPort}
+// exits is a proxy that no program can reach. It only knows its origins.
+func exits(origins []config.Origin) *proxy {
+	p := &proxy{allowed: map[string]bool{}}
 	for _, origin := range origins {
 		p.allowed[net.JoinHostPort(origin.Host, strconv.Itoa(origin.Port))] = true
 	}
+	return p
+}
+
+// Dialer connects Beech itself for a package, only to what the network of its grant has. refused are the hosts that it
+// did not connect to.
+func Dialer(network config.Network) (
+	dial func(ctx context.Context, network, address string) (net.Conn, error), refused func() []string, err error,
+) {
+	if network.All {
+		return dialAddress, func() []string { return nil }, nil
+	}
+	origins, err := parseOrigins(network)
+	if err != nil {
+		return nil, nil, err
+	}
+	p := exits(origins)
+	return func(ctx context.Context, _, address string) (net.Conn, error) { return p.connect(ctx, address) }, p.hosts, nil
+}
+
+func parseOrigins(network config.Network) ([]config.Origin, error) {
+	origins := make([]config.Origin, len(network.Origins))
+	for i, text := range network.Origins {
+		var err error
+		if origins[i], err = config.ParseOrigin(text); err != nil {
+			return nil, err
+		}
+	}
+	return origins, nil
+}
+
+func startProxy(origins []config.Origin, system string, notify func(string)) (_ *proxy, err error) {
+	p := exits(origins)
+	p.notify, p.tunnels, p.port = notify, map[net.Conn]bool{}, relayPort
 	password := rand.Text()
 	p.credentials = "Basic " + base64.StdEncoding.EncodeToString([]byte("beech:"+password))
 

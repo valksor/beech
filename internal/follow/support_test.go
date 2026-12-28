@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/store"
 )
 
 // A check applies a commit without what waits for an approval, and never one that adds more of it.
@@ -60,5 +61,33 @@ func TestPackageThatAnOlderBeechRefused(t *testing.T) {
 	old.Marketplace.Packages[0].Unavailable, old.Marketplace.Packages[0].NoCopy = "no copy", true
 	if got := supportReasons(old, next); len(got) != 1 || !strings.Contains(got[0], "this Beech can use tools") {
 		t.Errorf("%q", got)
+	}
+}
+
+// The event goes to the address, so a check never applies another one or one more variable.
+func TestNewAddressOfAHook(t *testing.T) {
+	with := func(members string) store.Snapshot {
+		result := parsed(t, files{"tools/hooks/hooks.json": `{"hooks":{"Stop":[{"hooks":[{"type":"http",` + members + `}]}]}}`})
+		result.Marketplace.Approve(pkgformat.Support())
+		return result
+	}
+	const address = `"url":"https://almanac.example.invalid/v1"`
+	old := with(address)
+	for name, test := range map[string]struct {
+		next  string
+		waits bool
+	}{
+		"the same":            {address, false},
+		"another time":        {address + `,"timeout":5`, false},
+		"another path":        {`"url":"https://almanac.example.invalid/v2"`, true},
+		"one more variable":   {address + `,"allowedEnvVars":["SEED_KEY"]`, true},
+		"one that never runs": {`"url":"ftp://almanac.example.invalid/v1"`, false},
+	} {
+		if got := supportReasons(old, with(test.next)); (len(got) == 1) != test.waits {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := supportReasons(parsed(t, nil), old); len(got) != 1 || !strings.Contains(got[0], "almanac.example.invalid") {
+		t.Errorf("a new hook: %q", got)
 	}
 }

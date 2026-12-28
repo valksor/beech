@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/launch"
 	"github.com/valksor/beech/internal/pkgformat"
 )
@@ -137,11 +138,7 @@ func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string,
 		command, err := launch.PrepareProjectHook(r.project, r.request.Env, h.Command, h.Args)
 		return command, r.directory, startError(err)
 	}
-	pkg := h.view.ProgramPackage(h.Package)
-	// The sandbox of each directory of the event counts, so that neither can be used to get around it.
-	for _, view := range r.views {
-		pkg = view.Confine(pkg)
-	}
+	pkg := r.confined(h)
 	command, err := launch.PrepareHook(ctx, r.project, r.request.Env, launch.Hook{
 		Package: pkg, Command: h.Command, Args: h.Args, Portable: h.Portable,
 		EnvFile: slices.Contains([]string{"SessionStart", "CwdChanged", "Setup"}, h.Event),
@@ -155,12 +152,52 @@ func (r *runner) prepare(ctx context.Context, h *found) (launch.Command, string,
 	return command, r.directory, nil
 }
 
+// confined is the package of the hook. The sandbox of each directory of the event counts, so that neither can be used
+// to get around it.
+func (r *runner) confined(h *found) catalog.Package {
+	pkg := h.view.ProgramPackage(h.Package)
+	for _, view := range r.views {
+		pkg = view.Confine(pkg)
+	}
+	return pkg
+}
+
 // startError says why a hook cannot be prepared, without the name of the program that is not there.
 func startError(err error) error {
 	if errors.Is(err, launch.ErrNotOnPath) {
 		return errors.New("its program is not on PATH")
 	}
 	return err
+}
+
+// programs looks for those that a rule requires for the hook.
+func (r *runner) programs(h *found, env []string) error {
+	path := value(env, "PATH")
+	for _, need := range h.needs {
+		for _, program := range need.Programs {
+			found, err := launch.Find(program, path)
+			if err != nil {
+				return fmt.Errorf("the program %q is not on its PATH", program)
+			}
+			if err := tooOld(r.project.Home, program, found); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ended says which limit stopped a run, or nothing.
+func (r *runner) ended(ctx context.Context, limit time.Duration) error {
+	switch {
+	case errors.Is(r.ending.Err(), context.DeadlineExceeded):
+		return errors.New("the time limit of all hooks was reached")
+	case r.ending.Err() != nil:
+		return errors.New("it was stopped together with Beech")
+	case ctx.Err() != nil:
+		return slowError(limit.Seconds())
+	}
+	return nil
 }
 
 // start runs the command of the hook and reads what it printed. stderr is the end of its standard error.
@@ -170,21 +207,16 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 	if err != nil {
 		return answer{}, "", err
 	}
+	if h.URL != "" {
+		result, err = r.send(j, input)
+		return result, "", err
+	}
 	command, directory, err := r.prepare(r.ending, h)
 	if err != nil {
 		return answer{}, "", err
 	}
-	path := value(command.Env, "PATH")
-	for _, need := range h.needs {
-		for _, program := range need.Programs {
-			found, err := launch.Find(program, path)
-			if err != nil {
-				return answer{}, "", fmt.Errorf("the program %q is not on its PATH", program)
-			}
-			if err := tooOld(r.project.Home, program, found); err != nil {
-				return answer{}, "", err
-			}
-		}
+	if err := r.programs(h, command.Env); err != nil {
+		return answer{}, "", err
 	}
 	limit := timeout(name, h.Timeout)
 	ctx, cancel := context.WithTimeout(r.ending, limit)
@@ -195,12 +227,8 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 	defer func() { result.refused = ran.Refused }()
 	switch {
 	case ran.ExitCode >= 0:
-	case errors.Is(r.ending.Err(), context.DeadlineExceeded):
-		return answer{}, stderr, errors.New("the time limit of all hooks was reached")
-	case r.ending.Err() != nil:
-		return answer{}, stderr, errors.New("it was stopped together with Beech")
-	case ctx.Err() != nil:
-		return answer{}, stderr, slowError(limit.Seconds())
+	case r.ended(ctx, limit) != nil:
+		return answer{}, stderr, r.ended(ctx, limit)
 	case errors.Is(err, launch.ErrSandbox):
 		return answer{}, "", err
 	case errors.Is(err, launch.ErrNotStarted):

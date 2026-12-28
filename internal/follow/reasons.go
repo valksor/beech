@@ -137,6 +137,12 @@ func supportReasons(old, next store.Snapshot) []string {
 		}
 		waited := pkgformat.Handlers(before[pkg.Name])
 		for _, handler := range pkgformat.Handlers(pkg) {
+			// The event has what the person and the agent write, so a person approves each address and each variable.
+			if handler.URL != "" && handler.Unsupported == "" &&
+				!slices.ContainsFunc(waited, func(h pkgformat.Handler) bool { return h.Sends() == handler.Sends() }) {
+				reasons = append(reasons, fmt.Sprintf("%s has the hook %s with a new address or variable: %s", pkg.Name,
+					handler.Name, handler.Sends()))
+			}
 			if handler.Waits && handler.Unsupported != "" && !slices.ContainsFunc(waited, func(h pkgformat.Handler) bool {
 				return h.Name == handler.Name && h.Waits
 			}) {

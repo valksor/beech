@@ -98,11 +98,9 @@ func Wrap(command Command, limits Limits) (_ *Started, err error) {
 	if err := closeInherited(); err != nil {
 		return nil, err
 	}
-	origins := make([]config.Origin, len(limits.Grant.Network.Origins))
-	for i, text := range limits.Grant.Network.Origins {
-		if origins[i], err = config.ParseOrigin(text); err != nil {
-			return nil, err
-		}
+	origins, err := parseOrigins(limits.Grant.Network)
+	if err != nil {
+		return nil, err
 	}
 	private, err := makePrivate(limits)
 	if err != nil {

@@ -200,6 +200,9 @@ func handlerText(handler pkgformat.Handler) string {
 	if len(handler.Args) > 0 {
 		command = catalog.ShellLine(append([]string{handler.Command}, handler.Args...))
 	}
+	if handler.URL != "" {
+		command = handler.Sends()
+	}
 	if command != "" {
 		text += ": " + command
 	}

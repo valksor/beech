@@ -190,3 +190,29 @@ func TestRefusedHostsAreSafeAndBounded(t *testing.T) {
 		t.Errorf("%d %d", len(p.hosts()), len(heard))
 	}
 }
+
+// Beech itself connects for a confined hook with the checks of the proxy.
+func TestDialer(t *testing.T) {
+	names(t, site(t, ""))
+	dial, refused, err := Dialer(config.Network{Origins: []string{"http://far.test", "http://shed.test", "http://garden.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for address, want := range map[string]bool{
+		"far.test:80": true, "far.test:443": false, "shed.test:80": false, "garden.test:80": false, "other.test:80": false,
+	} {
+		connection, err := dial(t.Context(), "tcp", address)
+		if (err == nil) != want {
+			t.Errorf("%s: %v", address, err)
+		}
+		if connection != nil {
+			_ = connection.Close() // reason: the test only needs the connection
+		}
+	}
+	if got := refused(); len(got) != 4 {
+		t.Errorf("%v", got)
+	}
+	if _, _, err := Dialer(config.Network{Origins: []string{"nonsense"}}); err == nil {
+		t.Error("an origin that cannot be read")
+	}
+}

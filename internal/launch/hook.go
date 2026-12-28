@@ -30,16 +30,10 @@ type Hook struct {
 // PrepareHook builds the start of a hook. The rules have decided that it runs, so no role is checked. view is that of
 // the project directory, and client the environment of the client.
 func PrepareHook(ctx context.Context, view catalog.View, client []string, hook Hook) (Command, error) {
-	values, options, err := packageValues(ctx, view.Home, hook.Package)
+	result, paths, identity, options, err := forHook(ctx, view, client, hook.Package)
 	if err != nil {
 		return Command{}, err
 	}
-	trusted := trustedPath(client, view.Directory, view.MainDirectory)
-	result, paths, identity, err := environment(view, hook.Package, trusted)
-	if err != nil {
-		return Command{}, err
-	}
-	result.Env, result.Snapshots = withSession(withValues(result.Env, values), hook.Package), hook.Package.Snapshots
 	if hook.EnvFile {
 		if i := slices.IndexFunc(client, func(e string) bool { return strings.HasPrefix(e, envFile+"=") }); i >= 0 {
 			result.Env = append(result.Env, client[i])
@@ -56,6 +50,22 @@ func PrepareHook(ctx context.Context, view catalog.View, client []string, hook H
 	}
 	result.makeFolders(paths, identity)
 	return result, nil
+}
+
+// forHook is what each hook of the package gets, without what it starts.
+func forHook(
+	ctx context.Context, view catalog.View, client []string, pkg catalog.Package,
+) (_ Command, _ Paths, identity []byte, options map[string]string, err error) {
+	values, options, err := packageValues(ctx, view.Home, pkg)
+	if err != nil {
+		return Command{}, Paths{}, nil, nil, err
+	}
+	result, paths, identity, err := environment(view, pkg, trustedPath(client, view.Directory, view.MainDirectory))
+	if err != nil {
+		return Command{}, Paths{}, nil, nil, err
+	}
+	result.Env, result.Snapshots = withSession(withValues(result.Env, values), pkg), pkg.Snapshots
+	return result, paths, identity, options, nil
 }
 
 // direct starts the command of a hook with "args" without a shell, so Beech fills in the folders and options itself.

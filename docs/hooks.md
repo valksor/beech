@@ -34,6 +34,16 @@ A hook that fails, is missing or is too slow does not stop the call. You get a m
 
 A hook has 600 seconds, or 30 at `UserPromptSubmit`, `PreModelSwitch`, `PostModelSwitch` and `Interrupt` and 5 at `SessionEnd`, unless it declares another time. The client still ends `beech hook` at the time of the hook entry.
 
+## Hooks that send a request
+
+A hook of the type `http` sends its event to an address, and reads the answer from the response. A status that is not 2xx, a redirect, a text that is no JSON object, and an answer over 1 MB count as failures. `HTTP_PROXY` is not used. Claude Code runs no such hook at `SessionStart` and `Setup`, and neither does Beech.
+
+A header gets only the variables that the hook lists in `allowedEnvVars`, and only values that a rule gives or that you stored with `beech secret set`. **A variable of your own shell does not arrive.** The failure names a listed variable that has no value.
+
+`beech source add` and `beech source update` show each address and its variables. A source that Beech follows waits for your approval when one is new.
+
+In the sandbox, such a hook reaches only the origins of the `--network` grant. Without the sandbox, it can also reach a server on your computer or in your network, as a command could.
+
 ## Required hooks
 
 `--required <package>/hook/<Event>:<file>` requires a hook. `--required-program` also needs a program on its `PATH`. `--required-explicit` also needs an answer with a decision. Beech blocks what the hook guards when it is missing, off, without its program, failed or too slow.

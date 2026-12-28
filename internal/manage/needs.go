@@ -2,6 +2,7 @@ package manage
 
 import (
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,12 +59,16 @@ func SeemsToNeed(root string, pkg pkgformat.Package) []string {
 			}
 		}
 	}
+	var addresses []string
 	for _, component := range pkg.Components {
 		switch component.Kind {
 		case "hook", "portable-hook":
 			for _, handler := range pkgformat.Handlers(pkg.Only(component)) {
 				command := strings.Join(append([]string{handler.Command}, handler.Args...), " ")
 				read(command)
+				if parsed, err := url.Parse(handler.URL); err == nil && parsed.Host != "" {
+					addresses = append(addresses, "--network "+parsed.Scheme+"://"+parsed.Host)
+				}
 				found[hereDocument] = found[hereDocument] || strings.Contains(command, "<<")
 			}
 		case pkgformat.KindServer:
@@ -94,6 +99,10 @@ func SeemsToNeed(root string, pkg pkgformat.Package) []string {
 				result = append(result, grant)
 			}
 		}
+	}
+	if !found["--network all"] {
+		slices.Sort(addresses)
+		result = append(result, slices.Compact(addresses)...)
 	}
 	if found[hereDocument] {
 		result = append(result, hereDocument)

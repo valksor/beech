@@ -101,8 +101,12 @@ func pin(directory, event, matcher string, declaration jsontext.Value, handler p
 	declared := declaration.Clone()
 	// reason: a declaration that cannot be made canonical keeps its own bytes, which a change still changes
 	_ = declared.Canonicalize(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	does := handler.Sends()
+	if does == "" {
+		does = strings.Join(append([]string{handler.Command}, handler.Args...), " ")
+	}
 	return Pin{
-		Event: event, Matcher: matcher, Command: strings.Join(append([]string{handler.Command}, handler.Args...), " "),
+		Event: event, Matcher: matcher, Command: does,
 		Digest: sum([]byte(event + "\x00" + matcher + "\x00" + string(declared))),
 		Files:  files(directory, handler.Command, handler.Args),
 	}

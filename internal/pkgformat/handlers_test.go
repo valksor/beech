@@ -62,20 +62,32 @@ func TestHandlerTypes(t *testing.T) {
 		`{"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/x.sh","asyncRewake":true,"onFailure":"block"},` +
 		`{"type":"http","url":"https://example.invalid"},{"type":"prompt","prompt":"x"},{"type":"agent"},` +
 		`{"type":"mcp_tool"},{"type":"command","command":"x","shell":"powershell"},` +
-		`{"type":"command","command":"x ${user_config.token}"},{"type":"command"},{"type":"command","command":7}]}`)
+		`{"type":"command","command":"x ${user_config.token}"},{"type":"command"},{"type":"command","command":7},` +
+		`{"type":"http","url":"ftp://example.invalid"},{"type":"http","url":"https://"},{"type":"http","url":7},` +
+		`{"type":"http","url":"https://example.invalid","async":true}]}`)
 	found := Handlers(Package{Components: []Component{
 		{Kind: "hook", Name: "Stop", Declaration: group},
 		{Kind: "hook", Name: "Never", Declaration: jsontext.Value(`{"hooks":[{"type":"command","command":"x"}]}`)},
 		{Kind: "hook", Name: "Stop", Declaration: jsontext.Value(`"text"`)},
-	}})
-	if len(found) != 12 {
+	}, Approval: Approval{Support: Support()}})
+	if len(found) != 16 {
 		t.Fatalf("%d handlers", len(found))
 	}
 	if !found[0].Async || !found[1].Async || !found[1].Block || !found[0].Fits("x.sh") || !found[0].Fits("Stop:x.sh") {
 		t.Errorf("%+v", found[:2])
 	}
+	if found[2].Name != "Stop:example.invalid" || found[2].Sends() != "POST https://example.invalid" {
+		t.Errorf("%+v", found[2])
+	}
+	for _, event := range []string{"SessionStart", "Setup"} {
+		web := Component{Kind: "hook", Name: event, Declaration: jsontext.Value(
+			`{"hooks":[{"type":"http","url":"https://example.invalid"}]}`)}
+		if got := Handlers(Package{Components: []Component{web}, Approval: Approval{Support: Support()}}); got[0].Unsupported == "" {
+			t.Errorf("%s has no hook of this type", event)
+		}
+	}
 	for i, handler := range found {
-		if (handler.Unsupported == "") != (i < 2) {
+		if (handler.Unsupported == "") != (i < 3) {
 			t.Errorf("%d: %q", i, handler.Unsupported)
 		}
 	}
