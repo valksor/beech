@@ -78,7 +78,7 @@ jobs:
           VERSION: 0.0.0-ci.${{ github.sha }}
         run: |
           mkdir dist
-          for name in "beech-v$VERSION-"{darwin,linux}-{arm64,amd64}.tar.gz SHA256SUMS; do
+          for name in "beech-v$VERSION-"{darwin-arm64,linux-arm64,linux-amd64}.tar.gz SHA256SUMS; do
             docker cp "$BUILD:/home/tester/beech/dist/$name" "dist/$name"
             test ! -L "dist/$name"
             test -f "dist/$name"

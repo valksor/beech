@@ -24,15 +24,15 @@ trap 'rm -rf "$folder"' EXIT
 go run ./internal/tools/notices "$folder/THIRD_PARTY_NOTICES.md"
 cp LICENSE "$folder/LICENSE"
 
-for os in darwin linux; do
-	for arch in arm64 amd64; do
-		CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-			-ldflags "-X github.com/valksor/beech/internal/buildinfo.Version=$version" \
-			-o "$folder/beech" ./cmd/beech
-		# The variable keeps the tar of macOS from adding files of its own.
-		COPYFILE_DISABLE=1 tar -czf "dist/beech-v$version-$os-$arch.tar.gz" -C "$folder" \
-			beech LICENSE THIRD_PARTY_NOTICES.md
-	done
+for platform in darwin/arm64 linux/arm64 linux/amd64; do
+	os=${platform%/*}
+	arch=${platform#*/}
+	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+		-ldflags "-X github.com/valksor/beech/internal/buildinfo.Version=$version" \
+		-o "$folder/beech" ./cmd/beech
+	# The variable keeps the tar of macOS from adding files of its own.
+	COPYFILE_DISABLE=1 tar -czf "dist/beech-v$version-$os-$arch.tar.gz" -C "$folder" \
+		beech LICENSE THIRD_PARTY_NOTICES.md
 done
 
 cd dist

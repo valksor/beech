@@ -76,7 +76,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/archives"
           cd "$RUNNER_TEMP/archives"
-          for name in "beech-v$VERSION-"{darwin,linux}-{arm64,amd64}.tar.gz SHA256SUMS; do
+          for name in "beech-v$VERSION-"{darwin-arm64,linux-arm64,linux-amd64}.tar.gz SHA256SUMS; do
             docker cp "$BUILD:/home/tester/beech/dist/$name" "$name"
             test ! -L "$name"
             test -f "$name"
@@ -155,7 +155,7 @@ jobs:
           [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           cd "$RUNNER_TEMP"
           found=$(find archives notes -mindepth 1 -printf '%y %p\n' | LC_ALL=C sort)
-          wanted=$(printf 'f %s\n' "archives/beech-v$VERSION-"{darwin,linux}-{arm64,amd64}.tar.gz archives/SHA256SUMS \
+          wanted=$(printf 'f %s\n' "archives/beech-v$VERSION-"{darwin-arm64,linux-arm64,linux-amd64}.tar.gz archives/SHA256SUMS \
             notes/version notes/CHANGELOG.md notes/notes.md | LC_ALL=C sort)
           diff <(echo "$wanted") <(echo "$found")
           test "$(cat notes/version)" = "$VERSION"

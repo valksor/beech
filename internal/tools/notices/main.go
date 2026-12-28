@@ -21,7 +21,7 @@ import (
 const file = "THIRD_PARTY_NOTICES.md"
 
 // platforms are those that scripts/build.sh builds for.
-var platforms = [][2]string{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "arm64"}, {"linux", "amd64"}}
+var platforms = [][2]string{{"darwin", "arm64"}, {"linux", "arm64"}, {"linux", "amd64"}}
 
 // A license file is needed for each module. The other texts belong to it when they are there.
 var licenseNames, otherNames = []string{"LICENSE", "LICENCE", "COPYING", "UNLICENSE"}, []string{"NOTICE", "PATENTS", "ATTRIB"}
