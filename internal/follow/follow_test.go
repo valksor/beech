@@ -352,6 +352,7 @@ func TestCheckLooksForGitOutsideTheTemporaryFolders(t *testing.T) {
 	_, repo, home := followed(t)
 	commit(t, repo, files{skill: "Second.\n"})
 	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir) // with GOTMPDIR, the folder of a test is not in the temporary folder
 	log := filepath.Join(dir, "ran")
 	script(t, filepath.Join(dir, "git"), "echo x >> '"+log+"'\nexit 1\n")
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
