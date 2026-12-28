@@ -168,7 +168,7 @@ func (c *connection) approvals(name string, source store.Source, active store.Sn
 	}
 	var more []string
 	for _, what := range active.Waits() {
-		more = append(more, "this Beech can also use "+what)
+		more = append(more, "after a new approval, this Beech "+what)
 	}
 	if len(more) > 0 {
 		add(active.Revision(""), more)

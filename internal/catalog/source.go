@@ -15,8 +15,8 @@ import (
 func SourceNotes(name string, source store.Source, waits []string) []string {
 	var notes []string
 	if len(waits) > 0 {
-		notes = append(notes, fmt.Sprintf("this Beech can also use %s. You approved the marketplace %s before that. "+
-			"Run: beech source update %s", strings.Join(waits, ", "), name, name))
+		notes = append(notes, fmt.Sprintf("after a new approval of the marketplace %s, this Beech %s. "+
+			"Run: beech source update %s", name, strings.Join(waits, ", "), name))
 	}
 	if source.Waiting != nil {
 		notes = append(notes, fmt.Sprintf("the marketplace %s waits for approval of commit %s, because: %s. "+

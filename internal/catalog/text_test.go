@@ -27,7 +27,11 @@ func TestFill(t *testing.T) {
 		{"$0|$1", "", "$0|$1"},
 		{"$ARGUMENTS and $ARGUMENTS[3]", "a", "a and $ARGUMENTS[3]"},
 		{"$ARGUMENTS", "   ", "$ARGUMENTS"},
-		{"$bed in $season, $bed-row", "north", "north in $season, $bed-row"},
+		{"$bed in $season, $bed-row", "north", "north in , "},
+		{"$bed in $season", "", "$bed in $season"},
+		{`\$1.00 \$ARGUMENTS \$bed $0`, "a", "$1.00 $ARGUMENTS $bed a"},
+		{`\\$0 \${CLAUDE_PLUGIN_ROOT}`, "a", `\\a \/root`},
+		{`$0\$1`, "a b", "a$1"},
 		{"$bed-row|$bedding|$other", "a b c", "c|$bedding|$other"},
 		{"$bedding $other", "a", "$bedding $other\n\nARGUMENTS: a\n"},
 		{"No placeholder.\n", "a b", "No placeholder.\n\nARGUMENTS: a b\n"},
@@ -119,5 +123,46 @@ func TestText(t *testing.T) {
 	}
 	if !slices.Contains(item.Info.SupportingFiles, "commands/own.md") {
 		t.Errorf("the test needs that the parser lists it: %v", item.Info.SupportingFiles)
+	}
+}
+
+// What only the client can do or knows is said above the text.
+func TestTextForTheClient(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	install(t, testrepo.New(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"m","plugins":[{"name":"a","source":"./a"}]}`,
+		"a/agents/x.md":                   "---\ndescription: d\nskills: [one, two]\nmaxTurns: 5\neffort: high\n---\nBody.\n",
+		"a/skills/s/SKILL.md": "---\ndescription: d\nallowed-tools: Bash(${CLAUDE_SKILL_DIR}/run.sh *), Read\n---\n" +
+			"In ${CLAUDE_SESSION_ID} with ${CLAUDE_EFFORT}.\n",
+	}))
+	dir := testrepo.Dir(t)
+	configure(t, beech, []config.Rule{{Name: "r", Global: true, Packages: []string{"a@m"}}}, nil)
+	view := resolve(dir, scope.DefaultRole)
+	has := func(text string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%q is not in %q", want, text)
+			}
+		}
+	}
+	has(textOf(t, view, "a:x", ""), "Load these skills first, with the Beech tool load: one, two\n",
+		"Settings of this agent, which Beech cannot apply. Follow them if your client can: effort: high, maxTurns: 5\n")
+
+	item, err := view.Find("a:s", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := "Bash(" + filepath.Join(item.Root, "skills", "s") + "/run.sh *)"
+	if !slices.Equal(item.Info.AllowedTools, []string{tool, "Read"}) {
+		t.Errorf("%q", item.Info.AllowedTools)
+	}
+	has(textOf(t, view, "a:s", ""), "In ${CLAUDE_SESSION_ID} with",
+		"does not know the value of ${CLAUDE_SESSION_ID}", "does not know the value of ${CLAUDE_EFFORT}")
+	view.ClientSession = "s-1"
+	text := textOf(t, view, "a:s", "")
+	has(text, "In s-1 with ${CLAUDE_EFFORT}.", "does not know the value of ${CLAUDE_EFFORT}")
+	if strings.Contains(text, "CLAUDE_SESSION_ID") {
+		t.Errorf("%q", text)
 	}
 }

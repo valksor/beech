@@ -2,6 +2,7 @@ package store
 
 import (
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -191,8 +192,39 @@ func TestPackageWithoutACopyWaits(t *testing.T) {
 		}
 	})
 	again = loaded(t, home)
-	if got := again.Waits(); !slices.Equal(got, []string{"the package beds"}) ||
+	if got := again.Waits(); !slices.Equal(got, []string{"can use the package beds"}) ||
 		!strings.Contains(packageOf(t, again, "beds").Unavailable, "beech source update m") {
 		t.Errorf("%q", got)
+	}
+}
+
+// An older Beech refused "strict": false and kept no copy. The same commit brings the package after an approval.
+func TestEntryThatAnOlderBeechRefused(t *testing.T) {
+	testrepo.Isolate(t)
+	home := open(t)
+	files := testrepo.Market("m")
+	files[".claude-plugin/marketplace.json"] = `{"name":"m","plugins":[{"name":"a","source":"./a","strict":false}]}`
+	add(t, home, testrepo.New(t, files))
+	first := loaded(t, home)
+	rewrite(t, first, func(m map[string]any) {
+		m["format"] = 5
+		delete(m, "support")
+		m["marketplace"].(map[string]any)["packages"] = []any{map[string]any{"name": "a", "unavailable": "strict"}}
+	})
+	if err := removeAll(filepath.Join(first.Dir, "cache")); err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded(t, home); packageOf(t, got, "a").Unavailable == "" || len(got.Waits()) != 1 {
+		t.Errorf("before the approval: %q", got.Waits())
+	}
+	found := fetched(t, home, "m")
+	if found.Snapshot.ID != first.ID || found.SameChoice() {
+		t.Error("the same commit needs an approval")
+	}
+	if err := home.Activate(bg, found); err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded(t, home); packageOf(t, got, "a").Unavailable != "" || len(got.Waits()) != 0 {
+		t.Errorf("after the approval: %q", got.Waits())
 	}
 }

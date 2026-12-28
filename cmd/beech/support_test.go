@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -28,7 +31,7 @@ func TestNewSupportWaitsForAPerson(t *testing.T) {
 
 	t.Setenv(newSupport, "event PreToolUse")
 	lacks(t, hookAnswer(t, dir), "frost", "deny")
-	const waits = "this Beech can also use the hook PreToolUse:pretooluse.sh of bed"
+	const waits = "after a new approval of the marketplace garden, this Beech can run the hook PreToolUse:pretooluse.sh of bed"
 	for _, args := range [][]string{{"source", "list"}, {"source", "show", "garden"}, {"show", dir}} {
 		output, err := plain(t, "", args...)
 		if err != nil {
@@ -38,7 +41,7 @@ func TestNewSupportWaitsForAPerson(t *testing.T) {
 	}
 
 	if output, err := plain(t, "", "source", "list", "--json"); err != nil ||
-		!strings.Contains(output, `"the hook PreToolUse:pretooluse.sh of bed"`) {
+		!strings.Contains(output, `"can run the hook PreToolUse:pretooluse.sh of bed"`) {
 		t.Errorf("%v: %s", err, output)
 	}
 
@@ -124,5 +127,58 @@ func TestImportApprovesWhatThisBeechCanRun(t *testing.T) {
 		t.Fatalf("%v: %s", err, output)
 	}
 	contains(t, output, "can run: hook PreToolUse:pretooluse.sh")
-	lacks(t, output, "can also use")
+	lacks(t, output, "after a new approval")
+}
+
+// A hook that the marketplace entry replaces ran before that rule, so it stays on until a person approves its loss.
+func TestReplacedHookStaysUntilTheApproval(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	noRole(t)
+	hooks := func(command string) string {
+		return `{"PreToolUse":[{"hooks":[{"type":"command","command":"` + command + `"}]}]}`
+	}
+	install(t, testrepo.New(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name": "garden", "plugins": [{"name": "bed", "source": "./bed", "hooks": ` +
+			hooks("true") + `}]}`,
+		"bed/hooks/hooks.json": `{"hooks":` + hooks(`sh \"${CLAUDE_PLUGIN_ROOT}/guard.sh\"`) + `}`,
+		"bed/guard.sh":         "echo frost >&2; exit 2\n",
+	}))
+	dir := testrepo.Dir(t)
+	yes(t, "rule", "set", "beds", "--dir", dir, "--package", "bed@garden")
+	lacks(t, hookAnswer(t, dir), "deny")
+
+	// asBefore makes the approval one of a Beech before the rule.
+	asBefore := func() {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(beech, "store", "garden", "*", "snapshot.json"))
+		if err != nil || len(found) != 1 {
+			t.Fatalf("%q %v", found, err)
+		}
+		data := testrepo.Read(t, found[0])
+		old := regexp.MustCompile(`"support":\s*\d+,?`).ReplaceAllString(data, "")
+		if old == data {
+			t.Fatal("the snapshot has no level")
+		}
+		if err := errors.Join(os.Chmod(found[0], 0o600), os.WriteFile(found[0], []byte(old), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asBefore()
+	contains(t, hookAnswer(t, dir), "frost")
+	output, err := plain(t, "", "source", "list")
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	contains(t, output, "does not run the hook PreToolUse:guard.sh of bed, which the marketplace entry replaces")
+
+	contains(t, yes(t, "source", "update", "garden"), "not supported: hook PreToolUse:guard.sh")
+	lacks(t, hookAnswer(t, dir), "frost", "deny")
+
+	// A required hook that does not run any more still blocks.
+	asBefore()
+	yes(t, "rule", "set", "beds", "--dir", dir, "--package", "bed@garden", "--required", "bed@garden/hook/guard.sh")
+	contains(t, hookAnswer(t, dir), "frost")
+	yes(t, "source", "update", "garden")
+	contains(t, hookAnswer(t, dir), "deny")
+	lacks(t, hookAnswer(t, dir), "frost")
 }

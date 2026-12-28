@@ -1,6 +1,7 @@
 package pkgformat
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -252,6 +253,7 @@ func (r *reader) describe(item *Item, meta map[string]any, body string) error {
 		allowed, disallowed = "tools", "disallowedTools"
 	}
 	var hooks jsontext.Value
+	var whenToUse string
 	for _, key := range sortedKeys(meta) {
 		value := meta[key]
 		var err error
@@ -282,23 +284,21 @@ func (r *reader) describe(item *Item, meta map[string]any, body string) error {
 			item.DisallowedTools, err = names(value)
 		case "model":
 			item.Model, err = scalar(value)
+		case "when_to_use":
+			whenToUse = item.whenToUse(value)
 		case "hooks":
 			item.Unsupported = append(item.Unsupported, key)
 			hooks, err = json.Marshal(value, json.Deterministic(true))
 		default:
-			item.Unsupported = append(item.Unsupported, key)
+			item.setting(key, value)
 		}
 		if err != nil {
 			return fmt.Errorf("front matter %q: %w", key, err)
 		}
 	}
-	if item.Description == "" {
-		for line := range strings.SplitSeq(body, "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				item.Description = line
-				break
-			}
-		}
+	item.Description = cmp.Or(item.Description, firstLine(body))
+	if whenToUse != "" {
+		item.Description = strings.TrimPrefix(item.Description+" - "+whenToUse, " - ")
 	}
 	item.InlineShell = inlineShell.MatchString(body)
 	item.Options = OptionReferences(body)
@@ -306,6 +306,58 @@ func (r *reader) describe(item *Item, meta map[string]any, body string) error {
 		r.add(r.component("hook", item.Kind+" "+item.Name, item.File, hooks))
 	}
 	return nil
+}
+
+func firstLine(body string) string {
+	for line := range strings.SplitSeq(body, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+// whenToUse is the text that Claude Code adds to the description of a skill or command. An agent has none.
+func (i *Item) whenToUse(value any) string {
+	text, err := scalar(value)
+	if i.Kind == "agent" || err != nil {
+		i.Unsupported = append(i.Unsupported, "when_to_use")
+		return ""
+	}
+	return text
+}
+
+// The front matter keys that only the client can apply, each with the form of its value.
+var (
+	number        = regexp.MustCompile(`^[1-9][0-9]*$`)
+	word          = regexp.MustCompile(`^\S+$`)
+	flag          = regexp.MustCompile(`^(true|false)$`)
+	agentSettings = map[string]*regexp.Regexp{"maxTurns": number, "isolation": word, "effort": word, "background": flag}
+	otherSettings = map[string]*regexp.Regexp{"context": word, "agent": word, "effort": word}
+)
+
+// setting keeps a value that only the client can apply. A key or a value that nobody knows is listed as unsupported,
+// and breaks no item, because it has no effect in Beech.
+func (i *Item) setting(key string, value any) {
+	if key == "skills" && i.Kind == "agent" {
+		if list, err := names(value); err == nil && len(list) > 0 {
+			i.Skills = list
+			return
+		}
+	}
+	form := otherSettings[key]
+	if i.Kind == "agent" {
+		form = agentSettings[key]
+	}
+	text, err := scalar(value)
+	if form == nil || err != nil || !form.MatchString(text) {
+		i.Unsupported = append(i.Unsupported, key)
+		return
+	}
+	if i.Settings == nil {
+		i.Settings = map[string]string{}
+	}
+	i.Settings[key] = text
 }
 
 var (

@@ -103,7 +103,7 @@ func supportLines(old, next store.Snapshot) (result Lines) {
 			// The same declaration gives the same handlers in the same order.
 			earlier := pkgformat.Handlers(was.Only(component))
 			for i, handler := range pkgformat.Handlers(pkg.Only(component)) {
-				if earlier[i].Waits != handler.Waits {
+				if earlier[i].Unsupported != handler.Unsupported {
 					line(&result, "%s: %s", pkg.Name, handlerText(handler))
 				}
 			}

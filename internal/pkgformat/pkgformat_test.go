@@ -180,8 +180,8 @@ func TestSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	reasons := map[string]string{
-		"root": "", "a": "", "up": "leaves the marketplace", "bare": `must start with "./"`,
-		"remote": "another repository", "loose": "strict", "missing": "not a folder", "broken": "plugin.json",
+		"root": "", "a": "", "loose": "", "up": "leaves the marketplace", "bare": `must start with "./"`,
+		"remote": "another repository", "missing": "not a folder", "broken": "plugin.json",
 	}
 	for _, pkg := range market.Packages {
 		want := reasons[pkg.Name]
@@ -336,7 +336,7 @@ func TestFrontMatter(t *testing.T) {
 	}
 	got := item("argument-hint: [file]\nuser-invocable: false\neffort: low\nhooks:\n  Stop: []")
 	if got.ArgumentHint != "[file]" || got.UserInvocable || got.Description != "Body." ||
-		!slices.Equal(got.Unsupported, []string{"effort", "hooks"}) {
+		!slices.Equal(got.Unsupported, []string{"hooks"}) || got.Settings["effort"] != "low" {
 		t.Errorf("%+v", got)
 	}
 }

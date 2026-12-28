@@ -101,6 +101,10 @@ type Item struct {
 	// Executables are the files of a skill that can run.
 	Executables []string `json:"executables,omitempty"`
 	InlineShell bool     `json:"inline_shell,omitempty"`
+	// Settings are front matter values that only the client can apply, by their keys, such as "effort".
+	Settings map[string]string `json:"settings,omitempty"`
+	// Skills are those that an agent needs from its start.
+	Skills []string `json:"skills,omitempty"`
 	// Options are the userConfig keys that the text names.
 	Options []string `json:"options,omitempty"`
 	// Servers are the MCP servers that a TOML agent names. Beech does not start them.
@@ -119,6 +123,8 @@ type Component struct {
 	File        string         `json:"file,omitempty"`
 	Digest      string         `json:"digest,omitempty"`
 	Declaration jsontext.Value `json:"declaration,omitempty"`
+	// Replaced means that the marketplace entry declares hooks of the same event, which count in place of this one.
+	Replaced bool `json:"replaced,omitzero"`
 }
 
 type object = map[string]jsontext.Value
@@ -263,10 +269,6 @@ func parsePackage(
 		pkg.Unavailable = `the marketplace says "policy.installation": "NOT_AVAILABLE"`
 		return pkg, nil
 	}
-	if !strict {
-		pkg.Unavailable = `"strict": false is not supported yet`
-		return pkg, nil
-	}
 	sub, err := packageRoot(root, dir, pluginRoot, entry["source"], fetch, local, &pkg)
 	if err != nil {
 		return pkg, err
@@ -277,7 +279,7 @@ func parsePackage(
 	defer func() { _ = sub.Close() }() // reason: the folder was only read
 
 	read := pkg
-	err = readPackage(sub.FS(), market, entry, &pkg)
+	err = readPackage(sub.FS(), market, entry, strict, &pkg)
 	var unsafe unsafeError
 	if errors.As(err, &unsafe) {
 		return pkg, err

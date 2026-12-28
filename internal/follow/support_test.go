@@ -24,7 +24,8 @@ func TestNewSupportStopsOnlyANewHook(t *testing.T) {
 	}
 	before := maps.Clone(pkgformat.Since)
 	t.Cleanup(func() { pkgformat.Since = before })
-	pkgformat.Since = map[string]int{"event Stop": 1, "event SessionEnd": 1}
+	level := pkgformat.Support()
+	pkgformat.Since = map[string]int{"event Stop": level + 1, "event SessionEnd": level + 1}
 
 	commit(t, repo, files{"later.txt": "later\n"})
 	makeDue(t, home)
@@ -37,7 +38,7 @@ func TestNewSupportStopsOnlyANewHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := snapshot.Waits(); snapshot.Support != 0 || len(got) != 1 {
+	if got := snapshot.Waits(); snapshot.Support != level || len(got) != 1 {
 		t.Errorf("a check gives no approval: level %d, waits %q", snapshot.Support, got)
 	}
 

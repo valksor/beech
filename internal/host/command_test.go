@@ -91,7 +91,7 @@ func TestACommandThatAPersonTyped(t *testing.T) {
 	got = typed("hives:label", "north 'late spring'")
 	want := w.loaded(s, "hives:label", "north 'late spring'")
 	if got["status"] != "prompt" || got["text"] != want || got["context"] != "The bees are calm." ||
-		!strings.Contains(want, "Label north for late spring in east.") {
+		!strings.Contains(want, "Label north for late spring in east. Session spring.") {
 		t.Errorf("label: %v\nload: %q", got, want)
 	}
 	event := parsed(t, testrepo.Read(t, filepath.Join(w.home, "typed"))).(map[string]any)

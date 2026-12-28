@@ -92,6 +92,7 @@ func (s *session) loaded(ctx context.Context, view catalog.View, request *mcp.Ca
 		if in.File != "" {
 			text, err = view.File(*item, in.File)
 		} else {
+			view.ClientSession = view.Session.ClientID(around.event.Session)
 			text, err = view.Text(*item, in.Arguments)
 		}
 	}

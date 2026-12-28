@@ -278,10 +278,10 @@ func TestStatusOfSourcesAndProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkgformat.Since["event PreToolUse"] = 1
+	pkgformat.Since["event PreToolUse"] = pkgformat.Support() + 1
 	again := quoted(t, c.call("status", "")["approvals"])
 	delete(pkgformat.Since, "event PreToolUse")
-	if !strings.Contains(again, `"reasons":["this Beech can also use the hook PreToolUse:guard.sh of beds",`) ||
+	if !strings.Contains(again, `"reasons":["after a new approval, this Beech can run the hook PreToolUse:guard.sh of beds",`) ||
 		!strings.Contains(again, `"commit":"`+active.Revision("")+`"`) {
 		t.Errorf("%s", again)
 	}

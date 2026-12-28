@@ -48,11 +48,29 @@ var describing = []string{
 	"supportUrl", "privacyPolicyUrl", "termsOfServiceUrl", "defaultEnabled", "engines", "network",
 }
 
-func readPackage(fsys fs.FS, market string, entry object, pkg *Package) error {
+// conflicting are the keys that an entry with "strict": false cannot have when the package has a plugin.json.
+var conflicting = []string{"commands", "agents", "skills", "hooks", "outputStyles", "themes"}
+
+func conflict(entry object) error {
+	for _, key := range conflicting {
+		if _, ok := entry[key]; ok {
+			return fmt.Errorf("the marketplace entry has \"strict\": false and %q, and the package has a plugin.json: "+
+				"Claude Code refuses both together", key)
+		}
+	}
+	return nil
+}
+
+func readPackage(fsys fs.FS, market string, entry object, strict bool, pkg *Package) error {
 	r := &reader{fsys: fsys, pkg: pkg}
 	manifest, others, err := r.manifest()
 	if err != nil {
 		return err
+	}
+	if !strict && manifest.file == manifestFile {
+		if err := conflict(entry); err != nil {
+			return err
+		}
 	}
 	if pkg.Layout == LayoutAgentPlugins {
 		others, err = r.portable(manifest.data, entry, market, others)

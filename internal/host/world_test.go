@@ -84,7 +84,7 @@ esac
 		// "hives" has commands with their text in the declaration, and no rule turns it on by default.
 		"hives/.claude-plugin/plugin.json": `{"name":"hives","userConfig":{"zone":{"type":"string","default":"east"}},
 			"commands":{
-			"label":{"content":"---\narguments: [bed, season]\n---\nLabel $bed for $season in ${user_config.zone}."},
+			"label":{"content":"---\narguments: [bed, season]\n---\nLabel $bed for $season in ${user_config.zone}. Session ${CLAUDE_SESSION_ID}."},
 			"smoke":{"content":"---\ndisable-model-invocation: true\n---\nSmoke $ARGUMENTS."},
 			"close":{"content":"---\ndisable-model-invocation: true\n---\nClose."},
 			"move":{"content":"Move."}}}`,

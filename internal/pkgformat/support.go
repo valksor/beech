@@ -8,12 +8,15 @@ import (
 )
 
 // Since has what Beech learned to run after its first releases, with the support level that brought it: "event <name>"
-// and "type <name>" of a hook. What is not here has level 0. Each addition takes the next level, so that nobody gets
+// and "type <name>" of a hook, and what else decides if a hook runs. What is not here has level 0. Each addition takes the next level, so that nobody gets
 // something that they approved as "not supported". Only tests change it.
 //
 // Only Handlers looks at it. Whatever else Beech learns to run needs a key and a check of its own: a kind or a form of
 // an MCP server, a shell of a hook, or a place where the parser did not find hooks before.
-var Since = map[string]int{}
+var Since = map[string]int{replacing: 1}
+
+// replacing is the rule that hooks of the marketplace entry replace those of the package.
+const replacing = "entry hooks replace"
 
 // Support is the level of all that this Beech can run.
 func Support() int { return slices.Max(append(slices.Collect(maps.Values(Since)), 0)) }
@@ -42,6 +45,19 @@ func (p Package) Only(component Component) Package {
 func (c Component) SameDeclaration(other Component) bool {
 	return c.Kind == other.Kind && c.Name == other.Name && c.File == other.File &&
 		bytes.Equal(c.Declaration, other.Declaration)
+}
+
+// replaced turns a hook off that the marketplace entry replaces. Before that rule both ran, so the hook stays on until a
+// person approves its loss.
+func (h Handler) replaced(approval Approval) Handler {
+	switch {
+	case h.Unsupported != "":
+	case approval.Support < Since[replacing]:
+		h.Waits = true
+	default:
+		h.Unsupported = "the marketplace entry has hooks of the same event, which replace it"
+	}
+	return h
 }
 
 // waits turns a handler off that this Beech can run, and that was not supported when a person approved it.

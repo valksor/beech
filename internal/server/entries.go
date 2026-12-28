@@ -24,6 +24,9 @@ type Entry struct {
 	DisallowedTools []string `json:"disallowed_tools,omitempty"`
 	PersonOnly      *bool    `json:"person_only,omitempty"`
 	Model           string   `json:"model,omitempty"`
+	// Settings are what only the client can apply, and Skills those that an agent needs from its start.
+	Settings map[string]string `json:"settings,omitempty"`
+	Skills   []string          `json:"skills,omitempty"`
 	// Server, ClaudeName, DirectName and ReadOnly are those of a tool of a server.
 	Server      string `json:"server,omitempty"`
 	ClaudeName  string `json:"claude_name,omitempty"`
@@ -51,7 +54,7 @@ func Entries(view catalog.View) (result []Entry, problems []string) {
 			Description: item.Info.Description, Package: key, Revision: view.Revision(key),
 			ArgumentHint: item.Info.ArgumentHint, ArgumentNames: item.Info.ArgumentNames,
 			AllowedTools: item.Info.AllowedTools, DisallowedTools: item.Info.DisallowedTools,
-			PersonOnly: &item.Info.PersonOnly, Model: item.Info.Model,
+			PersonOnly: &item.Info.PersonOnly, Model: item.Info.Model, Settings: item.Info.Settings, Skills: item.Info.Skills,
 		})
 	}
 	tools, problems := serverList(view)

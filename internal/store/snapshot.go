@@ -22,7 +22,7 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 5
+	snapshotFormat = 6
 )
 
 // Snapshot is the content of snapshot.json.
@@ -41,17 +41,20 @@ type Snapshot struct {
 	Marketplace pkgformat.Marketplace `json:"marketplace"`
 }
 
-// Waits is what a new approval of the same commit can turn on, because this Beech can use more than the one that a
-// person approved it with.
+// Waits is what a new approval of the same commit changes, because this Beech reads or runs a package differently than
+// the one that a person approved it with. Each text follows "this Beech".
 func (s Snapshot) Waits() []string {
 	var result []string
 	for _, pkg := range s.Marketplace.Packages {
 		if pkg.NoCopy {
-			result = append(result, "the package "+pkg.Name)
+			result = append(result, "can use the package "+pkg.Name)
 		}
 		for _, handler := range pkgformat.Handlers(pkg) {
-			if handler.Waits {
-				result = append(result, "the hook "+handler.Name+" of "+pkg.Name)
+			switch what := handler.Name + " of " + pkg.Name; {
+			case handler.Waits && handler.Unsupported == "":
+				result = append(result, "does not run the hook "+what+", which the marketplace entry replaces")
+			case handler.Waits:
+				result = append(result, "can run the hook "+what)
 			}
 		}
 	}

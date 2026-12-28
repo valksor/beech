@@ -2,8 +2,10 @@ package catalog
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -48,13 +50,11 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 		return "", fmt.Errorf("open the package folder: %w", err)
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
-	// An inline text has no folder of its own.
-	data, folder := []byte(item.Info.Content), item.Root
+	data, folder := []byte(item.Info.Content), item.folders("")["CLAUDE_SKILL_DIR"]
 	if item.Info.Content == "" {
 		if data, err = root.ReadFile(filepath.FromSlash(item.Info.File)); err != nil {
 			return "", fmt.Errorf("read %s: %w", item.Name, err)
 		}
-		folder = filepath.Join(item.Root, filepath.FromSlash(path.Dir(item.Info.File)))
 	}
 	body, err := pkgformat.Body(item.Info, string(data))
 	if err != nil {
@@ -93,21 +93,71 @@ func (v View) Text(item Item, arguments string) (_ string, err error) {
 			}
 		}
 	}
-	text.WriteString("\n")
-	values := map[string]string{
-		"CLAUDE_PLUGIN_ROOT": item.Root,
-		"CLAUDE_PLUGIN_DATA": item.Data,
-		"CLAUDE_PROJECT_DIR": v.Directory,
-		"CLAUDE_SKILL_DIR":   folder,
+	values := item.folders(v.Directory)
+	if v.ClientSession != "" {
+		values["CLAUDE_SESSION_ID"] = v.ClientSession
 	}
+	text.WriteString(clientLines(item.Info, body, values))
+	text.WriteString("\n")
 	textValues(v.packages[item.PackageName()].options, values)
 	text.WriteString(fill(strings.TrimLeft(body, "\n"), arguments, item.Info.ArgumentNames, values))
 	return text.String(), nil
 }
 
-// fill replaces the placeholders in one pass, so that an inserted value is never expanded again.
-func fill(body, arguments string, names []string, variables map[string]string) string {
-	pattern := `\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|CLAUDE_PROJECT_DIR|CLAUDE_SKILL_DIR` +
+// clientLines say what only the client can do for the item.
+func clientLines(info pkgformat.Item, body string, values map[string]string) string {
+	var text strings.Builder
+	if len(info.Skills) > 0 {
+		fmt.Fprintf(&text, "Load these skills first, with the Beech tool load: %s\n", strings.Join(info.Skills, ", "))
+	}
+	if len(info.Settings) > 0 {
+		var settings []string
+		for _, key := range slices.Sorted(maps.Keys(info.Settings)) {
+			settings = append(settings, key+": "+info.Settings[key])
+		}
+		fmt.Fprintf(&text, "Settings of this %s, which Beech cannot apply. Follow them if your client can: %s\n",
+			info.Kind, strings.Join(settings, ", "))
+	}
+	for _, name := range []string{"CLAUDE_SESSION_ID", "CLAUDE_EFFORT"} {
+		if values[name] == "" && strings.Contains(body, "${"+name+"}") {
+			fmt.Fprintf(&text, "Beech does not know the value of ${%s} in this text. Use that of your client.\n", name)
+		}
+	}
+	return text.String()
+}
+
+// folders are the values of the variables that name a folder.
+func (i Item) folders(project string) map[string]string {
+	folder := i.Root // an inline text has no folder of its own
+	if i.Info.Content == "" {
+		folder = filepath.Join(i.Root, filepath.FromSlash(path.Dir(i.Info.File)))
+	}
+	return map[string]string{
+		"CLAUDE_PLUGIN_ROOT": i.Root, "CLAUDE_PLUGIN_DATA": i.Data,
+		"CLAUDE_PROJECT_DIR": project, "CLAUDE_SKILL_DIR": folder,
+	}
+}
+
+// filledTools are the allowed tools with the folders that the text of the item gets.
+func (i Item) filledTools(project string) []string {
+	var pairs []string
+	for name, folder := range i.folders(project) {
+		if folder != "" {
+			pairs = append(pairs, "${"+name+"}", folder)
+		}
+	}
+	replacer := strings.NewReplacer(pairs...)
+	// A copy, because no list and an empty one differ, and the parser owns the other one.
+	result := slices.Clone(i.Info.AllowedTools)
+	for at, tool := range result {
+		result[at] = replacer.Replace(tool)
+	}
+	return result
+}
+
+// placeholders finds what fill replaces: a variable, a number after ARGUMENTS, a number, or one of the names.
+func placeholders(names []string) *regexp.Regexp {
+	pattern := `\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|CLAUDE_PROJECT_DIR|CLAUDE_SKILL_DIR|CLAUDE_SESSION_ID` +
 		`|user_config\.[A-Za-z_][A-Za-z0-9_]*)\}` +
 		`|\$ARGUMENTS(?:\[([0-9]+)\])?|\$([0-9]+)\b`
 	var quoted []string
@@ -121,52 +171,63 @@ func fill(body, arguments string, names []string, variables map[string]string) s
 	if len(quoted) > 0 {
 		pattern += `|\$(` + strings.Join(quoted, "|") + `)\b`
 	}
+	return regexp.MustCompile(pattern)
+}
+
+// fill replaces the placeholders in one pass, so that an inserted value is never expanded again.
+func fill(body, arguments string, names []string, variables map[string]string) string {
 	words := splitArguments(arguments)
-	placeholders := false
+	used := false
 	var result strings.Builder
 	end := 0
-	for _, match := range regexp.MustCompile(pattern).FindAllStringSubmatchIndex(body, -1) {
-		group := func(i int) (string, bool) {
+	for _, match := range placeholders(names).FindAllStringSubmatchIndex(body, -1) {
+		group := func(i int) string {
 			if 2*i >= len(match) || match[2*i] < 0 {
-				return "", false
+				return ""
 			}
-			return body[match[2*i]:match[2*i+1]], true
+			return body[match[2*i]:match[2*i+1]]
 		}
-		value := body[match[0]:match[1]] // a missing argument leaves the placeholder
-		if name, ok := group(1); ok {
+		before, value := body[end:match[0]], body[match[0]:match[1]]
+		end = match[1]
+		if variable := group(1); variable != "" {
 			// An option that is not declared stays as it is.
-			if found, known := variables[name]; known {
+			if found, known := variables[variable]; known {
 				value = found
 			}
+		} else if strings.HasSuffix(before, `\`) && !strings.HasSuffix(before, `\\`) {
+			// One backslash keeps a placeholder as text, and goes. Two are only text.
+			before = strings.TrimSuffix(before, `\`)
 		} else {
-			placeholders = true
-			index := -1
-			number, isNumber := group(2)
-			if !isNumber {
-				number, isNumber = group(3)
-			}
-			if isNumber {
-				if parsed, err := strconv.Atoi(number); err == nil {
-					index = parsed
-				}
-			} else if name, ok := group(4); ok {
-				index = slices.Index(names, name)
-			} else if strings.TrimSpace(arguments) != "" {
-				value = arguments
-			}
-			if index >= 0 && index < len(words) {
-				value = words[index]
-			}
+			used = true
+			value = argument(value, cmp.Or(group(2), group(3)), slices.Index(names, group(4)), arguments, words)
 		}
-		result.WriteString(body[end:match[0]])
-		result.WriteString(value)
-		end = match[1]
+		result.WriteString(before + value)
 	}
 	result.WriteString(body[end:])
-	if !placeholders && strings.TrimSpace(arguments) != "" {
+	if !used && strings.TrimSpace(arguments) != "" {
 		return strings.TrimRight(result.String(), "\n") + "\n\nARGUMENTS: " + arguments + "\n"
 	}
 	return result.String()
+}
+
+// argument is the value of a placeholder with a number, with the index of a name, or for all arguments. As in Claude
+// Code, a missing named argument is empty and a missing numbered one stays. Without any arguments all of them stay, so
+// that an agent sees what the text needs.
+func argument(placeholder, number string, named int, arguments string, words []string) string {
+	switch {
+	case strings.TrimSpace(arguments) == "":
+	case number != "":
+		if index, err := strconv.Atoi(number); err == nil && index < len(words) {
+			return words[index]
+		}
+	case named >= len(words):
+		return ""
+	case named >= 0:
+		return words[named]
+	default:
+		return arguments
+	}
+	return placeholder
 }
 
 // splitArguments splits as a shell does for words and quotes. A quote without its partner is a plain character.

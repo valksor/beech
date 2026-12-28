@@ -56,7 +56,7 @@ type Handler struct {
 	Portable, Codex bool
 	// Unsupported says why Beech cannot run it.
 	Unsupported string
-	// Waits means that only a new approval is missing. Unsupported says so too.
+	// Waits means that a new approval of the same package changes if it runs. One that waits to run is Unsupported now.
 	Waits bool
 }
 
@@ -67,22 +67,26 @@ func (h Handler) Fits(name string) bool { return name == h.Name || name == h.Fil
 func Handlers(pkg Package) []Handler {
 	var result []Handler
 	for _, component := range pkg.Components {
+		var found []Handler
 		switch component.Kind {
 		case "hook":
-			result = append(result, groupHandlers(component, pkg.Layout == layoutCodex)...)
+			found = groupHandlers(component, pkg.Layout == layoutCodex)
 		case "portable-hook":
-			result = append(result, portableHandler(component))
+			found = []Handler{portableHandler(component)}
 		}
-	}
-	for i := range result {
-		result[i] = result[i].waits(pkg.Approval)
+		for _, handler := range found {
+			if component.Replaced {
+				handler = handler.replaced(pkg.Approval)
+			}
+			result = append(result, handler.waits(pkg.Approval))
+		}
 	}
 	return result
 }
 
-// groupHandlers reads one matcher group. Its component is named "<Event>" or "<Event> <matcher>".
+// groupHandlers reads one matcher group.
 func groupHandlers(component Component, codex bool) []Handler {
-	event, _, _ := strings.Cut(component.Name, " ")
+	event := component.event()
 	var group struct {
 		Matcher string           `json:"matcher"`
 		Hooks   []jsontext.Value `json:"hooks"`

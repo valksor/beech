@@ -257,6 +257,8 @@ Each item has:
 | `allowed_tools`, `disallowed_tools` | skill, command, agent | names of the client's tools. Enforce them yourself |
 | `person_only` | skill, command | `true`: only a person may start it. Never start it for the agent |
 | `model` | agent | |
+| `settings` | skill, command, agent | what only the client can apply, as text: `effort`, `context`, `agent`, `maxTurns`, `isolation`, `background` |
+| `skills` | agent | the skills that the agent needs from its start. Load them first |
 | `server` | tool, server | the server |
 | `claude_name` | tool | the name that hooks and texts use, `mcp__...` |
 | `direct_name` | tool | the name with `--tools direct` |

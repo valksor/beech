@@ -137,7 +137,7 @@ func supportReasons(old, next store.Snapshot) []string {
 		}
 		waited := pkgformat.Handlers(before[pkg.Name])
 		for _, handler := range pkgformat.Handlers(pkg) {
-			if handler.Waits && !slices.ContainsFunc(waited, func(h pkgformat.Handler) bool {
+			if handler.Waits && handler.Unsupported != "" && !slices.ContainsFunc(waited, func(h pkgformat.Handler) bool {
 				return h.Name == handler.Name && h.Waits
 			}) {
 				reasons = append(reasons, fmt.Sprintf("%s has a new hook %s of a kind that Beech could not run when you "+

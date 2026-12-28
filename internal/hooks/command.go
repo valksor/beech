@@ -116,6 +116,7 @@ func Command(ctx context.Context, request CommandRequest) (_ CommandAnswer, err 
 		}
 	default:
 		answer.Status, answer.Context, answer.Message = CommandPrompt, joined(verdict.contexts), person
+		view.ClientSession = r.event.session
 		if answer.Text, err = view.Text(item, request.Arguments); err != nil {
 			return CommandAnswer{}, err
 		}

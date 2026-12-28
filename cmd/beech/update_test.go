@@ -171,7 +171,7 @@ func changing(t *testing.T) (repo string, change func()) {
 		}
 		testrepo.Write(t, repo, map[string]string{
 			".claude-plugin/marketplace.json": strings.Replace(market("tools", "beds", "soil", "fade", "fresh-later"),
-				`"source":"./fade"`, `"source":"./fade","strict":false`, 1),
+				`"source":"./fade"`, `"source":"./faded"`, 1),
 			"tools/.claude-plugin/plugin.json": manifest("1.1.0", "Apache-2.0", "soil"),
 			"tools/hooks/hooks.json":           hooks("sh new-frost.sh"),
 			"tools/.mcp.json":                  server("https://new.example.invalid/mcp"),

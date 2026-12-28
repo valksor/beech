@@ -53,7 +53,33 @@ func (r *reader) hooks() error {
 	case !read[rootHooksFile] && r.isFile(rootHooksFile):
 		r.unread(rootHooksFile)
 	}
+	r.replaceHooks()
 	return nil
+}
+
+// replaceHooks marks the hooks of the package for each event that the marketplace entry declares itself. Claude Code
+// uses only those of the entry then.
+func (r *reader) replaceHooks() {
+	if r.pkg.Layout != layoutClaude {
+		return
+	}
+	inEntry := map[string]bool{}
+	for _, component := range r.pkg.Components {
+		if component.Kind == "hook" && component.File == "" {
+			inEntry[component.event()] = true
+		}
+	}
+	for i, component := range r.pkg.Components {
+		if component.Kind == "hook" && component.File != "" && inEntry[component.event()] {
+			r.pkg.Components[i].Replaced = true
+		}
+	}
+}
+
+// event is that of a hook component, which is named "<Event>" or "<Event> <matcher>".
+func (c Component) event() string {
+	event, _, _ := strings.Cut(c.Name, " ")
+	return event
 }
 
 // inlineHooks reads a declaration of events, which can be wrapped as a hooks file is.

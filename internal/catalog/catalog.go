@@ -87,6 +87,8 @@ type View struct {
 	// Direct is that of the caller, and Profile too.
 	Direct  bool
 	Profile string
+	// ClientSession is the ID that the client gives its session, or empty when it did not send one. Text fills it in.
+	ClientSession string
 	// Session is what the session of a host gives the caller.
 	Session Session
 	// Home is the Beech home folder.
@@ -245,6 +247,7 @@ func Resolve(caller Caller) View {
 				Data:    filepath.Join(home.Dir(), "data", entry.market, entry.pkg.Name),
 				Matched: r.named[key],
 			}
+			item.Info.AllowedTools = item.filledTools(view.Directory)
 			item.Reason = cmp.Or(refusal(key, key+"/"+info.Kind+"/"+info.Name, info.Broken), entry.lacks(key, info.Options))
 			if item.Reason == "" {
 				item.Allowed = true
