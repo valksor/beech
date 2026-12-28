@@ -31,6 +31,8 @@ type Request struct {
 	Clean func(string) string
 	// Ran, when set, gets the event and the last of the hooks that failed for it, or nil.
 	Ran func(event string, failed *Failure)
+	// Call calls a tool for a hook. Without it, such a hook fails.
+	Call Caller
 	// Prompts, when set, reports whether a person can start the person-only commands in this client.
 	Prompts func() bool
 }
@@ -265,6 +267,11 @@ func (r *runner) jobs(e event) []job {
 			continue
 		}
 		if h.Portable && e.name == "SessionStart" && !slices.Contains(portableSources, e.fields.text("source")) {
+			continue
+		}
+		// Claude Code has no servers yet when it starts, so it does not run such a hook there.
+		if h.Tool != "" && e.name == "SessionStart" &&
+			slices.Contains([]string{"startup", "resume"}, e.fields.text("source")) {
 			continue
 		}
 		// A portable hook sees a patch only as the files that it changes, so it needs a patch that Beech can read.

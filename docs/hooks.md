@@ -44,6 +44,14 @@ A header gets only the variables that the hook lists in `allowedEnvVars`, and on
 
 In the sandbox, such a hook reaches only the origins of the `--network` grant. Without the sandbox, it can also reach a server on your computer or in your network, as a command could.
 
+## Hooks that call a tool
+
+A hook of the type `mcp_tool` calls a tool of an MCP server. **It must be a server of the same package**, named `plugin:<package>:<server>`. The hook can do what an agent can do there: in a role that may not write, only an approved read-only tool. The tool answers with a text that is one JSON object. Another text has no effect, but counts as a failure if the hook has to block. A tool that asks a question fails.
+
+Other hooks run around that call, but no other hook that calls a tool. So give such a hook a matcher that does not take its own tool.
+
+The MCP server of Beech uses the connection that is open already. `beech hook` and a host start the server for each event and end it after that, which is slow for an event at each tool call. As in Claude Code, such a hook does not run at `Setup` or when a session starts or resumes.
+
 ## Required hooks
 
 `--required <package>/hook/<Event>:<file>` requires a hook. `--required-program` also needs a program on its `PATH`. `--required-explicit` also needs an answer with a decision. Beech blocks what the hook guards when it is missing, off, without its program, failed or too slow.

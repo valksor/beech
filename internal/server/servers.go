@@ -245,7 +245,7 @@ func asked(tools []*mcp.Tool, forms map[string]directForm, given, tool string) [
 func (s *session) listed(ctx context.Context, view catalog.View, server catalog.Server, modes upstream.Modes) (
 	tools []*mcp.Tool, readOnly []string, err error,
 ) {
-	err = s.on(ctx, view, server, modes, func(connection *upstream.Session) error {
+	err = on(ctx, s.pool, view, server, modes, func(connection *upstream.Session) error {
 		all, err := connection.List(ctx)
 		if err != nil {
 			return err

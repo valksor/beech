@@ -60,14 +60,7 @@ func (r *runner) send(j job, input []byte) (result answer, err error) {
 		}
 		return answer{}, errors.New(text)
 	}
-	text := strings.TrimSpace(string(body))
-	if text != "" && (!strings.HasPrefix(text, "{") || !strings.HasSuffix(text, "}")) {
-		return answer{}, errOutput
-	}
-	if result, err = readAnswer(r.event.name, 0, text, "", true); err == nil && !sender.Decides {
-		err = undecided(&result)
-	}
-	return result, err
+	return r.said(j, string(body), sender.Decides)
 }
 
 func (r *runner) sender(h *found) (launch.Sender, error) {

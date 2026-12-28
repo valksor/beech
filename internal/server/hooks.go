@@ -180,6 +180,7 @@ func (h *hookedCall) before(ctx context.Context) (changed json.RawMessage, denie
 		return person.run(h)
 	}
 	h.event.Ask = person != nil && person.can(h.event.View)
+	h.event.Call, _ = ctx.Value(toolsKey{}).(hooks.Caller)
 	answer, err := hooks.RunTool(ctx, h.event)
 	h.notes = answer.Notes
 	var reason string
@@ -218,6 +219,7 @@ func (h *hookedCall) after(ctx context.Context, result *mcp.CallToolResult, resp
 		return result
 	}
 	event := h.event
+	event.Call, _ = ctx.Value(toolsKey{}).(hooks.Caller)
 	if event.Name, event.Response = "PostToolUse", response; result.IsError {
 		event.Name, event.Error = "PostToolUseFailure", textOf(result.Content)
 	}

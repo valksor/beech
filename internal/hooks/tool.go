@@ -25,6 +25,8 @@ type ToolEvent struct {
 	// Response is for PostToolUse, and Error for PostToolUseFailure.
 	Response any
 	Error    string
+	// Call is that of a Request.
+	Call Caller
 	// Ask means that a person can be asked before the call. Without it an "ask" is a deny.
 	Ask bool
 	// Fixed means that a changed input would change the meaning of the call, so that it is a deny.
@@ -60,7 +62,7 @@ func RunTool(ctx context.Context, call ToolEvent) (_ ToolAnswer, err error) {
 	ctx, cancel := context.WithTimeout(ctx, Limits(ClaudeCode, call.Name).Total)
 	defer cancel()
 	// Nobody reads what a failed hook printed, because the only one who reads here is the agent.
-	request := Request{Client: ClaudeCode, Env: call.Env, Clean: func(string) string { return "" }}
+	request := Request{Client: ClaudeCode, Env: call.Env, Call: call.Call, Clean: func(string) string { return "" }}
 	r := &runner{
 		request: request, ending: ctx, project: call.View, projectDir: directory, directory: existing(directory),
 		home: value(call.Env, "HOME"), fixed: call.Fixed, ownProjectHooks: call.OwnProjectHooks,

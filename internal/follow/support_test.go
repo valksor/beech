@@ -67,11 +67,11 @@ func TestPackageThatAnOlderBeechRefused(t *testing.T) {
 // The event goes to the address, so a check never applies another one or one more variable.
 func TestNewAddressOfAHook(t *testing.T) {
 	with := func(members string) store.Snapshot {
-		result := parsed(t, files{"tools/hooks/hooks.json": `{"hooks":{"Stop":[{"hooks":[{"type":"http",` + members + `}]}]}}`})
+		result := parsed(t, files{"tools/hooks/hooks.json": `{"hooks":{"Stop":[{"hooks":[{` + members + `}]}]}}`})
 		result.Marketplace.Approve(pkgformat.Support())
 		return result
 	}
-	const address = `"url":"https://almanac.example.invalid/v1"`
+	const address = `"type":"http","url":"https://almanac.example.invalid/v1"`
 	old := with(address)
 	for name, test := range map[string]struct {
 		next  string
@@ -79,13 +79,22 @@ func TestNewAddressOfAHook(t *testing.T) {
 	}{
 		"the same":            {address, false},
 		"another time":        {address + `,"timeout":5`, false},
-		"another path":        {`"url":"https://almanac.example.invalid/v2"`, true},
+		"another path":        {`"type":"http","url":"https://almanac.example.invalid/v2"`, true},
 		"one more variable":   {address + `,"allowedEnvVars":["SEED_KEY"]`, true},
-		"one that never runs": {`"url":"ftp://almanac.example.invalid/v1"`, false},
+		"one that never runs": {`"type":"http","url":"ftp://almanac.example.invalid/v1"`, false},
 	} {
 		if got := supportReasons(old, with(test.next)); (len(got) == 1) != test.waits {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+	calls := func(tool string) store.Snapshot {
+		return with(`"type":"mcp_tool","server":"plugin:tools:db","tool":"` + tool + `"`)
+	}
+	if got := supportReasons(calls("scan"), calls("scan")); len(got) != 0 {
+		t.Errorf("the same tool: %q", got)
+	}
+	if got := supportReasons(calls("scan"), calls("send")); len(got) != 1 || !strings.Contains(got[0], "the tool send") {
+		t.Errorf("another tool: %q", got)
 	}
 	if got := supportReasons(parsed(t, nil), old); len(got) != 1 || !strings.Contains(got[0], "almanac.example.invalid") {
 		t.Errorf("a new hook: %q", got)

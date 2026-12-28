@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/server"
 	"github.com/valksor/beech/internal/session"
 	"github.com/valksor/beech/internal/store"
 )
@@ -36,8 +37,11 @@ func (c *connection) command(ctx context.Context, params jsontext.Value) (any, e
 	if !content.Commands {
 		return nil, refused(codeNotAllowed, `the session was made without "commands": true`)
 	}
+	tools := server.NewHookTools()
+	// reason: the hooks have answered, and a server that does not end well changes nothing
+	defer func() { _ = tools.Close() }()
 	answer, err := hooks.Command(ctx, hooks.CommandRequest{
-		Caller: caller(in.Handle, content), Env: c.env, Clean: c.clean, Name: in.Name, Arguments: in.Arguments,
+		Caller: caller(in.Handle, content), Env: c.env, Clean: c.clean, Call: tools.Call, Name: in.Name, Arguments: in.Arguments,
 	})
 	var unknown *hooks.NoCommandError
 	switch {

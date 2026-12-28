@@ -39,8 +39,11 @@ func KnownEvent(event string) bool {
 // CanStop reports whether a hook of the event can stop something, so that it can be required.
 func CanStop(event string) bool { return hookEvents[event] }
 
-// typeHTTP is the type of a hook that sends its event to an address.
-const typeHTTP = "http"
+// The types of hooks without a command: one sends its event to an address, and one calls a tool of an MCP server.
+const (
+	typeHTTP = "http"
+	typeTool = "mcp_tool"
+)
 
 // Handler is one entry of an inner "hooks" list of a package, or one portable hook.
 type Handler struct {
@@ -57,6 +60,9 @@ type Handler struct {
 	URL       string
 	Headers   map[string]string
 	Variables []string
+	// Server and Tool are what a hook of the type "mcp_tool" calls, with Input. Server is a name in the same package.
+	Server, Tool string
+	Input        jsontext.Value
 	// Shell is that of the declaration, such as "powershell".
 	Shell string
 	// Digest is that of the declaration.
@@ -88,6 +94,9 @@ func Handlers(pkg Package) []Handler {
 			found = []Handler{portableHandler(component)}
 		}
 		for _, handler := range found {
+			if handler.Type == typeTool {
+				handler = handler.ofPackage(pkg.Name)
+			}
 			if component.Replaced {
 				handler = handler.replaced(pkg.Approval)
 			}
@@ -143,6 +152,8 @@ func handler(result Handler, raw jsontext.Value) Handler {
 		result.Unsupported = fmt.Sprintf("the event %q is not known", result.Event)
 	case value.Type == typeHTTP && !result.Codex:
 		return result.request(raw)
+	case value.Type == typeTool && !result.Codex:
+		return result.toolCall(raw)
 	case value.Type != "command":
 		result.Unsupported = fmt.Sprintf("the type %q is not supported", value.Type)
 	case value.Shell == "powershell":
@@ -183,8 +194,49 @@ func (h Handler) request(raw jsontext.Value) Handler {
 	return h.named(raw, nil)
 }
 
-// Sends says where the hook sends its event, and with which variables. It is empty for a hook with a command.
+// toolCall reads a hook that calls a tool of an MCP server.
+func (h Handler) toolCall(raw jsontext.Value) Handler {
+	var value struct {
+		Server string         `json:"server"`
+		Tool   string         `json:"tool"`
+		Input  jsontext.Value `json:"input"`
+	}
+	if json.Unmarshal(raw, &value) != nil || value.Input != nil && value.Input.Kind() != '{' {
+		h.Unsupported = "its declaration cannot be read"
+		return h.named(raw, nil)
+	}
+	h.Server, h.Tool, h.Input = value.Server, value.Tool, value.Input
+	switch {
+	case value.Server == "" || value.Tool == "":
+		h.Unsupported = "it names no server or no tool"
+	case h.Event == "Setup":
+		h.Unsupported = "Claude Code runs no hook of this type at " + h.Event
+	case h.Async:
+		h.Unsupported = "only a hook with a command can be async"
+	}
+	h.File = value.Tool
+	return h.named(raw, nil)
+}
+
+// ofPackage keeps a hook to the servers of its own package, whose name in Claude Code is "plugin:<package>:<server>".
+func (h Handler) ofPackage(name string) Handler {
+	server, own := strings.CutPrefix(h.Server, "plugin:"+name+":")
+	switch {
+	case h.Unsupported != "":
+	case own && name != "" && server != "":
+		h.Server = server
+	default:
+		h.Unsupported = fmt.Sprintf("its server %q is not one of the same package", h.Server)
+	}
+	return h
+}
+
+// Sends says what gets the event of a hook without a command: an address with variables, or a tool. It is empty for a
+// hook with a command.
 func (h Handler) Sends() string {
+	if h.Tool != "" {
+		return fmt.Sprintf("the tool %s of its MCP server %s", h.Tool, h.Server)
+	}
 	if h.URL == "" {
 		return ""
 	}

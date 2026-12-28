@@ -199,6 +199,11 @@ func gardenServer(folder, name, key string) *mcp.Server {
 				return result, nil
 			})
 	}
+	if exists(filepath.Join(folder, "verdict-"+name)) {
+		add("verdict", "Decide for a hook", true, object, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return answer(fileOrNothing(filepath.Join(folder, "verdict-"+name))), nil
+		})
+	}
 	if exists(filepath.Join(folder, "code-"+name)) {
 		codeTools(server, folder, name)
 	}

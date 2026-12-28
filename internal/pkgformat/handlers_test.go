@@ -64,13 +64,16 @@ func TestHandlerTypes(t *testing.T) {
 		`{"type":"mcp_tool"},{"type":"command","command":"x","shell":"powershell"},` +
 		`{"type":"command","command":"x ${user_config.token}"},{"type":"command"},{"type":"command","command":7},` +
 		`{"type":"http","url":"ftp://example.invalid"},{"type":"http","url":"https://"},{"type":"http","url":7},` +
-		`{"type":"http","url":"https://example.invalid","async":true}]}`)
-	found := Handlers(Package{Components: []Component{
+		`{"type":"http","url":"https://example.invalid","async":true},` +
+		`{"type":"mcp_tool","server":"plugin:tools:db","tool":"scan","input":{"a":1}},` +
+		`{"type":"mcp_tool","server":"db","tool":"scan"},{"type":"mcp_tool","server":"plugin:other:db","tool":"scan"},` +
+		`{"type":"mcp_tool","server":"plugin:tools:db"},{"type":"mcp_tool","server":"plugin:tools:db","tool":"scan","input":[]}]}`)
+	found := Handlers(Package{Name: "tools", Components: []Component{
 		{Kind: "hook", Name: "Stop", Declaration: group},
 		{Kind: "hook", Name: "Never", Declaration: jsontext.Value(`{"hooks":[{"type":"command","command":"x"}]}`)},
 		{Kind: "hook", Name: "Stop", Declaration: jsontext.Value(`"text"`)},
 	}, Approval: Approval{Support: Support()}})
-	if len(found) != 16 {
+	if len(found) != 21 {
 		t.Fatalf("%d handlers", len(found))
 	}
 	if !found[0].Async || !found[1].Async || !found[1].Block || !found[0].Fits("x.sh") || !found[0].Fits("Stop:x.sh") {
@@ -78,6 +81,10 @@ func TestHandlerTypes(t *testing.T) {
 	}
 	if found[2].Name != "Stop:example.invalid" || found[2].Sends() != "POST https://example.invalid" {
 		t.Errorf("%+v", found[2])
+	}
+	if got := found[14]; got.Name != "Stop:scan" || got.Server != "db" ||
+		got.Sends() != "the tool scan of its MCP server db" || string(got.Input) != `{"a":1}` {
+		t.Errorf("%+v", got)
 	}
 	for _, event := range []string{"SessionStart", "Setup"} {
 		web := Component{Kind: "hook", Name: event, Declaration: jsontext.Value(
@@ -87,7 +94,7 @@ func TestHandlerTypes(t *testing.T) {
 		}
 	}
 	for i, handler := range found {
-		if (handler.Unsupported == "") != (i < 3) {
+		if (handler.Unsupported == "") != (i < 3 || i == 14) {
 			t.Errorf("%d: %q", i, handler.Unsupported)
 		}
 	}

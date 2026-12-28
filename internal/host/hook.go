@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/server"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -55,9 +56,12 @@ func (c *connection) hook(ctx context.Context, params jsontext.Value) (any, erro
 			return nil, refused(codeBadRequest, `"cwd" is not a valid text`)
 		}
 	}
+	tools := server.NewHookTools()
+	// reason: the hooks have answered, and a server that does not end well changes nothing
+	defer func() { _ = tools.Close() }()
 	answer, err := hooks.RunHost(ctx, hooks.HostEvent{
 		Client: content.Client, Name: event, Directory: directory, Caller: caller(handle, content), Env: c.env,
-		Clean: c.clean, Members: members,
+		Clean: c.clean, Call: tools.Call, Members: members,
 	})
 	switch {
 	case errors.Is(err, hooks.ErrToolShape):

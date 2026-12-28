@@ -19,6 +19,7 @@ var Since = map[string]int{
 	"event PostToolBatch": 2, "event TaskCreated": 2, "event TaskCompleted": 2, "event TeammateIdle": 2,
 	"event ConfigChange": 2, "event PreModelSwitch": 2, "event Elicitation": 2, "event ElicitationResult": 2,
 	"type " + typeHTTP: 3,
+	"type " + typeTool: 4,
 }
 
 // replacing is the rule that hooks of the marketplace entry replace those of the package.

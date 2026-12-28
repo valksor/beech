@@ -25,6 +25,8 @@ type CommandRequest struct {
 	Env    []string
 	// Clean makes text that a hook printed safe for the terminal of a person.
 	Clean func(string) string
+	// Call is that of a Request.
+	Call Caller
 	// Name is as the person typed it, and Arguments all that followed.
 	Name, Arguments string
 }
@@ -64,7 +66,7 @@ func Command(ctx context.Context, request CommandRequest) (_ CommandAnswer, err 
 	ctx, cancel := context.WithTimeout(ctx, Limits(ClaudeCode, expansion).Total)
 	defer cancel()
 	r := &runner{
-		request: Request{Client: ClaudeCode, Env: request.Env, Caller: request.Caller, Clean: request.Clean},
+		request: Request{Client: ClaudeCode, Env: request.Env, Caller: request.Caller, Clean: request.Clean, Call: request.Call},
 		ending:  ctx, projectDir: view.Directory, home: value(request.Env, "HOME"),
 		started: item.PackageName(),
 	}

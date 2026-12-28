@@ -154,11 +154,11 @@ func (s *session) serving(ctx context.Context) (context.Context, func()) {
 }
 
 // on runs do with the connection to a server. A request that the server did not get is sent once more.
-func (s *session) on(ctx context.Context, view catalog.View, server catalog.Server, modes upstream.Modes,
+func on(ctx context.Context, pool *upstream.Pool, view catalog.View, server catalog.Server, modes upstream.Modes,
 	do func(*upstream.Session) error,
 ) error {
 	for attempt := 0; ; attempt++ {
-		connection, release, err := s.pool.Use(ctx, view, server, modes)
+		connection, release, err := pool.Use(ctx, view, server, modes)
 		if err != nil {
 			return err
 		}
@@ -299,7 +299,7 @@ func (s *session) perform(ctx context.Context, view catalog.View, server catalog
 		return denied
 	}
 	var result *mcp.CallToolResult
-	err := s.on(ctx, view, server, modesOf(in.request), func(connection *upstream.Session) error {
+	err := on(ctx, s.pool, view, server, modesOf(in.request), func(connection *upstream.Session) error {
 		tools, err := list(connection)
 		if err != nil {
 			return err

@@ -207,8 +207,12 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 	if err != nil {
 		return answer{}, "", err
 	}
-	if h.URL != "" {
+	switch {
+	case h.URL != "":
 		result, err = r.send(j, input)
+		return result, "", err
+	case h.Tool != "":
+		result, err = r.call(j, input)
 		return result, "", err
 	}
 	command, directory, err := r.prepare(r.ending, h)
@@ -242,13 +246,17 @@ func (r *runner) start(j job) (result answer, stderr string, err error) {
 	if h.Portable {
 		result, err = readPortable(name, ran.ExitCode, ran.Stdout)
 	} else {
-		strict := len(h.needs) > 0 || (h.Block || r.project.Session.DenyFailures) && !stops(name)
-		result, err = readAnswer(name, ran.ExitCode, ran.Stdout, ran.Stderr, strict)
+		result, err = readAnswer(name, ran.ExitCode, ran.Stdout, ran.Stderr, r.strict(h))
 	}
 	if err == nil && !command.Decides() {
 		err = undecided(&result)
 	}
 	return result, stderr, shellFailed(ran.NoHereDocument, err)
+}
+
+// strict reports whether a failure of the hook blocks, so that its answer has to be one that can be read.
+func (r *runner) strict(h *found) bool {
+	return len(h.needs) > 0 || (h.Block || r.project.Session.DenyFailures) && !stops(r.event.name)
 }
 
 // slowError is a hook that did not end in its time, in seconds.

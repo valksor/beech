@@ -20,6 +20,7 @@ import (
 	"github.com/valksor/beech/internal/buildinfo"
 	"github.com/valksor/beech/internal/catalog"
 	profiles "github.com/valksor/beech/internal/connect"
+	"github.com/valksor/beech/internal/hooks"
 	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/upstream"
@@ -204,6 +205,10 @@ func (s *session) endCalls(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		ctx, stop := s.serving(ctx)
 		defer stop()
+		if call, ok := request.(*mcp.CallToolRequest); ok {
+			// The hooks of the call share its servers.
+			ctx = context.WithValue(ctx, toolsKey{}, hooks.Caller(HookTools{s.pool, modesOf(call)}.Call))
+		}
 		return next(ctx, method, request)
 	}
 }

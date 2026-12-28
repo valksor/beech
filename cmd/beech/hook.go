@@ -12,6 +12,7 @@ import (
 
 	"github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/hooks"
+	"github.com/valksor/beech/internal/server"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -62,8 +63,11 @@ func runHook(ctx context.Context, args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	tools := server.NewHookTools()
+	// reason: the client has its answer, and a server that does not end well changes nothing
+	defer func() { _ = tools.Close() }()
 	request := hooks.Request{
-		Client: args[0], Ask: *ask, Caller: caller, Env: os.Environ(), Input: input, Clean: escapeLines,
+		Client: args[0], Ask: *ask, Caller: caller, Env: os.Environ(), Input: input, Clean: escapeLines, Call: tools.Call,
 	}
 	// A person can start the person-only commands as prompts of the client, so its events keep the session ID.
 	request.Prompts = func() bool {

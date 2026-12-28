@@ -59,6 +59,8 @@ type HostEvent struct {
 	Caller    catalog.Caller
 	Env       []string
 	Clean     func(string) string
+	// Call is that of a Request.
+	Call Caller
 	// Members are those of the event, by their names in Claude Code.
 	Members map[string]jsontext.Value
 }
@@ -94,7 +96,7 @@ func RunHost(ctx context.Context, sent HostEvent) (_ HostAnswer, err error) {
 	ctx, cancel := context.WithTimeout(ctx, Limits(ClaudeCode, sent.Name).Total)
 	defer cancel()
 	r := &runner{
-		request: Request{Client: client, Env: sent.Env, Caller: sent.Caller, Clean: sent.Clean}, ending: ctx,
+		request: Request{Client: client, Env: sent.Env, Caller: sent.Caller, Clean: sent.Clean, Call: sent.Call}, ending: ctx,
 		projectDir: sent.Caller.Dir, home: value(sent.Env, "HOME"), ownProjectHooks: sent.Client == ClaudeCode,
 	}
 	name, err := encode(sent.Name)
