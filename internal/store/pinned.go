@@ -31,8 +31,13 @@ func CheckSource(address, ref string) error {
 // PreparePinned fetches a source at exactly the commits of an export, and refuses another result. before is the source
 // of that name here, or nil.
 func (s Store) PreparePinned(ctx context.Context, pin Pinned, before *Source) (_ *Candidate, err error) {
-	others := &remotes{selection: selection{chosen: pin.Chosen}, pins: map[string]string{}}
+	others := &remotes{selection: selection{chosen: pin.Chosen}, pins: map[string]string{},
+		pinnedBundles: map[bundleKey]string{}}
 	for _, commit := range pin.Commits {
+		if commit.Bundle {
+			others.pinnedBundles[bundleKey{commit.Package, commit.Source}] = commit.Commit
+			continue
+		}
 		others.pins[commit.Package] = commit.Commit
 		// Without a choice and with too many repositories, these are the ones that are read.
 		if commit.Package != "" {
@@ -61,6 +66,11 @@ func checkPinned(pin Pinned, candidate *Candidate) error {
 			return fmt.Errorf("the package %q cannot be read at its commit: %w", name, candidate.others.failed[name])
 		}
 	}
+	for key, why := range candidate.others.failedBundles {
+		if candidate.others.pinnedBundles[key] != "" {
+			return fmt.Errorf("the MCP bundle %s of the package %q cannot be read as in the file: %w", key.name, key.pkg, why)
+		}
+	}
 	key := func(c Commit) string { return c.Package + " " + c.Commit }
 	var want, got []string
 	for _, commit := range pin.Commits {
@@ -81,7 +91,7 @@ func checkPinned(pin Pinned, candidate *Candidate) error {
 }
 
 func (p Pinned) pinned(name string) bool {
-	return slices.ContainsFunc(p.Commits, func(c Commit) bool { return c.Package == name })
+	return slices.ContainsFunc(p.Commits, func(c Commit) bool { return c.Package == name && !c.Bundle })
 }
 
 // source gets the commit of the source itself.

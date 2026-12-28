@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // Since has what Beech learned to run after its first releases, with the support level that brought it: "event <name>"
-// and "type <name>" of a hook, and what else decides if a hook runs. What is not here has level 0. Each addition takes the next level, so that nobody gets
-// something that they approved as "not supported". Only tests change it.
+// and "type <name>" of a hook, and what else decides if something runs. What is not here has level 0. Each addition
+// takes the next level, so that nobody gets something that they approved as "not supported". Only tests change it.
 //
-// Only Handlers looks at it. Whatever else Beech learns to run needs a key and a check of its own: a kind or a form of
-// an MCP server, a shell of a hook, or a place where the parser did not find hooks before.
+// Handlers looks at the hooks, and Approve at the servers of bundles. Whatever else Beech learns to run needs a key and
+// a check of its own: a kind or a form of an MCP server, a shell of a hook, or a place where the parser did not find
+// hooks before.
 var Since = map[string]int{
 	replacing:     1,
 	"event Setup": 2, "event InstructionsLoaded": 2, "event PermissionDenied": 2, "event Interrupt": 2,
@@ -21,6 +23,7 @@ var Since = map[string]int{
 	"type " + typeHTTP: 3,
 	"type " + typeTool: 4,
 	itemHooks:          5,
+	bundles:            6,
 }
 
 // replacing is the rule that hooks of the marketplace entry replace those of the package.
@@ -41,6 +44,11 @@ type Approval struct {
 func (m Marketplace) Approve(support int) {
 	for i := range m.Packages {
 		m.Packages[i].Approval = Approval{support, m.Name}
+		for c := range m.Packages[i].Components {
+			component := &m.Packages[i].Components[c]
+			component.Waits = component.Kind == KindServer && support < Since[bundles] &&
+				strings.HasPrefix(component.File, BundlesFolder+"/")
+		}
 	}
 }
 

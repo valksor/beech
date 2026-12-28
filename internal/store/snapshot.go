@@ -22,7 +22,7 @@ import (
 const (
 	snapshotFile = "snapshot.json"
 	// snapshotFormat changes with each change of what the parser stores.
-	snapshotFormat = 7
+	snapshotFormat = 8
 )
 
 // Snapshot is the content of snapshot.json.
@@ -50,6 +50,7 @@ func (s Snapshot) Waits() []string {
 		if pkg.NoCopy {
 			result = append(result, "can use the package "+pkg.Name)
 		}
+		result = append(result, waitingBundles(pkg)...)
 		for _, handler := range pkgformat.Handlers(pkg) {
 			switch what := handler.Name + " of " + pkg.Name; {
 			case handler.Waits && handler.Unsupported == "":
@@ -66,17 +67,19 @@ func noCopy(market string) string {
 	return fmt.Sprintf("the snapshot has no copy of this package: run \"beech source update %s\"", market)
 }
 
-// Commit is one commit that the snapshot holds.
+// Commit is one commit that the snapshot holds, or the SHA-256 of one download.
 type Commit struct {
 	Source string `json:"source"`
 	Commit string `json:"commit"`
 	// Package is set for the commit of another repository, which holds this package.
 	Package string `json:"package,omitempty"`
+	// Bundle means the download of an MCP bundle that the package names.
+	Bundle bool `json:"bundle,omitzero"`
 }
 
 // Revision is the commit that the package is from: that of its own repository, or else that of the marketplace.
 func (s Snapshot) Revision(pkg string) string {
-	if i := slices.IndexFunc(s.Commits, func(c Commit) bool { return c.Package == pkg }); i >= 0 {
+	if i := slices.IndexFunc(s.Commits, func(c Commit) bool { return c.Package == pkg && !c.Bundle }); i >= 0 {
 		return s.Commits[i].Commit
 	}
 	if i := slices.IndexFunc(s.Commits, func(c Commit) bool { return c.Package == "" }); i >= 0 {
@@ -158,12 +161,15 @@ func build(
 
 	result = Snapshot{Format: snapshotFormat, Dir: dest, Source: commit.Source, Ref: ref, Commits: []Commit{commit},
 		Support: others.level(), Marketplace: market}
-	market.Approve(result.Support)
 	for _, pkg := range market.Packages {
 		if pkg.Origin != nil && pkg.Origin.Commit != "" {
-			result.Commits = append(result.Commits, Commit{pkg.Origin.Address, pkg.Origin.Commit, pkg.Name})
+			result.Commits = append(result.Commits, Commit{Source: pkg.Origin.Address, Commit: pkg.Origin.Commit, Package: pkg.Name})
 		}
 	}
+	if err := others.openBundles(ctx, root, &result, &copies); err != nil {
+		return result, err
+	}
+	market.Approve(result.Support)
 	result.ID = snapshotID(result.Commits, result.NotChosen()...)
 	if result.Digest, err = digest(dest); err != nil {
 		return result, err
@@ -210,12 +216,14 @@ type storedPackage struct {
 
 // reparse reads the stored tree with the parser of this Beech. It adds what only the commit knew.
 func reparse(dir, name string, old header) (Snapshot, error) {
-	kept := map[string]storedPackage{}
+	kept, listed := map[string]storedPackage{}, map[string][]pkgformat.Component{}
 	for _, raw := range old.Marketplace.Packages {
 		var pkg storedPackage
-		// reason: a package of another form has nothing that this Beech can use
-		if json.Unmarshal(raw, &pkg) == nil && pkg.Origin != nil &&
-			(pkg.Origin.Commit != "" || pkg.NotChosen || pkg.Unavailable != "") {
+		if json.Unmarshal(raw, &pkg) != nil {
+			continue // reason: a package of another form has nothing that this Beech can use
+		}
+		listed[pkg.Name] = pkg.Components
+		if pkg.Origin != nil && (pkg.Origin.Commit != "" || pkg.NotChosen || pkg.Unavailable != "") {
 			kept[pkg.Name] = pkg
 		}
 	}
@@ -229,6 +237,7 @@ func reparse(dir, name string, old header) (Snapshot, error) {
 	}
 	for i := range market.Packages {
 		pkg := &market.Packages[i]
+		keepProblems(pkg, listed[pkg.Name])
 		switch was, known := kept[pkg.Name]; {
 		case was.NotChosen:
 			skip(name, pkg)

@@ -379,3 +379,38 @@ func TestReasonsWhenTheLayoutChanges(t *testing.T) {
 		}
 	}
 }
+
+// Nothing in a marketplace can pin a bundle, so a person approves each new content.
+func TestNewContentOfABundle(t *testing.T) {
+	of := func(sums ...string) store.Snapshot {
+		snapshot := store.Snapshot{Marketplace: pkgformat.Marketplace{Name: "m", Packages: []pkgformat.Package{{Name: "a"}}}}
+		for _, sum := range sums {
+			snapshot.Commits = append(snapshot.Commits,
+				store.Commit{Source: "https://x.example.invalid/a.mcpb", Commit: sum, Package: "a", Bundle: true})
+		}
+		return snapshot
+	}
+	if got := Reasons(of("one"), of("one"), config.Config{}, nil); len(got) != 0 {
+		t.Errorf("the same content: %q", got)
+	}
+	got := Reasons(of("one"), of("two"), config.Config{}, nil)
+	if len(got) != 1 || !strings.Contains(got[0], "a has new content of the MCP bundle https://x.example.invalid/a.mcpb") {
+		t.Errorf("%q", got)
+	}
+}
+
+// The server of a bundle is new support, so a source that an older Beech approved waits.
+func TestBundleServerWithAnOlderApproval(t *testing.T) {
+	server := pkgformat.Component{Kind: pkgformat.KindServer, Name: "soil", File: pkgformat.BundlesFolder + "/x/manifest.json"}
+	of := func(support int, components ...pkgformat.Component) store.Snapshot {
+		market := pkgformat.Marketplace{Name: "m", Packages: []pkgformat.Package{{Name: "a", Components: components}}}
+		market.Approve(support)
+		return store.Snapshot{Marketplace: market, Support: support}
+	}
+	if got := supportReasons(of(1), of(1, server)); len(got) != 1 || !strings.Contains(got[0], "soil from a bundle") {
+		t.Errorf("%q", got)
+	}
+	if got := supportReasons(of(pkgformat.Support()), of(pkgformat.Support(), server)); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+}

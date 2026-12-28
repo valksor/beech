@@ -3,7 +3,6 @@ package pkgformat
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"path"
 	"strings"
 )
 
@@ -165,9 +164,10 @@ func (r *reader) serverKind(key, defaultFile, wrapper string) {
 			continue
 		}
 		var text string
-		if json.Unmarshal(from.value, &text) == nil &&
-			(strings.Contains(text, "://") || path.Ext(text) == ".mcpb" || path.Ext(text) == ".dxt") {
-			r.add(r.component("mcp-bundle", text, from.file, nil))
+		if json.Unmarshal(from.value, &text) == nil && kind == KindServer && isBundle(text) {
+			if server, ok := r.bundle(text, from.file); ok {
+				byName[server.Name] = server
+			}
 			continue
 		}
 		if file, ok := r.path(from); ok {

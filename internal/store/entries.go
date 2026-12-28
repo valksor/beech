@@ -38,6 +38,10 @@ type remotes struct {
 	// failed and submodules are of the last build, by package name.
 	failed     map[string]error
 	submodules map[string][]string
+	// downloads are kept for the second build as clones are. The other two are pins and failed for the MCP bundles.
+	downloads     map[string]download
+	pinnedBundles map[bundleKey]string
+	failedBundles map[bundleKey]error
 }
 
 // level is that of the approval of what is read: a person approves all that this Beech can run.

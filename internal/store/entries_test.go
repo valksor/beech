@@ -103,7 +103,7 @@ func TestEntriesOfOtherRepositories(t *testing.T) {
 			len(pkg.Items) != 1 {
 			t.Errorf("%s: %+v %+v", name, pkg, pkg.Origin)
 		}
-		if !slices.Contains(snapshot.Commits, Commit{other, want.commit, name}) {
+		if !slices.Contains(snapshot.Commits, Commit{Source: other, Commit: want.commit, Package: name}) {
 			t.Errorf("%s: %+v", name, snapshot.Commits)
 		}
 	}

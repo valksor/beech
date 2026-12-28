@@ -183,6 +183,12 @@ func (f File) checkSources() error {
 func checkCommits(commits []store.Commit) error {
 	seen := map[string]bool{}
 	for _, commit := range commits {
+		if commit.Bundle {
+			if !digestForm.MatchString(commit.Commit) || !pkgformat.ValidName(commit.Package) || commit.Source == "" {
+				return fmt.Errorf("the MCP bundle %q of %q is not valid", commit.Source, commit.Package)
+			}
+			continue
+		}
 		switch {
 		case !commitForm.MatchString(commit.Commit):
 			return fmt.Errorf("%q is not a commit", commit.Commit)

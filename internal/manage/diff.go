@@ -225,8 +225,11 @@ func oneLine[T any](text func(T) string) func(T) []string {
 }
 
 func commitText(commit store.Commit) string {
-	if commit.Package == "" {
+	switch {
+	case commit.Package == "":
 		return commit.Commit
+	case commit.Bundle:
+		return fmt.Sprintf("SHA-256 %s (MCP bundle of the package %s, from %s)", commit.Commit, commit.Package, commit.Source)
 	}
 	return fmt.Sprintf("%s (package %s, from %s)", commit.Commit, commit.Package, commit.Source)
 }

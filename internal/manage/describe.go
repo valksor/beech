@@ -55,7 +55,7 @@ func PrintRulesFor(out *Lines, home store.Store, snapshot store.Snapshot) {
 }
 
 var runnable = []string{
-	"hook", "portable-hook", "mcp-server", "mcp-bundle", "lsp-server", "monitor", "program", "workflow", "module",
+	"hook", "portable-hook", "mcp-server", "lsp-server", "monitor", "program", "workflow", "module",
 }
 
 // Describe shows what a person approves: what can run, the licenses and what Beech does not support.
@@ -76,6 +76,9 @@ func Describe(out *Lines, snapshot store.Snapshot) {
 		// The other commits are shown with their packages.
 		if commit.Package == "" {
 			line(out, "  commit: %s", commit.Commit)
+		}
+		if commit.Bundle {
+			line(out, "  MCP bundle: %s", commitText(commit))
 		}
 	}
 	line(out, "  snapshot: %s", snapshot.ID)

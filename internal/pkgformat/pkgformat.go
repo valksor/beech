@@ -125,6 +125,8 @@ type Component struct {
 	Declaration jsontext.Value `json:"declaration,omitempty"`
 	// Replaced means that the marketplace entry declares hooks of the same event, which count in place of this one.
 	Replaced bool `json:"replaced,omitzero"`
+	// Waits means that this Beech can run it, and the one with which a person approved the package could not.
+	Waits bool `json:"-"`
 }
 
 type object = map[string]jsontext.Value

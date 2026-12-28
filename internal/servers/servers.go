@@ -106,6 +106,10 @@ func read(component pkgformat.Component, layout string) (Definition, error) {
 	if component.Name == "" {
 		return d, errors.New("it has no name")
 	}
+	if component.Waits {
+		return d, errors.New("it is from an MCP bundle, which was not supported when you approved it: " +
+			"run \"beech source update\"")
+	}
 	var keys map[string]jsontext.Value
 	if err := json.Unmarshal(component.Declaration, &keys); err != nil || keys == nil {
 		return d, errors.New("the declaration is not an object")

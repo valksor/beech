@@ -133,8 +133,8 @@ func (s Store) Snapshot(name string, source Source) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("%s: %w", file, err)
 	}
 	var stored Snapshot
-	// Format 6 has the same fields except for the optional scan warnings.
-	if old.Format == snapshotFormat || old.Format == 6 {
+	// Format 6 and 7 have the same fields, except for the optional scan warnings and the MCP bundles.
+	if old.Format <= snapshotFormat && old.Format >= 6 {
 		if err := DecodeJSON(file, data, &stored); err != nil {
 			return Snapshot{}, err
 		}
@@ -321,7 +321,7 @@ func (s Store) prepareSource(ctx context.Context, name string, change selection)
 // keeps refuses a new snapshot that loses a package only because its repository gave nothing.
 func (s Store) keeps(name string, seen Source, candidate *Candidate) error {
 	failed := candidate.others.failed
-	if len(failed) == 0 {
+	if len(failed)+len(candidate.others.failedBundles) == 0 {
 		return nil
 	}
 	old, err := s.Snapshot(name, seen)
@@ -332,6 +332,13 @@ func (s Store) keeps(name string, seen Source, candidate *Candidate) error {
 		if why := failed[pkg.Name]; why != nil && pkg.Unavailable == "" {
 			return fmt.Errorf("the repository of the package %q cannot be read, so nothing changed: "+
 				"run the command again later: %w", pkg.Name, why)
+		}
+	}
+	for _, commit := range old.Commits {
+		why := candidate.others.failedBundles[bundleKey{commit.Package, commit.Source}]
+		if commit.Bundle && why != nil {
+			return fmt.Errorf("the MCP bundle %s of the package %q cannot be read, so nothing changed: "+
+				"run the command again later: %w", commit.Source, commit.Package, why)
 		}
 	}
 	return nil
