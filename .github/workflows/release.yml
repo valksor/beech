@@ -83,14 +83,14 @@ jobs:
           done
           sha256sum --check SHA256SUMS
 
-      # The next jobs take both by their IDs. They stay for a week, so that a job that failed can run again.
+      # The next jobs take both by their IDs. They stay, so that a job that failed can run again.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: archives
         with:
           name: release-archives
           path: ${{ runner.temp }}/archives/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3 # the most that the repository allows
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: notes
@@ -98,7 +98,7 @@ jobs:
           name: release-notes
           path: ${{ runner.temp }}/notes/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3 # the most that the repository allows
 
       - name: Remove the containers
         if: always()

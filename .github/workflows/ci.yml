@@ -91,7 +91,7 @@ jobs:
           name: beech
           path: dist/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3 # the most that the repository allows
 
       - name: Remove the containers
         if: always()

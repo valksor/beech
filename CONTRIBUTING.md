@@ -42,7 +42,7 @@ The workflow adds the section of the version to `CHANGELOG.md` and commits that 
 | `master` has the commit `Release <version>` | What to do |
 |---|---|
 | No | Nothing is published. Push the repair with an entry of its own, and with `[minor]` or `[major]` again if you need it |
-| Yes, and it is the last commit | Do not push. Run the failed jobs again within 7 days: they use the same commit and the same files |
+| Yes, and it is the last commit | Do not push. Run the failed jobs again within 3 days: they use the same commit and the same files |
 | Yes, and it does not help or there are newer commits | That version stays without a release. The next push takes the next version and repeats its entries. Remove the draft of the old one, if there is one |
 
 To test without a release, start the workflow `CI` by hand.
