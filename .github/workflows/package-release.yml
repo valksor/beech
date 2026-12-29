@@ -1,0 +1,320 @@
+name: Package release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      archives:
+        required: true
+        type: string
+    secrets:
+      MACOS_CERT_P12:
+        required: true
+      MACOS_CERT_PASSWORD:
+        required: true
+      APPLE_API_KEY_P8:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER_ID:
+        required: true
+    outputs:
+      archives:
+        value: ${{ jobs.package.outputs.archives }}
+
+permissions:
+  contents: read
+
+jobs:
+  sign-macos:
+    if: >-
+      github.repository == 'valksor/beech' && github.event_name == 'push' &&
+      github.workflow_ref == 'valksor/beech/.github/workflows/release.yml@refs/heads/master'
+    runs-on:
+      group: signing
+      labels: [self-hosted, macOS, ARM64, macos-signing]
+    environment: release-signing
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.upload.outputs.artifact-id }}
+    defaults:
+      run:
+        shell: /bin/bash --noprofile --norc -euo pipefail {0}
+    env:
+      PATH: /usr/bin:/bin:/usr/sbin:/sbin
+      VERSION: ${{ inputs.version }}
+      DEVELOPER_ID_G2_SHA256: f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
+    steps:
+      - name: Mask the runner home directory
+        run: printf '::add-mask::%s\n' "${HOME//%/%25}"
+      - name: Check out the Ripwire pin as text
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/stage-ripwire.sh
+            /scripts/ripwire-notices/
+          sparse-checkout-cone-mode: false
+      - name: Download build archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.archives }}
+          path: ${{ runner.temp }}/beech-sign-input
+      - name: Validate the archive and upstream Ripwire
+        run: |
+          umask 077
+          /usr/bin/python3 - <<'PY'
+          import hashlib, os, pathlib, re, shutil, tarfile, urllib.request
+          version = os.environ['VERSION']
+          if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+              raise ValueError('Invalid release version')
+          pin = pathlib.Path(os.environ['GITHUB_WORKSPACE'], 'scripts/stage-ripwire.sh').read_text()
+          versions = re.findall(r'^name=ripwire-([0-9]+\.[0-9]+\.[0-9]+)-\$platform$', pin, re.M)
+          urls = re.findall(r'https://github\.com/redhat-et/ripwire/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/\$name\.tar\.gz', pin)
+          hashes = re.findall(r'^\s*darwin/arm64\) platform=macos-arm64; digest=([0-9a-f]{64}) ;;$', pin, re.M)
+          if len(versions) != 1 or urls != versions or len(hashes) != 1:
+              raise ValueError('Invalid or ambiguous Ripwire pin')
+          rv = versions[0]
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          work = temp / 'beech-sign-work'
+          work.mkdir(mode=0o700)
+          bundle = work / 'bundle'
+          bundle.mkdir()
+          archive = temp / 'beech-sign-input' / f'beech-v{version}-darwin-arm64.tar.gz'
+          expected_files = {'beech', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'libexec/ripwire/ripwire', 'libexec/ripwire/LICENSE'}
+          notices = 'libexec/ripwire/notices/'
+          source_notices = pathlib.Path(os.environ['GITHUB_WORKSPACE'], 'scripts/ripwire-notices')
+          if not source_notices.is_dir() or source_notices.is_symlink():
+              raise ValueError('Ripwire notices directory is missing')
+          for source in source_notices.rglob('*'):
+              if source.is_symlink() or not (source.is_dir() or source.is_file()):
+                  raise ValueError('Unexpected Ripwire notice: ' + str(source.relative_to(source_notices)))
+              if source.is_file():
+                  expected_files.add(notices + source.relative_to(source_notices).as_posix())
+          if notices + 'THIRD_PARTY.md' not in expected_files:
+              raise ValueError('Ripwire notices are missing')
+          expected_dirs = set()
+          for name in expected_files:
+              parent = pathlib.PurePosixPath(name).parent
+              while str(parent) != '.':
+                  expected_dirs.add(str(parent))
+                  parent = parent.parent
+          with tarfile.open(archive, 'r:gz') as tar:
+              seen, members = set(), []
+              for member in tar:
+                  raw = member.name
+                  name = raw[:-1] if member.isdir() and raw.endswith('/') else raw
+                  if not name or any(p in ('', '.', '..') for p in name.split('/')) or '\\' in name:
+                      raise ValueError('Invalid archive path: ' + raw)
+                  if name in seen:
+                      raise ValueError('Duplicate archive path: ' + name)
+                  seen.add(name)
+                  if member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and name in expected_files:
+                      members.append((member, name))
+                  elif member.isdir() and name in expected_dirs:
+                      pass
+                  else:
+                      raise ValueError('Unexpected archive member: ' + name)
+              if not expected_files <= seen:
+                  raise ValueError('Missing expected archive files')
+              for member, name in members:
+                  target = bundle.joinpath(*name.split('/'))
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with tar.extractfile(member) as source, target.open('xb') as dest:
+                      shutil.copyfileobj(source, dest)
+                  target.chmod(0o755 if name in ('beech', 'libexec/ripwire/ripwire') else 0o644)
+          name = f'ripwire-{rv}-macos-arm64'
+          url = f'https://github.com/redhat-et/ripwire/releases/download/v{rv}/{name}.tar.gz'
+          upstream = work / 'upstream.tar.gz'
+          with urllib.request.urlopen(url, timeout=60) as response, upstream.open('xb') as dest:
+              if not response.geturl().startswith('https://'):
+                  raise ValueError('Upstream redirect is not HTTPS')
+              shutil.copyfileobj(response, dest)
+          with upstream.open('rb') as source:
+              digest = hashlib.sha256(source.read()).hexdigest()
+          if digest != hashes[0]:
+              raise ValueError('Upstream checksum mismatch')
+          with tarfile.open(upstream, 'r:gz') as tar:
+              matches = [m for m in tar if m.name == name + '/ripwire']
+              if len(matches) != 1 or matches[0].type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                  raise ValueError('Invalid upstream Ripwire member')
+              with tar.extractfile(matches[0]) as source, (bundle / 'libexec/ripwire/ripwire').open('rb') as bundled:
+                  while True:
+                      a, b = source.read(1024 * 1024), bundled.read(1024 * 1024)
+                      if a != b:
+                          raise ValueError('Bundled Ripwire differs from upstream')
+                      if not a:
+                          break
+          (bundle / 'VERSION').write_text(version + '\n', encoding='ascii')
+          PY
+      - name: Check the signing secrets
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          for key in MACOS_CERT_P12 MACOS_CERT_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            [[ -n ${!key} ]] || { echo "::error::Missing secret $key"; exit 1; }
+          done
+      - name: Import the signing certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          umask 077
+          WORK="$RUNNER_TEMP/beech-sign-work"
+          KC="$WORK/signing.keychain-db"
+          /usr/bin/security list-keychains -d user | sed 's/^[[:space:]]*"//; s/"[[:space:]]*$//' | { grep -vxF "$KC" || true; } > "$WORK/keychains.saved"
+          KCPASS=$(/usr/bin/openssl rand -hex 32)
+          /usr/bin/security create-keychain -p "$KCPASS" "$KC"
+          /usr/bin/security unlock-keychain -p "$KCPASS" "$KC"
+          /usr/bin/security set-keychain-settings -lut 21600 "$KC"
+          /usr/bin/curl -fsSL --proto '=https' --proto-redir '=https' -o "$WORK/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          [[ $(/usr/bin/shasum -a 256 "$WORK/DeveloperIDG2CA.cer" | cut -d ' ' -f 1) == "$DEVELOPER_ID_G2_SHA256" ]]
+          /usr/bin/security import "$WORK/DeveloperIDG2CA.cer" -k "$KC"
+          printf '%s' "$MACOS_CERT_P12" | /usr/bin/base64 --decode > "$WORK/cert.p12"
+          /usr/bin/security import "$WORK/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$WORK/cert.p12"
+          /usr/bin/security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPASS" "$KC" > /dev/null
+          OLD=()
+          while IFS= read -r line; do [[ -z $line ]] || OLD+=("$line"); done < "$WORK/keychains.saved"
+          /usr/bin/security list-keychains -d user -s "$KC" ${OLD[@]+"${OLD[@]}"}
+          /usr/bin/security find-identity -v -p codesigning "$KC" > "$WORK/identities.txt"
+          COUNT=$(grep -c '"Developer ID Application:' "$WORK/identities.txt" || true)
+          [[ $COUNT == 1 ]]
+          IDENTITY=$(grep '"Developer ID Application:' "$WORK/identities.txt" | awk '{print $2}')
+          [[ $IDENTITY =~ ^[0-9A-F]{40}$ ]]
+          echo "IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - name: Sign and verify both executables
+        run: |
+          WORK="$RUNNER_TEMP/beech-sign-work"
+          for BIN in "$WORK/bundle/beech" "$WORK/bundle/libexec/ripwire/ripwire"; do
+            /usr/bin/codesign --force --options runtime --timestamp --keychain "$WORK/signing.keychain-db" --sign "$IDENTITY" "$BIN"
+            /usr/bin/codesign --verify --strict --verbose=2 "$BIN"
+            DETAILS=$(/usr/bin/codesign -dv "$BIN" 2>&1)
+            grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime[^)]*\)' <<< "$DETAILS"
+            grep -Eq '^TeamIdentifier=[A-Z0-9]+$' <<< "$DETAILS"
+            grep -q '^Timestamp=' <<< "$DETAILS"
+          done
+      - name: Submit the signed bundle and record its digest
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          umask 077
+          WORK="$RUNNER_TEMP/beech-sign-work"
+          KEY="$WORK/AuthKey.p8"
+          trap 'rm -f "$KEY"' EXIT
+          OUT="$RUNNER_TEMP/signed"
+          mkdir -m 700 "$OUT"
+          /usr/bin/ditto -c -k --keepParent "$WORK/bundle" "$WORK/notarize.zip"
+          printf '%s' "$APPLE_API_KEY_P8" | /usr/bin/base64 --decode > "$KEY"
+          /Library/Developer/CommandLineTools/usr/bin/notarytool submit "$WORK/notarize.zip" --key "$KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --output-format json > "$WORK/notary.json"
+          rm -f "$KEY"
+          COPYFILE_DISABLE=1 /usr/bin/tar -czf "$OUT/beech-v$VERSION-darwin-arm64.tar.gz" -C "$WORK/bundle" beech LICENSE THIRD_PARTY_NOTICES.md VERSION libexec/ripwire
+          /usr/bin/python3 - <<'PY'
+          import hashlib, json, os, pathlib, uuid
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          version = os.environ['VERSION']
+          submission = str(uuid.UUID(json.loads((temp / 'beech-sign-work/notary.json').read_text())['id']))
+          archive = temp / 'signed' / f'beech-v{version}-darwin-arm64.tar.gz'
+          with archive.open('rb') as f:
+              digest = hashlib.sha256(f.read()).hexdigest()
+          record = {'submission': submission, 'mac_digest': 'sha256:' + digest,
+                    'version': version, 'run_id': os.environ['GITHUB_RUN_ID'],
+                    'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'sha': os.environ['GITHUB_SHA']}
+          (temp / 'signed/sign.json').write_text(json.dumps(record, sort_keys=True) + '\n')
+          PY
+      - name: Clean up key material
+        if: always()
+        run: |
+          WORK="$RUNNER_TEMP/beech-sign-work"
+          KC="$WORK/signing.keychain-db"
+          status=0
+          if [[ -f "$WORK/keychains.saved" ]]; then
+            OLD=()
+            while IFS= read -r line; do [[ -z $line ]] || OLD+=("$line"); done < "$WORK/keychains.saved"
+            if [[ ${#OLD[@]} -gt 0 ]]; then /usr/bin/security list-keychains -d user -s "${OLD[@]}" || status=1; fi
+          fi
+          if [[ -f "$KC" ]]; then /usr/bin/security delete-keychain "$KC" || status=1; fi
+          rm -rf "$WORK"
+          exit "$status"
+      - name: Upload signed archive and submission record
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    needs: sign-macos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      archives: ${{ steps.archives.outputs.artifact-id }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.archives }}
+          path: ${{ runner.temp }}/unsigned
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-macos.outputs.signed }}
+          path: ${{ runner.temp }}/signed
+
+      - name: Assemble the release files and record their digests
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd "$RUNNER_TEMP"
+          mac="beech-v$VERSION-darwin-arm64.tar.gz"
+          linux=("beech-v$VERSION-linux-arm64.tar.gz" "beech-v$VERSION-linux-amd64.tar.gz")
+          for file in "signed/$mac" signed/sign.json "unsigned/$mac" unsigned/SHA256SUMS "${linux[@]/#/unsigned/}"; do
+            [[ -f $file && ! -L $file ]]
+          done
+          cmp unsigned/SHA256SUMS <(cd unsigned && sha256sum "$mac" "${linux[1]}" "${linux[0]}")
+          mac_digest=$(sha256sum "signed/$mac" | cut -d ' ' -f 1)
+          submission=$(jq -er --arg digest "sha256:$mac_digest" --arg version "$VERSION" \
+            --arg commit "$GITHUB_SHA" --arg run_id "$GITHUB_RUN_ID" '
+            select(.mac_digest == $digest and .version == $version and .sha == $commit and .run_id == $run_id)
+            | .submission
+            | strings | select(test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
+          ' signed/sign.json)
+
+          mkdir archives
+          cp "signed/$mac" "${linux[@]/#/unsigned/}" archives/
+          cd archives
+          sha256sum "$mac" "${linux[@]}" > SHA256SUMS
+          digests=$(sha256sum "$mac" "${linux[@]}" SHA256SUMS)
+          jq -Rn --arg submission "$submission" --arg version "$VERSION" --arg commit "$GITHUB_SHA" \
+            --arg run_id "$GITHUB_RUN_ID" --arg digests "$digests" '
+            {submission: $submission, version: $version, commit: $commit, run_id: $run_id,
+              assets: ($digests | split("\n") | map(split("  ") | {(.[1]): ("sha256:" + .[0])}) | add)}
+          ' > ../release.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: archives
+        with:
+          name: packaged-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/archives/
+          if-no-files-found: error
+          retention-days: 3
+
+      # The wait workflow reads this immutable record from the successful release run.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notary-submission
+          path: ${{ runner.temp }}/release.json
+          if-no-files-found: error
+          retention-days: 3

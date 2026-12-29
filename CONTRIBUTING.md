@@ -25,7 +25,7 @@ Each change adds an entry in the same push. [changelog/README.md](changelog/READ
 
 ## Releases
 
-Each push to `master` becomes a release, when all tests on macOS and Linux pass. The first line of its last commit message selects the version:
+Each push to `master` becomes a pre-release when the macOS and Linux tests pass. It becomes a stable release after Apple notarizes the macOS programs. The first line of the last commit message selects the version:
 
 | First line | Step |
 |---|---|
@@ -39,15 +39,28 @@ The workflow adds the section of the version to `CHANGELOG.md` and commits that 
 - A merge of an update by Dependabot is also a release.
 - While one release runs, the next push waits. A newer push takes the place of a waiting one and has its changes too, but not its `[minor]` or `[major]`.
 - A push after the start of a run stops that release, because `master` has moved on. The newer push makes the release.
-- The release checks a source scan from each archive before publication. Linux amd64 uses a GitHub-hosted runner.
-- The programs are not signed. `SHA256SUMS` shows a damaged download, not who built it.
+- The release checks a source scan from each archive before publication. The signed macOS and Linux amd64 archives run on GitHub-hosted runners.
+- `SHA256SUMS` detects damaged downloads. GitHub attests the signed macOS archive, and Homebrew verifies that attestation before updating the cask.
+
+### macOS signing
+
+In the org runner group `signing`, allow `valksor/beech/.github/workflows/package-release.yml@refs/heads/master`. Beech uses the existing `macos-signing` runner. It signs the two executables with Developer ID and sends them to Apple without running them.
+
+Create the GitHub environment `release-signing` and limit its deployments to `master` before adding the secrets. Store the secrets in that environment. Use the same names as Margrave and Sleepky:
+
+- `MACOS_CERT_P12` and `MACOS_CERT_PASSWORD` hold the base64 Developer ID Application certificate with its private key, and the password for the export.
+- `APPLE_API_KEY_P8` holds the base64 App Store Connect team key with the Developer role. `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` hold its IDs.
+
+Keep jobs that share the signing runner's macOS account within the same trust boundary. The release runs the signed bundle on a GitHub-hosted Mac. A separate hosted job waits for Apple's verdict so later releases can build while Apple checks the previous release.
+
+For the first stable release, download its macOS tarball in a browser on a clean Mac. Unpack it and keep its download quarantine in place. Run `beech version` and add a source to a fresh Beech home to exercise Ripwire. Both operations should work with internet access and without a Gatekeeper override.
 
 ### When a release stops
 
-| `master` has the commit `Release <version>` | What to do |
-|---|---|
-| No | Nothing is published. Push the repair with an entry of its own, and with `[minor]` or `[major]` again if you need it |
-| Yes, and it is the last commit | Do not push. Run the failed jobs again within 3 days: they use the same commit and the same files |
-| Yes, and it does not help or there are newer commits | That version stays without a release. The next push takes the next version and repeats its entries. Remove the draft of the old one, if there is one |
+Before publication, rerun failed jobs in **Release** while their build notes, build archives and signed files still exist. Each artifact expires three days after upload. The earliest expiry of the files the failed job needs is its deadline. A retry completes a matching draft or verifies a matching pre-release. It rejects a tag or asset that differs from the original build.
+
+After publication, rerun failed jobs in **Notarize release** before the signing record expires. Its three days start at the record's upload. A timeout can be retried with the same submission. If Apple rejects it, check the notarization log and release the fix as a new version. Release a new version if the artifacts expire or the notarization workflow changes after the build.
+
+If a newer push takes the place of a failed release, the next stable release includes changes from versions that users skipped.
 
 To test without a release, start the workflow `CI` by hand.

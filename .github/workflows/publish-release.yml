@@ -1,0 +1,183 @@
+name: Publish pre-release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      archives:
+        required: true
+        type: string
+      notes:
+        required: true
+        type: string
+
+jobs:
+  # This job can push to master. It runs no code from the checkout.
+  release:
+    if: >-
+      github.repository == 'valksor/beech' && github.event_name == 'push' &&
+      github.workflow_ref == 'valksor/beech/.github/workflows/release.yml@refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.archives }}
+          path: ${{ runner.temp }}/archives
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.notes }}
+          path: ${{ runner.temp }}/notes
+
+      - name: Check the files
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd "$RUNNER_TEMP"
+          found=$(find archives notes -mindepth 1 -printf '%y %p\n' | LC_ALL=C sort)
+          wanted=$(printf 'f %s\n' "archives/beech-v$VERSION-"{darwin-arm64,linux-arm64,linux-amd64}.tar.gz archives/SHA256SUMS \
+            notes/version notes/CHANGELOG.md notes/notes.md | LC_ALL=C sort)
+          diff <(echo "$wanted") <(echo "$found")
+          test "$(cat notes/version)" = "$VERSION"
+          cd archives
+          sha256sum --check --strict SHA256SUMS
+
+      # The commit goes to master before publication. A retry can reuse a matching changelog commit.
+      - name: Commit the version
+        id: commit
+        shell: /bin/bash --noprofile --norc -euo pipefail {0}
+        env:
+          PATH: /usr/bin:/bin
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+        run: |
+          verify_commit() {
+            local tip=$1
+            [[ $(git rev-list --parents -n 1 "$tip") == "$tip $GITHUB_SHA" ]] &&
+              [[ $(git diff --name-only "$GITHUB_SHA" "$tip") == CHANGELOG.md ]] &&
+              cmp -s <(git show "$tip:CHANGELOG.md") "$RUNNER_TEMP/notes/CHANGELOG.md"
+          }
+
+          code=0
+          git ls-remote --exit-code origin "refs/tags/v$VERSION" >/dev/null || code=$?
+          if [[ $code == 0 ]]; then
+            git fetch --depth=2 origin "refs/tags/v$VERSION"
+            tip=$(git rev-parse 'FETCH_HEAD^{commit}')
+            if ! verify_commit "$tip"; then
+              echo "::error::v$VERSION points to a different changelog commit. The release was left alone."
+              exit 1
+            fi
+            echo "commit=$tip" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif [[ $code != 2 ]]; then
+            echo "::error::GitHub does not say if v$VERSION exists. Nothing was published. Run this job again."
+            exit 1
+          fi
+
+          git fetch origin refs/heads/master
+          tip=$(git rev-parse FETCH_HEAD)
+          if [[ $tip != "$GITHUB_SHA" ]]; then
+            children=$(git rev-list --ancestry-path --parents "$GITHUB_SHA..$tip")
+            while read -r candidate parent rest; do
+              if [[ $parent == "$GITHUB_SHA" && -z $rest ]] && verify_commit "$candidate"; then
+                echo "An earlier try made the commit: $candidate"
+                echo "commit=$candidate" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done <<< "$children"
+            echo "::error::Master has moved on. The newer push makes the release."
+            exit 1
+          fi
+
+          cp "$RUNNER_TEMP/notes/CHANGELOG.md" CHANGELOG.md
+          git config core.hooksPath /dev/null
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit --quiet --message "Release $VERSION" \
+            --message "The release workflow wrote the section of this version in CHANGELOG.md."
+          if ! git push origin HEAD:refs/heads/master; then
+            echo "::error::GitHub refused the commit of the version, and nothing was published. If master has moved on, the newer push makes the release."
+            exit 1
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish or verify the pre-release
+        env:
+          CHANGELOG_COMMIT: ${{ steps.commit.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          endpoint="repos/$GITHUB_REPOSITORY/releases"
+          cd "$RUNNER_TEMP/archives"
+          digests=$(sha256sum -- "beech-v$VERSION-"{darwin-arm64,linux-arm64,linux-amd64}.tar.gz SHA256SUMS)
+          expected=$(jq -Rn --arg digests "$digests" '
+            $digests | split("\n") | map(split("  ") | {(.[1]): ("sha256:" + .[0])}) | add
+          ')
+          release=$(gh api --paginate --slurp "$endpoint" | jq -c --arg tag "$tag" '
+            flatten | map(select(.tag_name == $tag))
+            | if length > 1 then error("More than one release has this tag.") else .[0] end
+          ')
+          if [[ $release == null ]]; then
+            release=$(gh api -X POST "$endpoint" -f tag_name="$tag" -f target_commitish="$CHANGELOG_COMMIT" \
+              -f name="Beech $VERSION" -F "body=@$RUNNER_TEMP/notes/notes.md" -F generate_release_notes=true \
+              -F draft=true -F prerelease=true -f make_latest=false)
+          fi
+          id=$(jq -er --arg tag "$tag" 'select(.tag_name == $tag) | .id | numbers' <<< "$release")
+          draft=$(jq -r '.draft' <<< "$release")
+          if [[ $draft == true && $(jq -r '.target_commitish' <<< "$release") != "$CHANGELOG_COMMIT" ]]; then
+            echo "::error::The draft for $tag targets a different commit."
+            exit 1
+          fi
+
+          assets() {
+            gh api --paginate --slurp "$endpoint/$id/assets" | jq -c 'flatten'
+          }
+          verify_assets() {
+            jq -e --argjson expected "$expected" '
+              (map(.name) | length == (unique | length)) and
+              all(.[]; . as $asset | .state == "uploaded" and
+                ($expected | has($asset.name)) and .digest == $expected[$asset.name])
+            ' >/dev/null
+          }
+          actual=$(assets)
+          if [[ $draft == true ]]; then
+            # GitHub can leave a zero-byte starter asset after a failed upload.
+            starters=$(jq -r --argjson expected "$expected" '
+              .[] | select(.state == "starter" and .size == 0 and (.name as $name | $expected | has($name)))
+              | .id | numbers
+            ' <<< "$actual")
+            while IFS= read -r starter; do
+              if [[ -n $starter ]]; then gh api -X DELETE "$endpoint/assets/$starter"; fi
+            done <<< "$starters"
+            actual=$(assets)
+            verify_assets <<< "$actual"
+            missing=$(jq -r --argjson expected "$expected" '
+              ($expected | keys) - map(.name) | .[]
+            ' <<< "$actual")
+            while IFS= read -r file; do
+              if [[ -n $file ]]; then
+                size=$(wc -c < "$file")
+                gh api -X POST -H 'Content-Type: application/octet-stream' -H "Content-Length: $size" --input "$file" \
+                  "https://uploads.github.com/$endpoint/$id/assets?name=$file" --jq .name
+              fi
+            done <<< "$missing"
+            actual=$(assets)
+          fi
+          if ! verify_assets <<< "$actual" || [[ $(jq 'length' <<< "$actual") != 4 ]]; then
+            echo "::error::The assets for $tag do not match the files from the original build."
+            exit 1
+          fi
+          if [[ $draft == true ]]; then
+            gh api -X PATCH "$endpoint/$id" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
+          fi

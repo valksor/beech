@@ -1,2 +1,2 @@
 self-hosted-runner:
-  labels: [self-data, macos-arm]
+  labels: [self-data, macos-arm, macos-signing]

@@ -33,7 +33,7 @@ const install = `
 
 Take the archive of your system and unpack it. Keep ` + "`beech`" + ` and ` + "`libexec/ripwire/`" + ` together, and put a symbolic link to ` + "`beech`" + ` on your ` + "`PATH`" + `. On Linux, the sandbox needs ` + "`bwrap`" + `. The bundled scanner needs glibc 2.28 or newer, and Linux amd64 needs an x86-64-v3 CPU.
 
-The programs are not signed. macOS blocks an unsigned program that a browser downloaded, so download it with ` + "`gh release download`" + `. ` + "`SHA256SUMS`" + ` shows if a download is damaged. It does not show who built it.
+On Apple Silicon with macOS 14 or later, install a stable release with ` + "`brew install --cask valksor/tap/beech`" + `. This release stays in pre-release until Apple notarizes Beech and Ripwire. Gatekeeper can need internet access on the first run. If it blocks a download from a pre-release, wait for the stable release and retry online. ` + "`SHA256SUMS`" + ` detects damaged downloads.
 
 Built from commit %s.
 `

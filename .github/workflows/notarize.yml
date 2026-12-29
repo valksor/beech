@@ -1,0 +1,320 @@
+# release.yml must publish a pre-release and an immutable notary-submission artifact.
+# The artifact contains exactly release.json: submission (Apple UUID), version (x.y.z),
+# commit (build SHA), run_id (decimal source-run string), and assets (the four public
+# filenames mapped to sha256:HEX). Download by name from the source run without overwrite.
+# Retry failed jobs before the source artifact expires; an expired or rejected submission
+# requires a new release. No checked-out code runs with either credential.
+name: Notarize release
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notarize:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/release.yml'
+    runs-on: macos-latest
+    timeout-minutes: 360
+    environment: release-signing
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      record: ${{ steps.read.outputs.record }}
+    steps:
+      - name: Check the notarization workflow revision
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $SOURCE_SHA =~ ^[0-9a-f]{40}$ && $GITHUB_WORKFLOW_SHA =~ ^[0-9a-f]{40}$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/contents/.github/workflows/notarize.yml"
+          source=$(gh api "$endpoint?ref=$SOURCE_SHA" --jq .sha)
+          current=$(gh api "$endpoint?ref=$GITHUB_WORKFLOW_SHA" --jq .sha)
+          if [[ ! $source =~ ^[0-9a-f]{40}$ || $source != "$current" ]]; then
+            echo '::error::The notarization workflow changed since this release was built. Build a new release.'
+            exit 1
+          fi
+
+      - name: Download the submission from the source run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notary-submission
+          path: ${{ runner.temp }}/notary
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate the submission
+        id: read
+        env:
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import base64
+          import json
+          import os
+          import pathlib
+          import re
+          import stat
+
+
+          def unique(pairs):
+              obj = {}
+              for key, value in pairs:
+                  if key in obj:
+                      raise ValueError('Duplicate JSON key')
+                  obj[key] = value
+              return obj
+
+
+          def check(ok, message):
+              if not ok:
+                  raise ValueError(message)
+
+
+          folder = pathlib.Path(os.environ['RUNNER_TEMP']) / 'notary'
+          entries = list(folder.iterdir())
+          check(len(entries) == 1 and entries[0].name == 'release.json', 'Artifact must contain only release.json')
+          check(stat.S_ISREG(entries[0].lstat().st_mode), 'release.json must be a regular file')
+          record = json.loads(entries[0].read_text(encoding='utf-8'), object_pairs_hook=unique)
+          check(isinstance(record, dict) and set(record) == {'submission', 'version', 'commit', 'run_id', 'assets'}, 'Invalid record keys')
+          for key in ('submission', 'version', 'commit', 'run_id'):
+              check(isinstance(record[key], str), 'Invalid record value')
+          check(re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', record['submission']), 'Invalid submission ID')
+          check(re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', record['version']), 'Invalid version')
+          check(re.fullmatch(r'[0-9a-f]{40}', record['commit']) and record['commit'] == os.environ['SOURCE_SHA'], 'Build SHA does not match')
+          check(re.fullmatch(r'[1-9][0-9]*', record['run_id']) and record['run_id'] == os.environ['SOURCE_RUN'], 'Source run does not match')
+          names = {'SHA256SUMS'} | {f"beech-v{record['version']}-{platform}.tar.gz" for platform in ('darwin-arm64', 'linux-arm64', 'linux-amd64')}
+          assets = record['assets']
+          check(isinstance(assets, dict) and set(assets) == names, 'Invalid asset names')
+          check(all(isinstance(value, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', value) for value in assets.values()), 'Invalid asset digest')
+          encoded = base64.b64encode(json.dumps(record, separators=(',', ':')).encode()).decode()
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('record=' + encoded + '\n')
+              output.write('submission=' + record['submission'] + '\n')
+          PYTHON
+
+      - name: Wait for Apple
+        env:
+          SUBMISSION: ${{ steps.read.outputs.submission }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$key"' EXIT
+          result="$RUNNER_TEMP/notary-result.json"
+          if [[ -z $APPLE_API_KEY_P8 || -z $APPLE_API_KEY_ID || -z $APPLE_API_ISSUER_ID ]]; then
+            echo '::error::The release-signing environment is missing an Apple API key secret.'
+            exit 1
+          fi
+          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$key"
+          auth=(--key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
+          if /usr/bin/xcrun notarytool wait "$SUBMISSION" --timeout 350m "${auth[@]}" --output-format json > "$result" && \
+            [[ $(plutil -extract status raw -o - "$result" 2>/dev/null || true) == Accepted ]]; then
+            exit 0
+          fi
+          status=
+          if /usr/bin/xcrun notarytool info "$SUBMISSION" "${auth[@]}" --output-format json > "$result"; then
+            status=$(plutil -extract status raw -o - "$result" 2>/dev/null) || status=
+          fi
+          case "$status" in
+            Accepted) exit 0 ;;
+            'In Progress')
+              echo '::error::Apple is still processing the submission. Rerun the failed job before the record expires.'
+              ;;
+            Invalid | Rejected)
+              echo '::error::Apple rejected the submission. The release remains a pre-release.'
+              /usr/bin/xcrun notarytool log "$SUBMISSION" "${auth[@]}" || true
+              ;;
+            *)
+              echo '::error::Apple did not return a valid result. Check the Apple API secrets and retry the failed job.'
+              ;;
+          esac
+          exit 1
+
+  promote:
+    needs: notarize
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: beech-notarize-promote
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - name: Verify and promote the release
+        env:
+          RECORD: ${{ needs.notarize.outputs.record }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import base64
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.request
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          token = os.environ['GH_TOKEN']
+          record = json.loads(base64.b64decode(os.environ['RECORD'], validate=True))
+          version = record['version']
+          tag = 'v' + version
+
+
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+
+          def number(value):
+              require(isinstance(value, str) and re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', value), 'Invalid release version')
+              return tuple(map(int, value.split('.')))
+
+
+          def api(path, payload=None, missing=False):
+              url = os.environ['GITHUB_API_URL'] + '/repos/' + repo + '/' + path
+              data = None if payload is None else json.dumps(payload).encode()
+              request = urllib.request.Request(url, data=data, method='GET' if data is None else 'PATCH', headers={
+                  'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + token,
+                  'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json'})
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as error:
+                  if missing and error.code == 404:
+                      return None
+                  raise
+
+
+          def latest():
+              release = api('releases/latest', missing=True)
+              if release is None:
+                  return None
+              require(release['draft'] is False and release['prerelease'] is False, 'Latest is not stable')
+              value = release['tag_name']
+              require(value.startswith('v'), 'Invalid Latest tag')
+              number(value[1:])
+              return value[1:]
+
+
+          def verify_release(release):
+              require(release['tag_name'] == tag and release['draft'] is False, 'Release identity does not match')
+              assets = []
+              page = 1
+              while True:
+                  batch = api(f"releases/{release['id']}/assets?per_page=100&page={page}")
+                  require(isinstance(batch, list), 'Invalid asset response')
+                  assets.extend(batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+              require(len(assets) == len(record['assets']), 'Release asset count does not match')
+              found = {}
+              for asset in assets:
+                  name = asset['name']
+                  require(name not in found and asset['state'] == 'uploaded', 'Invalid release asset')
+                  found[name] = asset['digest']
+              require(found == record['assets'], 'Release assets do not match')
+
+
+          def notes(changelog, previous, original):
+              matches = list(re.finditer(r'^## ([0-9]+\.[0-9]+\.[0-9]+) - [^\n]+\n', changelog, re.M))
+              sections = []
+              seen = set()
+              for index, match in enumerate(matches):
+                  value = match.group(1)
+                  parsed = number(value)
+                  require(parsed not in seen, 'Duplicate changelog version')
+                  seen.add(parsed)
+                  end = matches[index + 1].start() if index + 1 < len(matches) else len(changelog)
+                  sections.append((parsed, changelog[match.start():end].strip()))
+              target = number(version)
+              require(sections and sections[0][0] == target, 'Target changelog does not start with the release version')
+              require(all(sections[i][0] > sections[i + 1][0] for i in range(len(sections) - 1)), 'Changelog versions are out of order')
+              if previous is None:
+                  selected = sections
+              elif number(previous) < target:
+                  require(number(previous) in seen, 'Latest version is missing from the target changelog')
+                  selected = [entry for entry in sections if entry[0] > number(previous)]
+              else:
+                  selected = sections[:1]
+              skipped = selected[1:]
+              carried = '' if not skipped else '\n\n## Changes since the previous stable release\n\n' + '\n\n'.join(text for _, text in skipped)
+              fingerprint = hashlib.sha256(original.encode()).hexdigest()
+              return original + carried + '\n\n<!-- beech-previous-stable: ' + (previous or 'none') + '; original-sha256: ' + fingerprint + ' -->\n'
+
+
+          def main():
+              number(version)
+              ref = api('git/ref/tags/' + tag)['object']
+              # Tags may be lightweight or annotated. Do not execute code from the tag.
+              for _ in range(10):
+                  if ref['type'] != 'tag':
+                      break
+                  ref = api('git/tags/' + ref['sha'])['object']
+              require(ref['type'] == 'commit', 'Tag does not resolve to a commit')
+              commit = api('git/commits/' + ref['sha'])
+              require(commit['sha'] == ref['sha'] and len(commit['parents']) == 1 and commit['parents'][0]['sha'] == record['commit'], 'Tag parent does not match build')
+              content = api('contents/CHANGELOG.md?ref=' + ref['sha'])
+              require(content['encoding'] == 'base64', 'Invalid changelog encoding')
+              changelog = base64.b64decode(content['content'], validate=False).decode('utf-8')
+              release = api('releases/tags/' + tag)
+              verify_release(release)
+              before = latest()
+              if release['prerelease'] is False:
+                  marker = re.search(r'\n\n<!-- beech-previous-stable: (none|[0-9]+\.[0-9]+\.[0-9]+); original-sha256: ([0-9a-f]{64}) -->\n\Z', release['body'] or '')
+                  require(marker is not None, 'Stable release has no promotion record')
+                  previous = None if marker.group(1) == 'none' else marker.group(1)
+                  suffix = notes(changelog, previous, '')
+                  carried = suffix[:suffix.rfind('\n\n<!-- beech-previous-stable: ')]
+                  prefix = release['body'][:marker.start()]
+                  require(not carried or prefix.endswith(carried), 'Stable release notes do not match')
+                  original = prefix[:-len(carried)] if carried else prefix
+                  require(hashlib.sha256(original.encode()).hexdigest() == marker.group(2) and release['body'] == notes(changelog, previous, original), 'Stable release body does not match')
+                  require(before is not None and number(before) >= number(version), 'Latest is older than the stable release')
+                  print('Release was already promoted and verified')
+                  return
+              require(release['prerelease'] is True, 'Invalid release state')
+              require(isinstance(release['body'], str) and release['body'], 'Release body is missing')
+              body = notes(changelog, before, release['body'])
+              make_latest = before is None or number(version) > number(before)
+              payload = {'prerelease': False, 'make_latest': 'true' if make_latest else 'false', 'body': body}
+              try:
+                  api('releases/' + str(release['id']), payload)
+              except (OSError, urllib.error.URLError):
+                  print('Update response was lost; checking the stored release')
+              stored = api('releases/tags/' + tag)
+              verify_release(stored)
+              require(stored['id'] == release['id'] and stored['prerelease'] is False and stored['body'] == body, 'Promotion update was not stored')
+              after = latest()
+              require(after is not None and number(after) >= number(version) and (before is None or number(after) >= number(before)), 'Latest did not retain the highest version')
+              print('Release promoted and verified')
+
+
+          if __name__ == '__main__':
+              try:
+                  main()
+              except Exception as error:
+                  print('Promotion failed:', error, file=sys.stderr)
+                  sys.exit(1)
+          PYTHON
