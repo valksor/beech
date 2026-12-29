@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -62,8 +64,23 @@ func Once(ctx context.Context, caller catalog.Caller, tool string, arguments any
 	}
 	// Each program that the server started ends before this returns.
 	stop()
-	if ended := <-done; ended != nil && !errors.Is(ended, context.Canceled) {
-		err = errors.Join(err, ended)
+	if ended := withoutCancel(<-done); ended != nil {
+		if err != nil {
+			return result, asked, errors.Join(err, ended)
+		}
+		// The call has worked, and someone who sees a failure would do it again.
+		fmt.Fprintln(os.Stderr, "beech: warning:", ended)
 	}
 	return result, asked, err
+}
+
+// withoutCancel is the error without the end that Beech asked for itself.
+func withoutCancel(err error) error {
+	parts := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts = joined.Unwrap()
+	}
+	return errors.Join(slices.DeleteFunc(slices.Clone(parts), func(part error) bool {
+		return errors.Is(part, context.Canceled)
+	})...)
 }

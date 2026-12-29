@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -157,8 +159,16 @@ func TestHintInTheSandboxOfAClient(t *testing.T) {
 
 func TestObjectFrom(t *testing.T) {
 	for input, good := range map[string]bool{`{}`: true, `{"a":[1]}`: true, `[]`: false, `1`: false, ``: false, `{"a":1,"a":2}`: false} {
-		if value, err := objectFrom(input, nil); (err == nil) != good || good && string(value) != input {
+		if value, err := objectFrom(t.Context(), input, nil); (err == nil) != good || good && string(value) != input {
 			t.Errorf("%s: %s %v", input, value, err)
 		}
+	}
+
+	// Nobody closes this input.
+	open, _ := io.Pipe()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := objectFrom(ctx, "-", open); err == nil || err.Error() != "stopped" {
+		t.Errorf("an open input: %v", err)
 	}
 }

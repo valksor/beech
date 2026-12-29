@@ -22,6 +22,10 @@ func unpackZip(
 	if err != nil {
 		return fmt.Errorf("open the archive: %w", err)
 	}
+	// Folders count too, so that an archive of them cannot keep Beech busy.
+	if len(content.File) > 2*maxFiles {
+		return fmt.Errorf("the archive has more than %d entries", 2*maxFiles)
+	}
 	var entries []entry
 	var files []*zip.File
 	for _, file := range content.File {

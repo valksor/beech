@@ -246,8 +246,10 @@ func (h *found) native() bool {
 
 // runs reports whether the hook can run for the event at all.
 func (r *runner) runs(e event, h *found) bool {
-	return h.Reason == "" && h.Unsupported == "" && h.Event == e.name && r.loaded(h)
+	return h.on(e) && r.loaded(h)
 }
+
+func (h *found) on(e event) bool { return h.Reason == "" && h.Unsupported == "" && h.Event == e.name }
 
 // fit is the call as the hook gets it, if its matcher takes it. weak says that an allow and a changed input of the
 // hook have no effect.

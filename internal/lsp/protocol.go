@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/textproto"
 	"strconv"
+	"strings"
 )
 
 // maxMessage keeps a server from filling the memory.
 const maxMessage = 64 << 20
+
+// maxHeader is how many lines the header of a message can have.
+const maxHeader = 32
 
 // The errors of the protocol that Beech uses.
 const (
@@ -42,12 +45,27 @@ func (p *problem) Error() string { return fmt.Sprintf("%s (code %d)", p.Message,
 var lenient = json.JoinOptions(jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 
 func readMessage(from *bufio.Reader) (message, error) {
-	header, err := textproto.NewReader(from).ReadMIMEHeader()
-	if err != nil {
-		return message{}, fmt.Errorf("read the header of a message: %w", err)
+	length := -1
+	for lines := 0; ; lines++ {
+		// Only as long as the buffer, so that a server that sends no end of a line does not fill the memory.
+		line, err := from.ReadSlice('\n')
+		switch {
+		case err != nil:
+			return message{}, fmt.Errorf("read the header of a message: %w", err)
+		case lines > maxHeader:
+			return message{}, errors.New("the header of a message has no end")
+		}
+		text := strings.TrimSpace(string(line))
+		if text == "" {
+			break
+		}
+		if name, value, _ := strings.Cut(text, ":"); strings.EqualFold(name, "Content-Length") {
+			if length, err = strconv.Atoi(strings.TrimSpace(value)); err != nil {
+				length = -1
+			}
+		}
 	}
-	length, err := strconv.Atoi(header.Get("Content-Length"))
-	if err != nil || length < 0 || length > maxMessage {
+	if length < 0 || length > maxMessage {
 		return message{}, errors.New("a message has no valid Content-Length")
 	}
 	data := make([]byte, length)

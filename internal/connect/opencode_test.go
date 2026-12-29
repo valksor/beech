@@ -238,6 +238,7 @@ func TestBridgeOfOpenCode(t *testing.T) {
 	}
 	for name, script := range map[string]string{
 		"gone": "", "crash": "echo frost >&2; exit 1", "slow": "exec sleep 20", "no answer": "echo '{'",
+		"silent": "exit 0", "a list": "echo '[]'", "a number": "echo 7", "null": "echo null",
 	} {
 		for settings, blocks := range map[string]bool{
 			rule("PreToolUse"): true, rule("Stop"): false, `{"rules":[{"name":"x"}]}`: false, `{"rules`: true, "": false,

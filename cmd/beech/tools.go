@@ -232,7 +232,7 @@ func runCall(ctx context.Context, name string, args []string) error {
 	if err != nil {
 		return usageError{err}
 	}
-	arguments, err := objectFrom(*input, os.Stdin)
+	arguments, err := objectFrom(ctx, *input, os.Stdin)
 	if err != nil {
 		return usageError{err}
 	}
@@ -253,10 +253,22 @@ func runCall(ctx context.Context, name string, args []string) error {
 }
 
 // objectFrom reads the arguments of a tool, with "-" from standard input.
-func objectFrom(input string, stdin io.Reader) (jsontext.Value, error) {
+func objectFrom(ctx context.Context, input string, stdin io.Reader) (jsontext.Value, error) {
 	value := jsontext.Value(input)
 	if input == "-" {
-		data, err := io.ReadAll(stdin)
+		var data []byte
+		var err error
+		read := make(chan struct{})
+		go func() {
+			defer close(read)
+			data, err = io.ReadAll(stdin)
+		}()
+		// An input that nobody closes must not hold the command when it has to end.
+		select {
+		case <-read:
+		case <-ctx.Done():
+			return nil, errors.New("stopped")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read the input: %w", err)
 		}

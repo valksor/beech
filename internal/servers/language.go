@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -48,8 +49,8 @@ func (l Language) Fill(folders Folders, stored func(name string) (string, bool))
 	if err != nil {
 		return Language{}, err
 	}
-	if l.Folder = folder.Command; l.Folder == "" {
-		l.Folder = folders.Project
+	if l.Folder = folder.Command; !filepath.IsAbs(l.Folder) {
+		l.Folder = filepath.Join(folders.Project, l.Folder)
 	}
 	return l, nil
 }

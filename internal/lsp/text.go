@@ -20,15 +20,17 @@ func placeText(name string, at position) string {
 }
 
 // list shows the first lines, and says how many are left out.
-func list(lines []string) string {
+func (s *session) list(lines []string) string {
 	more := len(lines) - shown
 	if more > 0 {
 		lines = append(slices.Clone(lines[:shown]), fmt.Sprintf("... and %d more", more))
 	}
-	return cut(strings.Join(lines, "\n"))
+	return s.cut(strings.Join(lines, "\n"))
 }
 
-func cut(text string) string {
+// cut takes the values of a person out first, because it can split one.
+func (s *session) cut(text string) string {
+	text = s.redact(text)
 	if len(text) <= maxText {
 		return text
 	}
@@ -122,12 +124,12 @@ func (s *session) places(found []location) string {
 				files[p.path] = file
 			}
 			if line, ok := file.line(p.at.Line + 1); ok && strings.TrimSpace(line) != "" {
-				text += ": " + short(strings.TrimSpace(line))
+				text += ": " + short(s.redact(strings.TrimSpace(line)))
 			}
 		}
 		lines = append(lines, text)
 	}
-	return list(lines)
+	return s.list(lines)
 }
 
 // short keeps a line of a generated file from filling the answer.
@@ -153,7 +155,7 @@ func (s *session) symbols(file File, found []symbol) string {
 			}
 			text := fmt.Sprintf("%s%s %s", indent, named(symbolKinds, next.Kind, "symbol"), next.Name)
 			if next.Detail != "" {
-				text += " " + short(strings.ReplaceAll(next.Detail, "\n", " "))
+				text += " " + short(s.redact(strings.ReplaceAll(next.Detail, "\n", " ")))
 			}
 			if next.Container != "" {
 				text += " in " + next.Container
@@ -177,5 +179,5 @@ func (s *session) symbols(file File, found []symbol) string {
 	if len(lines) == 0 {
 		return "The server found nothing."
 	}
-	return list(lines)
+	return s.list(lines)
 }

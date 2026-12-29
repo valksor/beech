@@ -7,6 +7,9 @@ import { join } from "node:path"
 // How often in a row a hook can make the agent go on. A hook that never lets it stop would cost without an end.
 const attempts = 8
 
+// The events that a hook can stop, and for which a required hook must have an answer.
+const guarded = ["PreToolUse", "UserPromptSubmit"]
+
 // ask runs Beech for one event. It starts the program with a list of arguments, and never a shell.
 function ask(options, directory, event, more) {
   return new Promise((resolve, reject) => {
@@ -33,7 +36,11 @@ function ask(options, directory, event, more) {
       clearTimeout(timer)
       if (code !== 0) return reject(new Error(problem.trim() || `it ended with ${code}`))
       try {
-        resolve(output.trim() ? JSON.parse(output) : {})
+        // Beech says nothing about its own tools, whose hooks "beech mcp" runs, and when it has no text for the agent.
+        const quiet = event.server === "beech" || !guarded.includes(event.hook_event_name)
+        const answer = !output.trim() && quiet ? {} : JSON.parse(output)
+        if (typeof answer !== "object" || answer === null || Array.isArray(answer)) throw new Error()
+        resolve(answer)
       } catch {
         reject(new Error("its answer cannot be read"))
       }
@@ -74,7 +81,7 @@ export default {
       try {
         return await ask(options, directory, { hook_event_name: name, session_id: id, cwd: directory, ...members }, more)
       } catch (error) {
-        if ((name === "PreToolUse" || name === "UserPromptSubmit") && required(options.home, name)) {
+        if (guarded.includes(name) && required(options.home, name)) {
           return { deny: `A rule of Beech requires a hook here, and Beech did not run: ${error.message}` }
         }
         return {}

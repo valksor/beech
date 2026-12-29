@@ -36,6 +36,9 @@ const (
 	// publishLimit is the most that a call waits for the diagnostics of a file.
 	publishLimit = 30 * time.Second
 
+	// stderrShown is how much of standard error a person sees.
+	stderrShown = 4 << 10
+
 	redacted = "[redacted]"
 	// minSecret keeps a short value from being taken out of each text.
 	minSecret = 4
@@ -83,7 +86,7 @@ func start(
 	}
 	// reason: the view has reported a broken file, and the last valid copy applies here too
 	settings, _ := config.Load(view.Home)
-	options, _, err := launch.OptionValues(ctx, home, settings.SecretStore, server.Package)
+	options, lists, err := launch.OptionValues(ctx, home, settings.SecretStore, server.Package)
 	if err != nil {
 		return nil, err
 	}
@@ -99,10 +102,11 @@ func start(
 	}
 	s := &session{project: view.Directory, turn: make(chan struct{}, 1), open: map[string]document{}}
 	for _, option := range server.Package.Options {
-		if option.Sensitive && len(options[option.Key]) >= minSecret {
-			s.secrets = append(s.secrets, options[option.Key])
+		if option.Sensitive {
+			s.secrets = append(append(s.secrets, options[option.Key]), lists[option.Key]...)
 		}
 	}
+	s.secrets = slices.DeleteFunc(s.secrets, func(text string) bool { return len(text) < minSecret })
 	slices.SortFunc(s.secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 
 	values := maps.Clone(server.Package.Env)
@@ -134,7 +138,7 @@ func start(
 	}
 	if err := s.initialize(ctx); err != nil {
 		closing := s.close()
-		if said := strings.TrimSpace(s.process.Stderr()); said != "" {
+		if said := s.said(); said != "" {
 			report(about(said))
 		}
 		return nil, errors.Join(errors.New(s.redact(err.Error())), closing)
@@ -147,6 +151,16 @@ func (s *session) redact(text string) string {
 		text = strings.ReplaceAll(text, secret, redacted)
 	}
 	return text
+}
+
+// said is the end of standard error for a person, from the start of a line. The values go before the cut, which can
+// split one.
+func (s *session) said() string {
+	text := strings.TrimSpace(s.redact(s.process.Stderr()))
+	if len(text) > stderrShown {
+		_, text, _ = strings.Cut(text[len(text)-stderrShown:], "\n")
+	}
+	return strings.ToValidUTF8(text, "")
 }
 
 // supports reports whether the server can answer the query.
@@ -206,7 +220,7 @@ func (s *session) follow(ctx context.Context, file File) error {
 	}
 	changed := changes(s.seen, now)
 	if len(changed) > 0 {
-		if err := s.tell("workspace/didChangeWatchedFiles", map[string]any{"changes": changed}); err != nil {
+		if err := s.tell(ctx, "workspace/didChangeWatchedFiles", map[string]any{"changes": changed}); err != nil {
 			return err
 		}
 	}
@@ -225,31 +239,31 @@ func (s *session) follow(ctx context.Context, file File) error {
 			s.lock.Lock()
 			delete(s.published, path)
 			s.lock.Unlock()
-			if err := s.tell("textDocument/didClose", map[string]any{"textDocument": map[string]string{"uri": uriOf(path)}}); err != nil {
+			if err := s.tell(ctx, "textDocument/didClose", map[string]any{"textDocument": map[string]string{"uri": uriOf(path)}}); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := s.give(next, false); err != nil {
+		if err := s.give(ctx, next, false); err != nil {
 			return err
 		}
 	}
-	return s.give(file, again)
+	return s.give(ctx, file, again)
 }
 
 // tell sends a notification after which the server has something to do.
-func (s *session) tell(method string, params any) error {
+func (s *session) tell(ctx context.Context, method string, params any) error {
 	s.lock.Lock()
 	s.happened()
 	s.lock.Unlock()
-	if err := s.notify(method, params); err != nil {
-		return s.ended(err)
+	if err := s.notify(ctx, method, params); err != nil {
+		return cmp.Or(ctx.Err(), s.ended(err))
 	}
 	return nil
 }
 
 // give opens the file, or tells the server its new text. With again, it also gets a text that it has.
-func (s *session) give(file File, again bool) error {
+func (s *session) give(ctx context.Context, file File, again bool) error {
 	before, open := s.open[file.Path]
 	if open && before.text == file.Text && !again {
 		return nil
@@ -262,19 +276,19 @@ func (s *session) give(file File, again bool) error {
 	s.lock.Unlock()
 	uri := uriOf(file.Path)
 	if !open {
-		return s.tell("textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+		return s.tell(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
 			"uri": uri, "languageId": s.definition.Languages[Extension(file.Path, s.definition.Languages)],
 			"version": next.version, "text": file.Text,
 		}})
 	}
-	if err := s.tell("textDocument/didChange", map[string]any{
+	if err := s.tell(ctx, "textDocument/didChange", map[string]any{
 		"textDocument":   map[string]any{"uri": uri, "version": next.version},
 		"contentChanges": []map[string]string{{"text": file.Text}},
 	}); err != nil {
 		return err
 	}
 	// The text is from the disk, and some servers check only what is saved.
-	return s.tell("textDocument/didSave", map[string]any{"textDocument": map[string]string{"uri": uri}})
+	return s.tell(ctx, "textDocument/didSave", map[string]any{"textDocument": map[string]string{"uri": uri}})
 }
 
 // Extension is the longest of the extensions that the path ends with, or empty.
@@ -304,7 +318,7 @@ func (s *session) answered(ctx context.Context, file File, q Query, at position)
 		if err := request("textDocument/hover", params, &result); err != nil {
 			return "", err
 		}
-		return cut(cmp.Or(strings.TrimSpace(marked(result.Contents)), "The server knows nothing about this place.")), nil
+		return s.cut(cmp.Or(strings.TrimSpace(marked(result.Contents)), "The server knows nothing about this place.")), nil
 	case Symbols:
 		var found []symbol
 		if q.Name != "" {
@@ -376,15 +390,5 @@ func (s *session) diagnostics(ctx context.Context, file File, document map[strin
 	if len(lines) == 0 {
 		return "No problems in " + file.Name + ".", nil
 	}
-	return list(lines), nil
-}
-
-// over reports that the server cannot take another call.
-func (s *session) over() bool {
-	select {
-	case <-s.gone:
-		return true
-	default:
-		return false
-	}
+	return s.list(lines), nil
 }

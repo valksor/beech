@@ -49,6 +49,11 @@ func TestReadLanguage(t *testing.T) {
 		t.Errorf("%+v, %v", filled, err)
 	}
 
+	plain.Folder = "backend"
+	if filled, err := plain.Fill(folders, stored); err != nil || filled.Folder != "/p/backend" {
+		t.Errorf("%+v, %v", filled, err)
+	}
+
 	for declaration, part := range map[string]string{
 		`{` + files + `}`:                                                    `"command" is empty`,
 		`{"command":"soil --stdio",` + files + `}`:                           "has a space",

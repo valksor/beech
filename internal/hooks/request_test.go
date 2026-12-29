@@ -87,9 +87,9 @@ const webHook = "/hook/PreToolUse:127.0.0.1"
 func TestHookOfAnAddress(t *testing.T) {
 	site := newWeb(t)
 	w := newWorld(t, map[string]plugin{"bed": site.hook(t, map[string]any{
-		"timeout": 1, "allowedEnvVars": []string{"SEED_KEY", "CLIENT_TOKEN"},
+		"timeout": 1, "allowedEnvVars": []string{"SEED_KEY", "CLIENT_TOKEN", "HOME"},
 		"headers": map[string]string{
-			"Authorization": "Bearer $SEED_KEY", "X-Bed": "${BED_SIZE}|${SEED_KEY}|$CLIENT_TOKEN",
+			"Authorization": "Bearer $SEED_KEY", "X-Bed": "${BED_SIZE}|${SEED_KEY}|$CLIENT_TOKEN$HOME",
 		},
 	})})
 	rule := w.rule("bed")
@@ -105,7 +105,7 @@ func TestHookOfAnAddress(t *testing.T) {
 		site.headers.Get("Content-Type") != "application/json" {
 		t.Errorf("the request: %v %v", site.got, site.headers)
 	}
-	// Only what the hook lists has a value, and only one that a command would get too.
+	// Only what the hook lists has a value, and only one of a rule or a stored one.
 	if key, bed := site.headers.Get("Authorization"), site.headers.Get("X-Bed"); key != "Bearer seed" || bed != "|seed|" {
 		t.Errorf("the headers: %q %q", key, bed)
 	}
@@ -126,7 +126,7 @@ func TestHookOfAnAddress(t *testing.T) {
 		why  string
 	}{
 		"a status": {reaction{status: 500, body: answers(allow).body},
-			"the status 500, and these variables have no value: CLIENT_TOKEN"},
+			"the status 500, and these variables have no value: CLIENT_TOKEN, HOME"},
 		"a redirect":      {reaction{status: http.StatusTemporaryRedirect}, "the status 307"},
 		"a text":          {reaction{status: 200, body: "fine"}, errOutput.Error()},
 		"a broken object": {reaction{status: 200, body: `{"decision":7}`}, errOutput.Error()},

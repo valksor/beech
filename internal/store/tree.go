@@ -21,6 +21,10 @@ const (
 	maxFileBytes  = 50 << 20
 	maxLinkBytes  = 4096
 	maxLinkDepth  = 40
+	// maxPath and maxParts are more than a file system of macOS takes and than a package has. The check of a path costs
+	// the square of its length.
+	maxPath  = 1024
+	maxParts = 64
 )
 
 // entry is one line of a commit's file list. target is set for a link.
@@ -63,6 +67,9 @@ func checkPaths(entries []entry) error {
 		}
 		if !utf8.ValidString(file.path) || strings.ContainsFunc(file.path, unicode.IsControl) {
 			return fmt.Errorf("the path %q has control characters or is not UTF-8", file.path)
+		}
+		if len(file.path) > maxPath || strings.Count(file.path, "/") >= maxParts {
+			return fmt.Errorf("the path %.100q... is longer than %d bytes or %d folders", file.path, maxPath, maxParts)
 		}
 		parts := strings.Split(file.path, "/")
 		for i, part := range parts {

@@ -182,7 +182,8 @@ func (s *session) announce(name string) {
 	}
 }
 
-// recordShown keeps from each answer to tools/list which tools the client got as writes.
+// recordShown keeps from each answer to tools/list which tools the client got as writes. A person can take a mark
+// back at any time, and a client that got it does not ask.
 func (s *session) recordShown(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
 		result, err := next(ctx, method, request)
@@ -195,6 +196,12 @@ func (s *session) recordShown(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		return result, err
 	}
+}
+
+// staleMark is the error for a tool that the client has as read-only, and that is not any more.
+func staleMark(view catalog.View, name string) error {
+	return fmt.Errorf("%q can change something now: fetch the tool list of Beech again, then call it. "+
+		"If your client does not fetch it, start the client again (asked %s)", name, view.Where())
 }
 
 func (s *session) gotAsWrite(name string) bool {
@@ -247,8 +254,7 @@ func (s *session) callDirect(ctx context.Context, request *mcp.CallToolRequest) 
 			return nil, view.Unavailable(name)
 		}
 		if stale = !slices.Contains(readOnly, direct.tool) && !s.gotAsWrite(name); stale {
-			return nil, fmt.Errorf("%q can change something now: fetch the tool list of Beech again, then call it. "+
-				"If your client does not fetch it, start the client again (asked %s)", name, view.Where())
+			return nil, staleMark(view, name)
 		}
 		return known[j], nil
 	})

@@ -162,10 +162,13 @@ func TestRefusedPathsAndLinks(t *testing.T) {
 
 // Git cannot make these paths with mktree.
 func TestCheckPaths(t *testing.T) {
-	for _, name := range []string{"/etc/passwd", "a//b", "a/../b", "a/./b", "a/", "a/\xff"} {
+	for _, name := range []string{"/etc/passwd", "a//b", "a/../b", "a/./b", "a/", "a/\xff", strings.Repeat("a", maxPath+1), strings.Repeat("a/", maxParts) + "a"} {
 		if err := checkPaths([]entry{{path: name, mode: modeFile}}); err == nil {
 			t.Errorf("%q must be refused", name)
 		}
+	}
+	if err := checkPaths([]entry{{path: strings.Repeat("a/", maxParts-1) + "a", mode: modeFile}}); err != nil {
+		t.Error(err)
 	}
 	good := []entry{{path: "a/b", mode: modeFile}, {path: "a/c", mode: modeExec}, {path: "d", mode: modeGroupFile}}
 	if err := checkPaths(good); err != nil {

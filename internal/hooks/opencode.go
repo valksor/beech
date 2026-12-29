@@ -4,9 +4,12 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/valksor/beech/internal/catalog"
 )
 
 // The bridge of OpenCode sends the names of the events and of their members as Claude Code has them. The tool, its
@@ -52,7 +55,7 @@ func fromOpenCode(event fields) (fields, error) {
 	native := event.text("tool_name")
 	tool, ok := openCodeTools[native]
 	if server := event.text("server"); server != "" {
-		tool, ok = openCodeTool{name: "mcp__" + server + "__" + native}, true
+		tool, ok = openCodeTool{name: "mcp__" + catalog.ClaudeWord(server) + "__" + catalog.ClaudeWord(native)}, true
 	}
 	if !ok {
 		return event, nil
@@ -120,14 +123,17 @@ func shellResult(event fields, set map[string]any) error {
 	return nil
 }
 
-// renamed is a copy with other names of the members.
+// renamed is a copy with other names of the members. A member that already has such a name loses against the renamed
+// one, which is what the client reads: else an agent could show a guard another path.
 func (f fields) renamed(names map[string]string) fields {
-	result := fields{}
-	for name, value := range f {
-		if other, ok := names[name]; ok {
-			name = other
+	result := maps.Clone(f)
+	for from := range names {
+		delete(result, from)
+	}
+	for from, to := range names {
+		if value, ok := f[from]; ok {
+			result[to] = value
 		}
-		result[name] = value
 	}
 	return result
 }

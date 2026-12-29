@@ -42,7 +42,7 @@ func (r *runner) send(j job, input []byte) (result answer, err error) {
 	request.Header.Set("User-Agent", "beech")
 	var missing []string
 	for name, text := range h.Headers {
-		filled, without := fillHeader(text, h.Variables, sender.Env)
+		filled, without := fillHeader(text, h.Variables, sender.Values)
 		missing = append(missing, without...)
 		request.Header.Set(name, filled)
 	}

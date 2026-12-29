@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
+	"time"
 )
 
 // Marker is the first argument of a test binary that is the server. The second one is its mode.
@@ -30,15 +32,23 @@ type message struct {
 
 // Main serves and ends the process when the arguments ask for it. It writes each message that it got to the file in
 // LSP_LOG. The mode is "pull" for diagnostics only when asked, "mute" for none, "silent" for no answer, "exit" for an
-// end at the start, "crash" for one at a hover, or "busy" for work that never ends.
+// end at the start, "crash" for one at a hover, "orphan" for one whose child keeps the output, "deaf" for one that reads
+// nothing after its start, "flood" for output without an end, or "busy" for work that never ends.
 func Main() {
 	if len(os.Args) < 3 || os.Args[1] != Marker {
 		return
 	}
 	s := &server{mode: os.Args[2], out: os.Stdout, text: map[string]string{}}
 	fmt.Fprintln(os.Stderr, "the soil is "+os.Getenv("SOIL"))
-	if s.mode == "exit" {
+	switch s.mode {
+	case "exit":
 		os.Exit(3)
+	case "flood":
+		for {
+			if _, err := os.Stdout.Write(make([]byte, 64<<10)); err != nil {
+				os.Exit(0)
+			}
+		}
 	}
 	if name := os.Getenv("LSP_LOG"); name != "" {
 		file, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // reason: of the test
@@ -145,6 +155,9 @@ func (s *server) handle(m message) {
 		}
 		reply(map[string]any{"capabilities": capabilities})
 	case "initialized":
+		if s.mode == "deaf" {
+			time.Sleep(time.Minute) // a test that fails must not leave it for long
+		}
 		for i, method := range []string{"workspace/applyEdit", "workspace/workspaceFolders", "soil/unknown"} {
 			s.send(map[string]any{"id": fmt.Sprint("s", i), "method": method, "params": map[string]any{}})
 		}
@@ -173,7 +186,14 @@ func (s *server) handle(m message) {
 			map[string]any{"uri": uri, "range": span(1, 0)},
 		})
 	case "textDocument/hover":
-		if s.mode == "crash" {
+		if s.mode == "orphan" {
+			child := exec.Command("sleep", "30")
+			child.Stdout = os.Stdout
+			if err := child.Start(); err != nil {
+				panic(err)
+			}
+		}
+		if s.mode == "crash" || s.mode == "orphan" {
 			os.Exit(4)
 		}
 		reply(map[string]any{"contents": []any{

@@ -58,6 +58,22 @@ func TestBundleServer(t *testing.T) {
 	}
 }
 
+func TestBundleWithADigitInFront(t *testing.T) {
+	options := Options(opened(t, `{"name":"1soil","server":{"type":"node","mcp_config":{"command":"node","args":["${user_config.key}"]}},
+		"user_config":{"key":{"type":"string"}}}`))
+	if len(options) != 1 || options[0].Key != "_1soil__key" || options[0].Broken != "" {
+		t.Errorf("%+v", options)
+	}
+}
+
+func TestProgramOfABundle(t *testing.T) {
+	for entry, want := range map[string]string{"bin/x": "bin/x", "./x": "x", "../other/x": "", "/bin/sh": "", "a/../../x": ""} {
+		if got := BundleProgram([]byte(`{"server":{"type":"binary","entry_point":"` + entry + `"}}`)); got != want {
+			t.Errorf("%s: %q", entry, got)
+		}
+	}
+}
+
 func TestLanguageServersNeedAnApproval(t *testing.T) {
 	market := Marketplace{Name: "m", Packages: []Package{{Components: []Component{{Kind: KindLanguage, Name: "soil"}}}}}
 	for support, waits := range map[int]bool{Since[languages] - 1: true, Since[languages]: false} {

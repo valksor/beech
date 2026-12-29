@@ -45,7 +45,8 @@ func TestToolsOfOpenCode(t *testing.T) {
 			input: map[string]any{"path": "a.txt", "content": "x"}, name: "Write",
 			want: map[string]any{"file_path": inside, "content": "x"},
 		},
-		"read": {input: map[string]any{"path": "/b.txt"}, name: "Read", want: map[string]any{"file_path": "/b.txt"}},
+		// The client reads "path", so a guard must not see the other one.
+		"read": {input: map[string]any{"path": "/b.txt", "file_path": "/c.txt"}, name: "Read", want: map[string]any{"file_path": "/b.txt"}},
 		"edit": {
 			input: map[string]any{"path": "a.txt", "oldString": "x", "newString": "y", "replaceAll": true}, name: "Edit",
 			want: map[string]any{"file_path": inside, "old_string": "x", "new_string": "y", "replace_all": true},
@@ -62,6 +63,9 @@ func TestToolsOfOpenCode(t *testing.T) {
 		"verdict": {
 			server: "plots", input: map[string]any{"path": "a.txt"}, name: "mcp__plots__verdict",
 			want: map[string]any{"path": "a.txt"},
+		},
+		"patch": {
+			server: "garden.db", input: map[string]any{}, name: "mcp__garden_db__patch", want: map[string]any{},
 		},
 		"execute": {input: map[string]any{"code": "x"}, name: "execute", want: map[string]any{"code": "x"}},
 	} {

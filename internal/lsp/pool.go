@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/valksor/beech/internal/catalog"
@@ -50,7 +49,8 @@ func (e *entry) over() bool {
 	}
 }
 
-// NewPool returns a pool without a server. report gets what is for a person. The caller has to call Close.
+// NewPool returns a pool without a server. report gets what is for a person. It has to be safe
+// for calls at the same time, as servers can end together. The caller has to call Close.
 func NewPool(report func(error)) *Pool {
 	p := &Pool{report: report, open: map[string]*entry{}}
 	p.life, p.end = context.WithCancel(context.Background())
@@ -126,8 +126,8 @@ func (p *Pool) retire(ref string) {
 		if e.session == nil {
 			return
 		}
-		if said := strings.TrimSpace(e.session.process.Stderr()); e.session.over() && said != "" {
-			p.report(fmt.Errorf("the language server %q ended: %s", e.session.name, e.session.redact(said)))
+		if said := e.session.said(); e.session.over() && said != "" {
+			p.report(fmt.Errorf("the language server %q ended: %s", e.session.name, said))
 		}
 		if err := e.session.close(); err != nil {
 			p.lock.Lock()

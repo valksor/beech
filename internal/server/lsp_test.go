@@ -74,7 +74,7 @@ func TestLSP(t *testing.T) {
 
 // Without the sandbox, a language server is a program as each other. With it, it changes nothing.
 func TestWhoGetsLSP(t *testing.T) {
-	g, _ := languages(t)
+	g, log := languages(t)
 	names := func(caller catalog.Caller) (found []string) {
 		for _, server := range catalog.Resolve(caller).LanguageServers() {
 			found = append(found, server.Name)
@@ -110,6 +110,26 @@ func TestWhoGetsLSP(t *testing.T) {
 	}
 	if listed := connect(t, g.caller).toolList()["lsp"]; listed == nil || listed.Annotations.ReadOnlyHint {
 		t.Errorf("one of the two is not confined: %+v", listed)
+	}
+	// A client that has the tool as read-only does not ask, so the server does not start when the sandbox is gone.
+	g.rule = `"packages":["beds@shed"],"sandbox":["beds@shed"]`
+	g.configure()
+	c := connect(t, g.caller)
+	if listed := c.toolList()["lsp"]; listed == nil || !listed.Annotations.ReadOnlyHint {
+		t.Fatalf("%+v", listed)
+	}
+	g.rule = `"packages":["beds@shed"]`
+	g.configure()
+	ask := map[string]any{"action": "symbols", "file": "a.gd"}
+	if result := c.invoke("lsp", ask); !result.IsError || !strings.Contains(textOf(result.Content), "can change something now") {
+		t.Errorf("%s", textOf(result.Content))
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Error("the server started")
+	}
+	c.toolList()
+	if result := c.invoke("lsp", ask); result.IsError {
+		t.Errorf("%s", textOf(result.Content))
 	}
 	g.rule = `"items":["beds@shed/skill/s"]`
 	g.configure()

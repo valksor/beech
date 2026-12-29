@@ -76,6 +76,14 @@ func (s *session) lsp(ctx context.Context, request *mcp.CallToolRequest, in lspI
 	if err != nil {
 		return answered(view, nil, err), nil, nil
 	}
+	unconfined := func(server catalog.LanguageServer) bool { return !server.Confined() }
+	if slices.ContainsFunc(chosen, unconfined) && !s.gotAsWrite(toolLSP) {
+		s.lock.Lock()
+		s.lspListed = "" // so that the client hears of the list again
+		s.registerLSP(view)
+		s.lock.Unlock()
+		return answered(view, nil, staleMark(view, toolLSP)), nil, nil
+	}
 	operation := claudeOperations[in.Action]
 	if in.Action == lsp.Symbols && in.Query != "" {
 		operation = "workspaceSymbol"

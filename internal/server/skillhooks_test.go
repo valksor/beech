@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -155,5 +157,37 @@ func TestSkillHooksOfACommandThatAPersonStarts(t *testing.T) {
 	out := g.sends("s-1", `"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"b"`)
 	if !strings.Contains(out, "tidy first") {
 		t.Errorf("%q", out)
+	}
+}
+
+// An async hook runs later, when its one run and the end of its session count already.
+func TestSkillHooksThatRunLater(t *testing.T) {
+	g := skilled(t)
+	g.files["beds/skills/tidy/SKILL.md"] = strings.Replace(tidy, "          once: true\n", `          once: true
+          async: true
+  SessionEnd:
+    - hooks:
+        - type: command
+          command: sh "${CLAUDE_PLUGIN_ROOT}/h/last.sh"
+          async: true
+`, 1)
+	g.files["beds/h/last.sh"] = steeredScript("last")
+	g.publish()
+	client := connect(t, g.caller)
+	client.with(inCodex, "load", map[string]any{"name": "beds:tidy"})
+	for range 3 {
+		client.with(inCodex, callRead, tool("mine__look"))
+	}
+	g.sends("s-1", `"hook_event_name":"SessionEnd","reason":"clear"`)
+	for _, name := range []string{"once", "last"} {
+		var runs int
+		for limit := time.Now().Add(20 * time.Second); runs == 0 && time.Now().Before(limit); time.Sleep(20 * time.Millisecond) {
+			if data, err := os.ReadFile(filepath.Join(g.home, name+".log")); err == nil {
+				runs = strings.Count(string(data), "\n")
+			}
+		}
+		if runs != 1 {
+			t.Errorf("%s: %d runs", name, runs)
+		}
 	}
 }

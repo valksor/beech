@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/valksor/beech/internal/pkgformat"
@@ -25,17 +26,21 @@ func (s Store) MoveData(ctx context.Context, market, from, to string) (err error
 		return err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
-	for _, folder := range [][2]string{
+	folders := slices.DeleteFunc([][2]string{
 		{s.DataDir(market, from), s.DataDir(market, to)},
 		{SandboxDir(s.dir, market, from), SandboxDir(s.dir, market, to)},
-	} {
-		if _, err := os.Lstat(folder[0]); errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+	}, func(folder [2]string) bool {
+		_, err := os.Lstat(folder[0])
+		return errors.Is(err, fs.ErrNotExist)
+	})
+	// Before the first move, so that a folder with data keeps both where they are.
+	for _, folder := range folders {
 		// Only an empty folder goes away here, because the new package could have started already.
 		if err := os.Remove(folder[1]); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("%s has data already: move or remove one of the two folders: %w", folder[1], err)
 		}
+	}
+	for _, folder := range folders {
 		if err := os.Rename(folder[0], folder[1]); err != nil {
 			return fmt.Errorf("move the data of the package: %w", err)
 		}

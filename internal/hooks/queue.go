@@ -192,9 +192,10 @@ func (q queued) find(ctx context.Context) (*runner, *found) {
 		r.request.Caller.Session = func() catalog.Session { return later }
 	}
 	r.find()
+	// Not loaded: that was so when the event came, and the end of the session or its one run has taken the mark away.
 	i := slices.IndexFunc(r.hooks, func(h *found) bool {
 		return h.Package == q.Package && h.Name == q.Name && h.Digest == q.Digest && h.Async &&
-			r.runs(r.event, h) && r.allowed(h)
+			h.on(r.event) && r.allowed(h)
 	})
 	if i < 0 {
 		return r, nil

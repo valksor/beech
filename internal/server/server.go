@@ -165,9 +165,7 @@ func run(ctx context.Context, caller catalog.Caller, in io.ReadCloser, out io.Wr
 	s.register(view)
 	s.server.AddReceivingMiddleware(s.endCalls)
 	s.server.AddReceivingMiddleware(s.personPrompts)
-	if caller.Direct {
-		s.server.AddReceivingMiddleware(s.recordShown)
-	}
+	s.server.AddReceivingMiddleware(s.recordShown)
 	var recording sync.WaitGroup
 	if caller.Profile != "" {
 		s.server.AddReceivingMiddleware(recordStart(caller.Profile, started, &recording))

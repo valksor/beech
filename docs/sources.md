@@ -81,7 +81,7 @@ Stored values and logins have a second question. A value never goes to a package
 beech source rename garden
 ```
 
-This command asks again later. It also finishes a change that was stopped. If both names already have data, or two old names have the same new name, Beech changes nothing and says what to do. `follow` never changes a name.
+This command asks again later. Do it before the next `update`: after that, Beech does not know the old package any more, and you store its values again. The command also finishes a change that was stopped. If both names already have data, or two old names have the same new name, Beech changes nothing and says what to do. `follow` never changes a name.
 
 ## Servers that you add
 

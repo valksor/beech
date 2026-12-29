@@ -3,10 +3,13 @@ package lsp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +31,7 @@ type garden struct {
 	log    string
 	caller catalog.Caller
 	pool   *Pool
+	lock   sync.Mutex // servers can end at the same time
 	told   []string
 }
 
@@ -62,7 +66,11 @@ func plant(t *testing.T, mode, more string) *garden {
 	})
 	g.write("a.gd", "let bed = 1\nrow\n")
 	g.caller = catalog.Caller{Dir: g.dir, Role: "default"}
-	g.pool = NewPool(func(err error) { g.told = append(g.told, err.Error()) })
+	g.pool = NewPool(func(err error) {
+		g.lock.Lock()
+		defer g.lock.Unlock()
+		g.told = append(g.told, err.Error())
+	})
 	t.Cleanup(func() {
 		if err := g.pool.Close(); err != nil {
 			t.Error(err)
@@ -198,6 +206,8 @@ func TestServersThatFail(t *testing.T) {
 	t.Run("exit", func(t *testing.T) {
 		g := plant(t, "exit", "")
 		g.fails("a.gd", hover, `the language server "soil" ended`)
+		g.lock.Lock()
+		defer g.lock.Unlock()
 		if len(g.told) != 1 || !strings.Contains(g.told[0], "the soil is") {
 			t.Errorf("%q", g.told)
 		}
@@ -227,10 +237,73 @@ func TestServersThatFail(t *testing.T) {
 		g.ask("a.gd", Query{Action: Diagnostics},
 			"No problems in a.gd.\nThe server still reads the project, so this can be incomplete: ask again later.")
 	})
+	// A server that reads nothing more must hold neither a cancelled call nor the end, and gets no second call.
+	t.Run("deaf", func(t *testing.T) {
+		g := plant(t, "deaf", `,"shutdownTimeout":100`)
+		g.write("a.gd", strings.Repeat("bed\n", 300_000))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		view := catalog.Resolve(g.caller)
+		file, err := Open(view.Directory, "a.gd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		if _, err := g.pool.Ask(ctx, view, view.LanguageServers()[0], file, hover); !errors.Is(err, context.DeadlineExceeded) {
+			t.Error(err)
+		}
+		if !g.pool.open[view.LanguageServers()[0].Ref()].over() {
+			t.Error("a server that got a part of a message is still in use")
+		}
+		if err := g.pool.Close(); err != nil {
+			t.Error(err)
+		}
+		if took := time.Since(started); took > 20*time.Second {
+			t.Errorf("it took %s", took)
+		}
+	})
+	t.Run("orphan", func(t *testing.T) {
+		g := plant(t, "orphan", "")
+		g.fails("a.gd", hover, "ask again to start it once more")
+		g.fails("a.gd", hover, "ask again to start it once more")
+		if starts := len(g.got("initialize")); starts != 2 {
+			t.Errorf("%d starts", starts)
+		}
+	})
+	t.Run("flood", func(t *testing.T) {
+		g := plant(t, "flood", "")
+		g.fails("a.gd", hover, `the language server "soil" ended`)
+	})
 	t.Run("value", func(t *testing.T) {
 		g := plant(t, "push", `,"workspaceFolder":"${NOWHERE_SET}"`)
 		g.fails("a.gd", hover, "no value is stored for NOWHERE_SET")
 	})
+}
+
+// Two servers that end together report at the same time: neither waits for the report of the other.
+func TestReportsAtTheSameTime(t *testing.T) {
+	g := plant(t, "orphan", "")
+	var calls atomic.Int32
+	both := make(chan struct{})
+	g.pool = NewPool(func(error) {
+		if calls.Add(1) == 2 {
+			close(both)
+		}
+		select {
+		case <-both:
+		case <-time.After(10 * time.Second):
+			t.Error("a report waits for the end of the other")
+		}
+	})
+	for range 2 {
+		g.fails("a.gd", Query{Action: Hover, Line: 1, Symbol: "bed"}, "ask again to start it once more")
+	}
+	if err := g.pool.Close(); err != nil {
+		t.Error(err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("%d reports", got)
+	}
 }
 
 // A server that the caller does not get any more ends, and so does a cancelled call.
@@ -278,6 +351,14 @@ func TestOpen(t *testing.T) {
 		if _, err := Open(dir, name); err == nil || !strings.Contains(err.Error(), part) {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+// The values of a person go before a cut can split one.
+func TestRedaction(t *testing.T) {
+	s := &session{secrets: []string{"compost-value"}}
+	if text := s.cut(strings.Repeat("a", maxText-5) + "compost-value"); strings.Contains(text, "comp") {
+		t.Error(text[maxText-20:])
 	}
 }
 

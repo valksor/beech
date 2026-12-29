@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -255,10 +256,16 @@ func (r renaming) taken(one rename) []string {
 	both := slices.DeleteFunc(r.settings.Holds(is), func(text string) bool {
 		return !slices.Contains(r.settings.Holds(was), strings.Replace(text, is, was, 1))
 	})
-	has := func(name string) bool {
-		return slices.ContainsFunc(r.data, func(f store.DataFolder) bool { return f.Package == name && f.Size > 0 })
+	// A package has its data folder and the one of its sandbox. A change that stopped has moved only the first one.
+	folders := map[string]bool{}
+	for _, folder := range r.data {
+		if folder.Package == one.from && folder.Size > 0 {
+			folders[filepath.Dir(folder.Path)] = true
+		}
 	}
-	if has(one.from) && has(one.to) {
+	if slices.ContainsFunc(r.data, func(f store.DataFolder) bool {
+		return f.Package == one.to && f.Size > 0 && folders[filepath.Dir(f.Path)]
+	}) {
 		both = append(both, "the data of "+is)
 	}
 	return both
@@ -307,7 +314,7 @@ func repositoryOf(pkg pkgformat.Package) string {
 func (one rename) refuse(binding secrets.Binding) string {
 	switch {
 	case one.was.Name == "":
-		return "the package of the old name is not in the previous snapshot, so its repository is not known"
+		return "the package of the old name is not in the previous snapshot, so its repository is not known. Store the value again"
 	case repositoryOf(one.was) != repositoryOf(one.is):
 		return "the new package is from another repository"
 	case binding.Option:

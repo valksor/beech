@@ -87,6 +87,10 @@ func TestNewAddressOfAHook(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
+	// A person saw this address only at a hook that did not run.
+	if got := supportReasons(with(address+`,"async":true`), old); len(got) != 1 || !strings.Contains(got[0], "almanac.example.invalid") {
+		t.Errorf("a hook that did not run: %q", got)
+	}
 	calls := func(tool string) store.Snapshot {
 		return with(`"type":"mcp_tool","server":"plugin:tools:db","tool":"` + tool + `"`)
 	}

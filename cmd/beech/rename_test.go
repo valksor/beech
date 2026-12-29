@@ -180,6 +180,17 @@ func TestRenameFinishesAStoppedOne(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	// Stopped between the two folders of the package.
+	testrepo.Write(t, beech, map[string]string{
+		"config.json": before[0], "state.json": before[1], "sandbox/package/garden/beds/note": "x",
+	})
+	rename()
+	if got := files(); !slices.Equal(got, after) {
+		t.Errorf("%s\n%s", got, after)
+	}
+	if _, err := os.Stat(filepath.Join(beech, "sandbox/package/garden/plots/note")); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestAChosenPackageKeepsItsChoice(t *testing.T) {

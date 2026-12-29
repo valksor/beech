@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -117,7 +118,11 @@ func (r *reader) openBundle(folder, file string) (server Component, options []Co
 
 	// Two bundles of a package can use the same key, so each option has the server in front of it.
 	option := func(key string) string {
-		return optionText.ReplaceAllString(manifest.Name+"__"+key, "_")
+		key = optionText.ReplaceAllString(manifest.Name+"__"+key, "_")
+		if key[0] >= '0' && key[0] <= '9' {
+			return "_" + key // reason: no option starts with a digit, and a bundle can
+		}
+		return key
 	}
 	fill := bundleFiller(folder, option)
 	declaration := map[string]any{"type": "stdio", "command": fill(config.Command)}
@@ -247,5 +252,9 @@ func BundleProgram(manifest []byte) string {
 	if json.Unmarshal(manifest, &value) != nil || value.Server.Type != "binary" {
 		return ""
 	}
-	return path.Clean(value.Server.Entry)
+	// It must not name a file of another package.
+	if entry := path.Clean(value.Server.Entry); filepath.IsLocal(entry) {
+		return entry
+	}
+	return ""
 }

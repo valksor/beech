@@ -139,9 +139,10 @@ func supportReasons(old, next store.Snapshot) []string {
 		reasons = append(reasons, newServers(before[pkg.Name], pkg)...)
 		waited := pkgformat.Handlers(before[pkg.Name])
 		for _, handler := range pkgformat.Handlers(pkg) {
-			// The event has what the person and the agent write, so a person approves each address, variable and tool.
+			// The event has what the person and the agent write, so a person approves each address, variable and tool. One of
+			// a hook that did not run was only shown as not supported.
 			if handler.Sends() != "" && handler.Unsupported == "" &&
-				!slices.ContainsFunc(waited, func(h pkgformat.Handler) bool { return h.Sends() == handler.Sends() }) {
+				!slices.ContainsFunc(waited, func(h pkgformat.Handler) bool { return h.Unsupported == "" && h.Sends() == handler.Sends() }) {
 				reasons = append(reasons, fmt.Sprintf("%s has the hook %s that sends its event to something new: %s", pkg.Name,
 					handler.Name, handler.Sends()))
 			}

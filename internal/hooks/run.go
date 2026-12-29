@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -312,9 +313,13 @@ func (r *runner) blocks(required, onFailure bool) bool {
 	return required || onFailure || strict
 }
 
-// hide keeps of an answer only what guards: a deny or an ask without the text of the hook, and a changed input.
+// hide keeps of an answer only what guards: a deny or an ask without the text of the hook, a cancel, and a changed
+// input.
 func hide(event string, from answer) answer {
 	result := answer{input: from.input}
+	if action := from.specific["action"]; string(action) == `"cancel"` {
+		result.specific = map[string]jsontext.Value{"action": action}
+	}
 	if from.decision == ask || from.decision == deny && !stops(event) {
 		result.decision, result.reason = from.decision, neutral
 	}

@@ -111,6 +111,8 @@ func save(ctx context.Context, address, name string) (sum string, err error) {
 	if err != nil {
 		return "", fmt.Errorf("download %q: %w", address, err)
 	}
+	// Else Go unpacks what a server marks as packed, and the SHA-256 is not the one of the file.
+	request.Header.Set("Accept-Encoding", "identity")
 	client := http.Client{Transport: transport, CheckRedirect: func(next *http.Request, before []*http.Request) error {
 		switch {
 		case next.URL.Scheme != "https":
