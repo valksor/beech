@@ -181,7 +181,8 @@ func (s *server) handle(m message) {
 		reply(map[string]any{"targetUri": uri, "targetRange": span(0, 0), "targetSelectionRange": span(0, 4)})
 	case "textDocument/references":
 		reply([]any{
-			map[string]any{"uri": "file:///lib/seeds%20old.gd", "range": span(8, 1)},
+			// Its path comes before that of each project, so that the order does not depend on the folder of the test.
+			map[string]any{"uri": "file:///0lib/seeds%20old.gd", "range": span(8, 1)},
 			map[string]any{"uri": uri, "range": span(1, 0)}, map[string]any{"uri": uri, "range": span(0, 4)},
 			map[string]any{"uri": uri, "range": span(1, 0)},
 		})

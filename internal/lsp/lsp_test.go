@@ -139,7 +139,7 @@ func TestAsk(t *testing.T) {
 	g.ask("a.gd", Query{Action: Diagnostics}, "a.gd:3:1: "+weed)
 	g.ask("a.gd", Query{Action: Definition, Line: 2, Symbol: "row"}, "a.gd:1:5: let bed = 1")
 	g.ask("a.gd", Query{Action: References, Line: 1, Column: 5},
-		"/lib/seeds old.gd:9:2\na.gd:1:5: let bed = 1\na.gd:2:1: \U0001F331 row")
+		"/0lib/seeds old.gd:9:2\na.gd:1:5: let bed = 1\na.gd:2:1: \U0001F331 row")
 	// The seedling counts as two.
 	g.ask("a.gd", Query{Action: Hover, Line: 2, Symbol: "row"}, "```garden\nat 1:3\n```\n\nsoil loam-from-the-hill")
 	g.ask("a.gd", Query{Action: Symbols}, "class bed (a.gd:1:5)\n  method row () (a.gd:2:3)")
