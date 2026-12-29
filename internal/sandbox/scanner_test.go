@@ -35,7 +35,7 @@ func TestScannerConfinement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }() // reason: the test ends
 	t.Setenv("BEECH_SCANNER_SENTINEL", "sample")
 	program, err := os.Executable()
 	if err != nil {
@@ -105,7 +105,7 @@ func TestScannerHelper(t *testing.T) {
 	}
 	conn, err := net.DialTimeout("tcp", address, time.Second)
 	if err == nil {
-		conn.Close()
+		_ = conn.Close() // reason: the test has failed already
 		t.Fatal("network reachable")
 	}
 	fmt.Println("scanner confinement passed")

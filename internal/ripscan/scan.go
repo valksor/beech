@@ -33,7 +33,7 @@ var digests = map[string]string{
 func Check(ctx context.Context, root string) ([]string, error) {
 	expected, ok := digests[runtime.GOOS+"/"+runtime.GOARCH]
 	if !ok {
-		return nil, fmt.Errorf("Ripwire 0.7.3 does not support %s/%s", runtime.GOOS, runtime.GOARCH)
+		return nil, fmt.Errorf("the bundled Ripwire 0.7.3 does not support %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -71,7 +71,7 @@ func verify(program, expected string) error {
 	if err != nil {
 		return fmt.Errorf("open bundled Ripwire: %w; reinstall the complete Beech bundle", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }() // reason: it is only read
 	h := sha256.New()
 	if _, err := io.Copy(h, file); err != nil {
 		return fmt.Errorf("read bundled Ripwire: %w", err)
