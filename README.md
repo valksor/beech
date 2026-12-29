@@ -69,6 +69,14 @@ Each push to `master` becomes a release. [CONTRIBUTING.md](CONTRIBUTING.md) has 
 - [Dashboard](docs/dashboard.md)
 - [Limits](docs/limits.md)
 
+## Support and contributions
+
+- [Get help](.github/SUPPORT.md)
+- [Report an accessibility barrier](.github/ACCESSIBILITY.md)
+- [Report a vulnerability privately](.github/SECURITY.md)
+- [Contribute to Beech](CONTRIBUTING.md)
+- [Code of conduct](.github/CODE_OF_CONDUCT.md)
+
 ## License
 
 Beech has the [BSD 3-Clause License](LICENSE). The licenses of the code that it contains are in [the notices](THIRD_PARTY_NOTICES.md).

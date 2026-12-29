@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a problem with Beech.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report suspected vulnerabilities through the [security policy](https://github.com/valksor/beech/blob/master/.github/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Beech version
+      description: Copy the output of `beech version` or name the release or build you tried.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and client
+      description: Include the operating system, its version, and the client if it affects the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps or commands. Remove credentials and private details from examples.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe what you expected and what happened. Remove credentials and private details from any logs or attachments.
+    validations:
+      required: true

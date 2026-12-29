@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Support and documentation
+    url: https://github.com/valksor/beech/blob/master/.github/SUPPORT.md
+    about: Find the docs and the right place to ask for help.
+  - name: Report a vulnerability privately
+    url: https://github.com/valksor/beech/blob/master/.github/SECURITY.md
+    about: Follow the security policy to send a private report.

@@ -1,0 +1,27 @@
+name: Accessibility barrier
+description: Report a barrier in the dashboard, command line, or documentation.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report suspected vulnerabilities through the [security policy](https://github.com/valksor/beech/blob/master/.github/SECURITY.md).
+        If you cannot use this form, contact [Valksor](https://valksor.com/contact) with the subject `Beech accessibility`.
+  - type: input
+    id: location
+    attributes:
+      label: Where did you encounter the barrier?
+      description: Give the dashboard page name, CLI command, or documentation link. Leave out dashboard sign-in links and credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What did you try, and what made it difficult?
+      description: Remove any credentials or private details from examples.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Setup and examples
+      description: If relevant, share the Beech version, browser, or assistive technology. A written description is enough. Remove credentials and private details from any attachments.

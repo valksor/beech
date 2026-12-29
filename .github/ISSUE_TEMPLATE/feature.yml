@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest an improvement to Beech.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report suspected vulnerabilities through the [security policy](https://github.com/valksor/beech/blob/master/.github/SECURITY.md).
+        Remove credentials and private details from examples.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task and where the current workflow gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would help?
+      description: Describe the result you need and any workarounds you tried.
