@@ -2,6 +2,36 @@
 
 All releases of Beech, the newest first. The release workflow writes this file from the entries in the folder `changelog`. Do not change it by hand.
 
+## 0.1.2 - 2026-12-29
+
+### Features
+
+- [`717b349`](https://github.com/valksor/beech/commit/717b3495e2f652f26fa85d45d0007f2a95c160df) - A marketplace can name packages of npm and ZIP archives now. Beech downloads them over HTTPS, checks their SHA-512 or SHA-256, and runs no script of them. The approval covers their files. A package that needs other npm packages installed is refused.
+- [`13723bc`](https://github.com/valksor/beech/commit/13723bc5f7dcc730e5f41966106d2e05e28d43d2) - Hooks of packages now run at twelve more events of Claude Code: `Setup`, `InstructionsLoaded`, `PermissionDenied`, `Interrupt`, `PostToolBatch`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `ConfigChange`, `PreModelSwitch`, `Elicitation` and `ElicitationResult`. Run `beech connect claude-code` again to add them to your profile. Hooks that you approved earlier wait until you run `beech source update`.
+- [`0ae285f`](https://github.com/valksor/beech/commit/0ae285f493ac0d3c10911cc48cf819fe60e4361b) - Hooks of the type `http` run now. They send the event to the address that you approved, and can deny, change or add context as a hook with a command. In the sandbox they reach only the hosts of the `--network` grant.
+- [`1a0a7ed`](https://github.com/valksor/beech/commit/1a0a7ed13b9bf5d5d2043b94cc5988b4a2cf9fde) - Beech runs the MCP servers of the bundles (`.mcpb`, `.dxt`) that a package names, from the package or from an HTTPS address. The approval covers their files. Run `beech source update` for a source that you added before.
+- [`51a3402`](https://github.com/valksor/beech/commit/51a3402463bd0887c05fe42c62cb0744a40ed7b0) - Options of packages can have several values now, and Beech checks the list or the range of values that a package allows. If a source has an option with several values, run `beech source update` to use it.
+- [`da9297f`](https://github.com/valksor/beech/commit/da9297fef3c2175b59da15895df53eefd3c72251) - If a marketplace gives a package a new name, `beech source update` now offers to change your rules, roles, options, stored values and data to that name. `beech source rename` asks again later. Values never go to another repository or server address.
+- [`bfc8719`](https://github.com/valksor/beech/commit/bfc87193470215fa906a41bbd5cf548fd8c72b8e) - Agents can read the resources and prompts of MCP servers with `search` and `load`, and clients list them. A role that may not write needs a new `beech server approve` for that.
+- [`b37adbb`](https://github.com/valksor/beech/commit/b37adbba9b0eb75a5d277df8e28b352c8f56e499) - `beech search`, `beech load`, `beech call` and `beech write` give a script or an agent without MCP the same packages as the MCP tools, with the same rules, roles and hooks. `call` only runs what is read-only, so a client can allow it and still ask before `write`.
+- [`1346c4d`](https://github.com/valksor/beech/commit/1346c4d7e4d2112d25757e30c49cecdf0400517c) - Hooks in the front matter of a skill or command run now, after the session loaded it and until the session ends. In Claude Code, hooks after a tool call of Beech now also get the session ID.
+- [`70eabe1`](https://github.com/valksor/beech/commit/70eabe11b470d3815acd438147422f3bd142bf59) - Hooks of the type `mcp_tool` run now. They call a tool of an MCP server of the same package, with the rights that an agent has there.
+- [`3c09f2f`](https://github.com/valksor/beech/commit/3c09f2fdc0973cfc870de525cdcacb871258c90e) - Beech runs the language servers of packages. The new tool `lsp` gives an agent the problems of a file, definitions, references, hover texts and symbols. You install the program of the server yourself, and the first call starts it. A role that may not write gets it only in the sandbox. Approve a source again with `beech source update` to turn its language servers on.
+- [`fb90383`](https://github.com/valksor/beech/commit/fb90383960a9b7e4ac2b1c0c70b149de6a1b73e3) - `beech connect opencode` connects OpenCode with tools, skills and hooks. Beech writes a small bridge into its own folder, and you add the printed entries. If Beech does not answer, the bridge blocks the calls that a required hook guards. `beech connect other` prints the entry for any other client, without hooks. An older Beech refuses a `config.json` that has a profile of OpenCode.
+
+### Improvements
+
+- [`643e2e5`](https://github.com/valksor/beech/commit/643e2e5905c3353073c80d5e0bb3b1c2412fb1af) - More Claude packages work as in Claude Code: Beech now reads packages with `"strict": false`, `when_to_use`, escaped placeholders such as `\$1`, and shows the settings of a skill or agent that only the client can apply. Hooks written into a marketplace entry now replace those of the package for the same event, after you approve the source again.
+- [`75cb312`](https://github.com/valksor/beech/commit/75cb312648037b0c847181a9bcea8667007ca505) - When a new version of Beech can run more, hooks that you approved as "not supported" stay off until you approve the source again with `beech source update`, also when it has no new commit. `beech show` and `beech source list` say what waits.
+- [`ac7a21e`](https://github.com/valksor/beech/commit/ac7a21e1f0483deeaf8ffa1c73ba6bde6d0b2cf8) - Beech releases include Ripwire for source scans. Keep the unpacked bundle together and link to Beech when you upgrade.
+
+### Chores
+
+- [`726631f`](https://github.com/valksor/beech/commit/726631faee8e1b23aeb01f4c208373e745a584f1) - The test that no process of an MCP server stays behind no longer fails on a busy computer.
+- [`c77208b`](https://github.com/valksor/beech/commit/c77208b011d3e2d1a28bdde86607b77c89eb1bf1) - Beech releases no longer include a build for Intel Macs.
+- [`9371c3c`](https://github.com/valksor/beech/commit/9371c3cb394c499bb72cb7b82df7340fdb23423e) - The tests of the sandbox also pass on macOS when Go measures the coverage.
+- [`4ce1b4d`](https://github.com/valksor/beech/commit/4ce1b4d5ba3aed36ada94086bc32a5c3084f46b5) - Beech uses newer versions of the engine that runs the short programs of agents, and of the modules that it needs.
+
 ## 0.1.1 - 2026-12-28
 
 ### Fixes
