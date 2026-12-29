@@ -12,7 +12,8 @@ import (
 	"strings"
 )
 
-var tally = regexp.MustCompile(`(?m)^ripwire scan: ([0-9]+) finding\(s\) total \(([0-9]+) skill file\(s\) scanned, ([0-9]+) unscannable file\(s\) skipped, ([0-9]+) denylisted subtree\(s\) not descended\)[ \t]*\r?\n?\z`)
+// tally is the last line of the scanner. Its part about code files is there only when there are some.
+var tally = regexp.MustCompile(`(?m)^ripwire scan: ([0-9]+) finding\(s\) total \(([0-9]+) skill file\(s\) scanned, ([0-9]+) unscannable file\(s\) skipped, ([0-9]+) denylisted subtree\(s\) not descended(?:, ([0-9]+) code file\(s\) not flow-scanned)?\)[ \t]*\r?\n?\z`)
 
 func safe(s string, max int) string {
 	if len(s) > max {
@@ -135,14 +136,17 @@ func report(data []byte, stderr string, status int, root string) ([]string, erro
 		return nil, errors.New("missing scanner coverage summary")
 	}
 	match := matches[len(matches)-1]
-	nums := make([]int, 4)
+	nums := make([]int, 5)
 	for i := range nums {
+		if i == 4 && match[i+1] == "" {
+			break // reason: without such files, the scanner leaves this part out
+		}
 		nums[i], err = count(match[i+1])
 		if err != nil {
 			return nil, err
 		}
 	}
-	if nums[0] != findings || nums[1] != files || nums[2] != skipped || skipped != 0 {
+	if nums[0] != findings || nums[1] != files || nums[2] != skipped || skipped != 0 || nums[4] != flow {
 		return nil, errors.New("scanner skipped unreadable files or coverage counts disagree")
 	}
 	worst := 0

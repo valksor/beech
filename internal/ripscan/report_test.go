@@ -13,6 +13,9 @@ import (
 func TestReport(t *testing.T) {
 	clean := `<skillscan schema="ripwire.scan-skills/v1" files="1" findings="0" verdict="clean"></skillscan>`
 	summary := "ripwire scan: 0 finding(s) total (1 skill file(s) scanned, 0 unscannable file(s) skipped, 0 denylisted subtree(s) not descended)\n"
+	// Ripwire 0.7.3 prints this part only when there are such files.
+	scripts := strings.Replace(summary, "not descended)", "not descended, 2 code file(s) not flow-scanned)", 1)
+	withScripts := strings.Replace(clean, ` verdict=`, ` code_not_flow_scanned="2" verdict=`, 1)
 	tests := []struct {
 		name, xml, stderr string
 		status            int
@@ -20,7 +23,12 @@ func TestReport(t *testing.T) {
 		warnings          int
 	}{
 		{"clean", clean, summary, 0, false, 0},
-		{"coverage", strings.Replace(clean, ` verdict=`, ` code_not_flow_scanned="2" verdict=`, 1), strings.Replace(summary, "0 denylisted", "1 denylisted", 1), 0, false, 2},
+		{"scripts", withScripts, scripts, 0, false, 1},
+		{"coverage", withScripts, strings.Replace(scripts, "0 denylisted", "1 denylisted", 1), 0, false, 2},
+		{"scripts only in the report", withScripts, summary, 0, true, 0},
+		{"scripts only in the summary", clean, scripts, 0, true, 0},
+		{"other number of scripts", withScripts, strings.Replace(scripts, "2 code", "3 code", 1), 0, true, 0},
+		{"unknown part of the summary", clean, strings.Replace(summary, "not descended)", "not descended, 2 other file(s))", 1), 0, true, 0},
 		{"wrong status", clean, summary, 1, true, 0},
 		{"truncated", strings.TrimSuffix(clean, "</skillscan>"), summary, 0, true, 0},
 		{"extra document", clean + clean, summary, 0, true, 0},
