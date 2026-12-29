@@ -2,6 +2,16 @@
 
 All releases of Beech, the newest first. The release workflow writes this file from the entries in the folder `changelog`. Do not change it by hand.
 
+## 0.1.3 - 2026-12-29
+
+### Improvements
+
+- [`ae2b05b`](https://github.com/valksor/beech/commit/ae2b05b81bd2880e9b827ce61056249f5fdc1423) - Beech has GitHub forms for bug reports, feature requests, and accessibility barriers, plus instructions for reporting vulnerabilities privately.
+
+### Fixes
+
+- [`9325105`](https://github.com/valksor/beech/commit/9325105a9a69ccf43c99224dab82132107f4b3c0) - Beech can scan package sources on macOS arm64 after an app re-signs the bundled Ripwire executable. Beech checks both the scanner contents and the replacement signature.
+
 ## 0.1.2 - 2026-12-29
 
 ### Features
