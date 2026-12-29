@@ -6,7 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/dlclark/regexp2 v1.12.0
-	github.com/dop251/goja v0.0.0-20261228214257-91b1f9633366
+	github.com/dop251/goja v0.0.0-20261229123615-bc4beeab621b
 	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/yosida95/uritemplate/v3 v3.0.2
