@@ -24,6 +24,8 @@ func TestEveryStartIsKnown(t *testing.T) {
 		"internal/sandbox/relay.go relay": false,
 		// The bundled scanner has its own sandbox with read-only access to the staged snapshot.
 		"internal/sandbox/scanner.go Scanner": false,
+		// The system codesign tool checks the bundled scanner before it can start.
+		"internal/ripscan/signed.go runSignatureCheck": false,
 		// The worker of "execute" is Beech itself, which sandbox.Alone confines with nothing of a package.
 		"internal/launch/worker.go StartWorker": false,
 		// Programs that Beech starts for itself: runtimes, git, the keychain, the browser, its worker, test and build tools.

@@ -10,14 +10,12 @@ version=$2
 commit=$3
 work=$(mktemp -d)
 cleanup() {
-	# Beech seals the installed snapshot. Restore write access only in this test home.
-	if [ -d "$work/home" ]; then
-		find "$work/home" -type d -exec chmod u+w {} +
-	fi
+	# Beech seals the installed snapshots. Restore write access before removing the test directory.
+	find "$work" -type d -exec chmod u+w {} +
 	rm -rf "$work"
 }
 trap cleanup EXIT
-mkdir "$work/bundle" "$work/repo" "$work/home"
+mkdir "$work/bundle" "$work/repo"
 tar -xzf "$archive" -C "$work/bundle"
 test -f "$work/bundle/beech" && test ! -L "$work/bundle/beech"
 test -f "$work/bundle/libexec/ripwire/ripwire" && test ! -L "$work/bundle/libexec/ripwire/ripwire"
@@ -45,8 +43,8 @@ for repo in "$work/repo" "$external_package"; do
 	git -C "$repo" add -A
 	git -C "$repo" -c user.name='Beech smoke' -c user.email=smoke@example.invalid commit -qm fixture
 done
-BEECH_HOME=$work/home BUNDLE_BEECH=$work/bundle/beech SMOKE_REPO=$work/repo
-export BEECH_HOME BUNDLE_BEECH SMOKE_REPO
+BUNDLE_BEECH=$work/bundle/beech SMOKE_REPO=$work/repo
+export BUNDLE_BEECH SMOKE_REPO
 # Hold the pipe open until Beech prints the result. macOS script otherwise sends EOF before the answer.
 feed() {
 	count=0
@@ -74,14 +72,29 @@ launch() {
 		script -q -e -c '"$BUNDLE_BEECH" source add "$SMOKE_REPO"' /dev/null
 	fi
 }
-status=0
-feed | launch >"$work/output" 2>&1 || status=$?
-cat "$work/output"
-[ "$status" -eq 0 ]
-grep -q 'Added the marketplace garden' "$work/output"
-awk '
+review() {
+	BEECH_HOME=$1
+	export BEECH_HOME
+	mkdir "$BEECH_HOME"
+	: >"$work/output"
+	status=0
+	feed | launch >"$work/output" 2>&1 || status=$?
+	cat "$work/output"
+	[ "$status" -eq 0 ]
+	grep -q 'Added the marketplace garden' "$work/output"
+	awk '
 	/marketplaces\/garden\/.*local-sower.md.*FRONTMATTER:model-override/ { own = 1 }
 	/cache\/garden\/external\/.*external-sower.md.*FRONTMATTER:model-override/ { external = 1 }
 	/Type yes/ { if (!own || !external) exit 1; approved = 1 }
 	END { if (!approved) exit 1 }
-' "$work/output"
+	' "$work/output"
+}
+review "$work/home"
+if [ "$os" = darwin ] && [ "$arch" = arm64 ]; then
+	scanner=$work/bundle/libexec/ripwire/ripwire
+	original=$(shasum -a 256 "$scanner")
+	/usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier beech-release-smoke "$scanner"
+	resigned=$(shasum -a 256 "$scanner")
+	test "$original" != "$resigned"
+	review "$work/signed-home"
+fi

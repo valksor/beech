@@ -16,6 +16,8 @@ BEECH_HOME=/dev/null/none go test -race ./...
 - `scripts/build.sh 1.0.0` downloads and verifies Ripwire 0.7.3, then builds the archives of version 1.0.0 into `dist/`.
 - `scripts/stage-ripwire.sh "$(go env GOOS)/$(go env GOARCH)" .` stages the scanner beside a source build.
 - When the Ripwire pin changes, update the archive checksums in `scripts/stage-ripwire.sh` and the binary checksums in `internal/ripscan/scan.go`. Refresh `scripts/ripwire-notices/` from the pinned source tree.
+- Update the layout and fingerprint in `internal/ripscan/signed.go` from the original macOS arm64 scanner after you check both checksums. Take the load command count from `otool -hv`. Use `otool -l` to find `__LINKEDIT` and `LC_CODE_SIGNATURE`. For each command, get its file offset by adding the preceding `cmdsize` values to the 32-byte Mach-O header. Use `__LINKEDIT.fileoff` as the segment start and `LC_CODE_SIGNATURE.dataoff` as the signature start. Copy the bytes before the signature. Zero eight bytes at offsets 32 and 48 into the segment command and four bytes at offset 12 into the signature command. Hash that copy with SHA-256 and update the pin. Run the macOS release smoke test to check the original and the re-signed scanner.
+- For the signature rejection tests, set `BEECH_TEST_RIPWIRE` to the absolute path of the original macOS arm64 scanner and run `go test -race ./internal/ripscan`. The tests sign and change copies in a temporary directory.
 
 ## The changelog
 

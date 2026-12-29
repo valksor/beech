@@ -56,13 +56,13 @@ func TestReport(t *testing.T) {
 func TestVerify(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ripwire")
-	if err := verify(path, "wrong"); err == nil || !strings.Contains(err.Error(), "reinstall") {
+	if err := verify(t.Context(), path, "wrong", verifySignature); err == nil || !strings.Contains(err.Error(), "reinstall") {
 		t.Fatalf("missing: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'ripwire 0.1.0\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := verify(path, "wrong"); err == nil || !strings.Contains(err.Error(), "checksum") {
+	if err := verify(t.Context(), path, "wrong", verifySignature); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("mismatch: %v", err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -71,7 +71,7 @@ func TestVerify(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "missing"), path); err != nil {
 		t.Fatal(err)
 	}
-	if err := verify(path, "wrong"); err == nil || !strings.Contains(err.Error(), "reinstall") {
+	if err := verify(t.Context(), path, "wrong", verifySignature); err == nil || !strings.Contains(err.Error(), "reinstall") {
 		t.Fatalf("broken bundle: %v", err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -83,7 +83,7 @@ func TestVerify(t *testing.T) {
 	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verify(path, "wrong"); err == nil {
+	if err := verify(t.Context(), path, "wrong", verifySignature); err == nil {
 		t.Fatal("accepted non executable")
 	}
 }

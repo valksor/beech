@@ -44,10 +44,16 @@ func Check(ctx context.Context, root string) ([]string, error) {
 		return nil, fmt.Errorf("resolve Beech executable: %w", err)
 	}
 	program := filepath.Join(filepath.Dir(self), "libexec", "ripwire", "ripwire")
-	if err := verify(program, expected); err != nil {
+	return check(ctx, program, root, expected, verifySignature, scan)
+}
+
+func check(ctx context.Context, program, root, expected string, signature func(context.Context, string) error,
+	startScan func(context.Context, string, string) ([]string, error),
+) ([]string, error) {
+	if err := verify(ctx, program, expected, signature); err != nil {
 		return nil, err
 	}
-	root, err = filepath.EvalSymlinks(root)
+	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, fmt.Errorf("resolve snapshot: %w", err)
 	}
@@ -59,10 +65,10 @@ func Check(ctx context.Context, root string) ([]string, error) {
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("snapshot is not a readable directory")
 	}
-	return scan(ctx, program, root)
+	return startScan(ctx, program, root)
 }
 
-func verify(program, expected string) error {
+func verify(ctx context.Context, program, expected string, signature func(context.Context, string) error) error {
 	info, err := os.Lstat(program)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
 		return fmt.Errorf("bundled Ripwire is missing or not executable; reinstall the complete Beech bundle")
@@ -76,10 +82,13 @@ func verify(program, expected string) error {
 	if _, err := io.Copy(h, file); err != nil {
 		return fmt.Errorf("read bundled Ripwire: %w", err)
 	}
-	if hex.EncodeToString(h.Sum(nil)) != expected {
-		return errors.New("bundled Ripwire checksum does not match version 0.7.3; reinstall the complete Beech bundle")
+	if hex.EncodeToString(h.Sum(nil)) == expected {
+		return nil
 	}
-	return nil
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && signedCodeDigest(file, info.Size()) == signedCodeSHA256 {
+		return signature(ctx, program)
+	}
+	return errors.New("bundled Ripwire checksum does not match version 0.7.3; reinstall the complete Beech bundle")
 }
 
 type bounded struct {
