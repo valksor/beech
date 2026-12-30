@@ -130,7 +130,7 @@ func (s Store) Import(ctx context.Context, change Import) (err error) {
 	if err != nil {
 		return err
 	}
-	same := func(a, b Source) bool { return a.choice() == b.choice() }
+	same := Source.sameState
 	if !maps.EqualFunc(current.Marketplaces, change.Seen, same) {
 		return errors.New("the sources changed while you answered: nothing changed. Run the command again")
 	}

@@ -188,7 +188,8 @@ func TestAStoredSnapshotIsReusedOrReplaced(t *testing.T) {
 	testrepo.Git(t, repo, "", "reset", "--quiet", "--hard", old)
 
 	dir := filepath.Join(beech, "store", "m", first.ID)
-	skill := filepath.Join(dir, "cache", "m", "a", old[:12], "skills", "s", "SKILL.md")
+	rel := filepath.Join("cache", "m", "a", old[:12], "skills", "s", "SKILL.md")
+	skill := filepath.Join(dir, rel)
 	stat := func() os.FileInfo {
 		info, err := os.Stat(skill)
 		if err != nil {
@@ -215,13 +216,66 @@ func TestAStoredSnapshotIsReusedOrReplaced(t *testing.T) {
 		damage()
 		update(t, home, "m")
 		loaded, err := home.Load("m")
-		if err != nil || loaded.ID != first.ID || read(t, skill) != text || stored(t, filepath.Dir(skill), "planted") {
+		if err != nil || loaded.ID != first.ID || loaded.Dir == dir ||
+			read(t, filepath.Join(loaded.Dir, rel)) != text || stored(t, filepath.Dir(filepath.Join(loaded.Dir, rel)), "planted") {
 			t.Errorf("%s: a changed folder must be replaced: %v", name, err)
 		}
+		if !stored(t, dir) {
+			t.Errorf("%s: the previously published directory disappeared", name)
+		}
+		dir, skill = loaded.Dir, filepath.Join(loaded.Dir, rel)
 	}
+	later(t, 8*day)
 	clean(t, home)
 	if entries, err := os.ReadDir(filepath.Join(beech, "store", "m")); err != nil || len(entries) != 2 {
-		t.Errorf("the changed folders must go at once: %v %v", entries, err)
+		t.Errorf("the old generations must go after their retention period: %v %v", entries, err)
+	}
+}
+
+func TestRepairKeepsTheOldGenerationWhenPublicationFails(t *testing.T) {
+	testrepo.Isolate(t)
+	home := open(t)
+	repo := testrepo.New(t, testrepo.Market("m"))
+	add(t, home, repo)
+	before := source(t, home, "m")
+	old, err := home.CheckSnapshot("m", before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := filepath.Join("cache", "m", "a", old.Commits[0].Commit[:12], "skills", "s", "SKILL.md")
+	skill := filepath.Join(old.Dir, rel)
+	body := read(t, skill)
+	writable(t, skill, "damaged")
+	candidate := fetched(t, home, "m")
+	if candidate.SameChoice() || candidate.ReviewAgain == "" {
+		t.Fatal("repair was not selected")
+	}
+	unpublished, err := home.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := home.activate(bg, &unpublished, candidate); err != nil {
+		t.Fatal(err)
+	}
+	// Stop after publishing the sealed directory but before replacing state.json.
+	if _, err := home.CheckSnapshot("m", unpublished.Marketplaces["m"]); err != nil {
+		t.Fatalf("the unpublished generation is incomplete: %v", err)
+	}
+	if !source(t, home, "m").sameState(before) {
+		t.Fatal("staging changed the live source before the state write")
+	}
+	if read(t, skill) != "damaged" {
+		t.Fatal("failed publication replaced the old path")
+	}
+	if err := home.Activate(bg, candidate); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := home.CheckSnapshot("m", source(t, home, "m"))
+	if err != nil || repaired.ID != old.ID || repaired.Dir == old.Dir || read(t, filepath.Join(repaired.Dir, rel)) != body {
+		t.Fatalf("repair did not publish new files with the same logical snapshot ID: %v", err)
+	}
+	if found, err := home.Snapshot("m", before); err != nil || found.Dir != old.Dir {
+		t.Fatalf("a reader of the previous state lost the old directory: %v", err)
 	}
 }
 
@@ -440,7 +494,7 @@ func named(t *testing.T, home Store) {
 		t.Fatal(err)
 	}
 	for name, found := range sources {
-		for _, id := range []string{found.Active, found.Previous} {
+		for _, id := range []string{found.SnapshotFolder(), found.swapSnapshots().SnapshotFolder()} {
 			if id != "" && !stored(t, home.marketDir(name), id, snapshotFile) {
 				t.Errorf("%s names %s, which does not exist", name, id)
 			}

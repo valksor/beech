@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -116,32 +117,13 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 		PrintScanWarnings(&lines, candidate.Snapshot.ScanWarnings)
 		return &Change{Preview: Preview{Lines: lines, Nothing: true}, basis: basis}, nil
 	}
-	old, err := m.Home.Snapshot(name, before)
-	if err != nil {
-		return nil, err
-	}
-	var diff, lines Lines
-	if err := PrintDiff(ctx, &diff, candidate, old); err != nil {
-		return nil, err
-	}
-	found, err := NewRuntimes(ctx, &lines, m.Home, candidate.Snapshot)
-	if err != nil {
-		return nil, err
-	}
-	// The summary is last, so that it is on the screen at the question.
-	if err := Summarize(&lines, m.Home, old, candidate.Snapshot); err != nil {
-		return nil, err
-	}
-	PrintWaiting(&lines, before)
-	access, err := accessLines(m.Home, old, candidate.Snapshot)
+	preview, found, err := m.previewSwitch(ctx, name, candidate)
 	if err != nil {
 		return nil, err
 	}
 	return &Change{
-		Preview: Preview{
-			Access: access, Diff: diff, Lines: lines, Question: "Type yes to approve and activate this snapshot: ",
-		},
-		basis: basis,
+		Preview: preview,
+		basis:   basis,
 		apply: func(ctx context.Context, _ Answer) (Report, error) {
 			var done Report
 			if err := m.Home.Activate(ctx, candidate); err != nil {
@@ -161,6 +143,36 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 			return done, nil
 		},
 	}, nil
+}
+
+func (m Manager) previewSwitch(ctx context.Context, name string, candidate *store.Candidate) (
+	preview Preview, found map[string]config.Runtime, err error,
+) {
+	var old store.Snapshot
+	if candidate.ReviewAgain != "" {
+		line(&preview.Lines, "%s Review all of the new snapshot before applying it.", candidate.ReviewAgain)
+		Describe(&preview.Lines, candidate.Snapshot)
+	} else {
+		old, err = m.Home.Snapshot(name, *candidate.Before)
+		if err != nil {
+			return preview, nil, err
+		}
+		if err := PrintDiff(ctx, &preview.Diff, candidate, old); err != nil {
+			return preview, nil, err
+		}
+	}
+	found, err = NewRuntimes(ctx, &preview.Lines, m.Home, candidate.Snapshot)
+	if err != nil {
+		return preview, nil, err
+	}
+	// The summary is last, so that it is on the screen at the question.
+	if err := Summarize(&preview.Lines, m.Home, old, candidate.Snapshot); err != nil {
+		return preview, nil, err
+	}
+	PrintWaiting(&preview.Lines, *candidate.Before)
+	preview.Question = "Type yes to approve and activate this snapshot: "
+	preview.Access, err = accessLines(m.Home, old, candidate.Snapshot)
+	return preview, found, err
 }
 
 // RollbackSource goes back to the previous snapshot.
@@ -262,8 +274,8 @@ func (m Manager) FollowSource(ctx context.Context, name string, follow bool) (*C
 
 // sourceBasis is the part of a source that only a person or an applied change sets.
 func sourceBasis(s store.Source) string {
-	return fmt.Sprintf("%q %q %q %q %t %t %t %q", s.Address, s.Ref, s.Active, s.Previous, s.Follow, s.Paused,
-		s.Chosen != nil, s.Chosen)
+	return fmt.Sprintf("%q %q %q %q %q %q %t %t %t %q", s.Address, s.Ref, s.Active, s.Previous,
+		s.ActiveApproval, s.PreviousApproval, s.Follow, s.Paused, s.Chosen != nil, s.Chosen)
 }
 
 // cleanup follows each change of the store. The change has succeeded, so a failure is only a warning.

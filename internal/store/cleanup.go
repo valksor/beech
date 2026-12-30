@@ -85,11 +85,14 @@ func (s Store) cleanStore(current state) error {
 		snapshots, err := folders(dir)
 		failed = append(failed, err)
 		for _, snapshot := range snapshots {
-			if strings.HasPrefix(snapshot, tempMark) || added && (snapshot == source.Active || snapshot == source.Previous) {
+			if strings.HasPrefix(snapshot, tempMark) || added &&
+				(snapshot == source.SnapshotFolder() || snapshot == source.swapSnapshots().SnapshotFolder()) {
 				continue
 			}
 			// Only an approved snapshot of an added source waits.
-			failed = append(failed, removeUnused(filepath.Join(dir, snapshot), added && idForm.MatchString(snapshot)))
+			id, gen, generated := strings.Cut(snapshot, ".rev-")
+			wait := added && idForm.MatchString(id) && (!generated || generationID.MatchString(gen))
+			failed = append(failed, removeUnused(filepath.Join(dir, snapshot), wait))
 		}
 		if !added {
 			err := os.Remove(dir)
@@ -110,6 +113,10 @@ func removeUnused(dir string, wait bool) (err error) {
 	defer func() { err = errors.Join(err, release()) }()
 	if wait {
 		info, err := os.Stat(filepath.Join(dir, snapshotFile))
+		if errors.Is(err, fs.ErrNotExist) {
+			// A damaged snapshot may have lost its header after a reader opened it.
+			info, err = os.Stat(dir)
+		}
 		if err == nil && now().Sub(info.ModTime()) < keepFor {
 			return nil
 		}
@@ -139,9 +146,12 @@ func clearSnapshots(dir string) error {
 	return nil
 }
 
-// stamp records when a snapshot was last named by state.json. A folder without a snapshot needs none.
+// stamp records when a snapshot was last named by state.json.
 func stamp(snapshot string, at time.Time) error {
 	err := os.Chtimes(filepath.Join(snapshot, snapshotFile), at, at)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = os.Chtimes(snapshot, at, at)
+	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("record the time of a snapshot: %w", err)
 	}

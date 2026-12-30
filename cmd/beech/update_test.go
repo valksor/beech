@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -106,6 +107,75 @@ func mode(t *testing.T, file string, mode os.FileMode) {
 	t.Helper()
 	if err := os.Chmod(file, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUpdateRepairsTheActiveSnapshot(t *testing.T) {
+	testrepo.Isolate(t)
+	repo := testrepo.New(t, testrepo.Market("m"))
+	yes(t, "source", "add", repo)
+	home := opened(t)
+	for _, step := range []string{"missing skill", "missing header", "malformed header", "changed approval", "new commit over damage"} {
+		t.Run(step, func(t *testing.T) {
+			before := sourceOf(t, "m")
+			snapshot, err := home.CheckSnapshot("m", before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			header := filepath.Join(snapshot.Dir, "snapshot.json")
+			switch step {
+			case "missing skill", "new commit over damage":
+				dir := filepath.Join(store.PackageDir(snapshot.Dir, "m", "a", snapshot.Commits[0].Commit[:12]), "skills", "s")
+				mode(t, dir, 0o700)
+				if err := os.Remove(filepath.Join(dir, "SKILL.md")); err != nil {
+					t.Fatal(err)
+				}
+				mode(t, dir, 0o555)
+				if step == "new commit over damage" {
+					testrepo.Write(t, repo, map[string]string{"a/skills/s/SKILL.md": skill("description: one", "new text")})
+					testrepo.Commit(t, repo)
+				}
+			case "missing header":
+				mode(t, snapshot.Dir, 0o700)
+				if err := os.Remove(header); err != nil {
+					t.Fatal(err)
+				}
+				mode(t, snapshot.Dir, 0o555)
+			case "malformed header", "changed approval":
+				data := "{"
+				if step == "changed approval" {
+					var fields map[string]json.RawMessage
+					if err := json.Unmarshal([]byte(testrepo.Read(t, header)), &fields); err != nil {
+						t.Fatal(err)
+					}
+					fields["support"] = json.RawMessage("0")
+					encoded, err := json.Marshal(fields)
+					if err != nil {
+						t.Fatal(err)
+					}
+					data = string(encoded)
+				}
+				mode(t, header, 0o600)
+				testrepo.Write(t, snapshot.Dir, map[string]string{"snapshot.json": data})
+			}
+			if _, err := home.CheckSnapshot("m", before); err == nil {
+				t.Fatal("the damaged snapshot passed verification")
+			}
+			if output, err := inTerminal(t, "no\n", "source", "update", "m"); err == nil ||
+				!strings.Contains(output, "Review all of the new snapshot") {
+				t.Fatalf("the repair must ask before publication: %v\n%s", err, output)
+			}
+			if after := sourceOf(t, "m"); after.SnapshotFolder() != before.SnapshotFolder() {
+				t.Fatal("a refusal changed the active generation")
+			}
+			output := yes(t, "source", "update", "m")
+			contains(t, output, "Review all of the new snapshot", "Updated the marketplace m")
+			lacks(t, output, "is up to date")
+			after := sourceOf(t, "m")
+			if _, err := home.CheckSnapshot("m", after); err != nil || after.SnapshotFolder() == before.SnapshotFolder() {
+				t.Fatalf("the replacement did not publish a verified generation: %v", err)
+			}
+		})
 	}
 }
 

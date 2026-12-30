@@ -58,6 +58,11 @@ func (s Source) choice() choice {
 	return choice{s.Address, s.Ref, s.Active, s.Previous, s.Follow, s.Paused, chosen}
 }
 
+func (s Source) sameState(other Source) bool {
+	return s.choice() == other.choice() && s.ActiveApproval == other.ActiveApproval &&
+		s.PreviousApproval == other.PreviousApproval
+}
+
 func (s Source) due() bool { return s.Follow && !s.Paused && now().Sub(s.LastCheck) >= checkEvery }
 
 func dueName(current state) string {
@@ -104,6 +109,9 @@ func (s Store) PrepareCheck(ctx context.Context, name string, seen Source) (*Can
 	old, err := s.Snapshot(name, seen)
 	if err != nil {
 		return nil, fmt.Errorf("read the active snapshot: %w", err)
+	}
+	if err := checkSnapshotFiles(seen, old); err != nil && !errors.Is(err, errApprovalMissing) {
+		return nil, fmt.Errorf("verify the active snapshot: %w", err)
 	}
 	known := map[string]bool{}
 	for _, commit := range old.Commits {

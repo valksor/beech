@@ -50,10 +50,8 @@ func (m Manager) renaming(name string) (r renaming, err error) {
 		return r, err
 	}
 	if r.source.Previous != "" {
-		earlier := r.source
-		earlier.Active = r.source.Previous
 		// reason: without it, a value does not move, and the preview says so
-		r.previous, _ = m.Home.Snapshot(name, earlier)
+		r.previous, _ = m.Home.PreviousSnapshot(name, r.source)
 	}
 	if r.settings, r.before, err = config.Read(m.Home.Dir()); err != nil {
 		return r, err

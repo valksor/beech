@@ -5,11 +5,13 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -62,6 +64,40 @@ func TestAPreviewChangesNothing(t *testing.T) {
 			t.Errorf("%s: %d %s", action, status, text)
 		}
 	}
+}
+
+func TestThePageRepairsAnUnreadableSnapshot(t *testing.T) {
+	s := serve(t)
+	page := s.page()
+	repo := testrepo.New(t, testrepo.Market("garden"))
+	add, err := json.Marshal(map[string]string{"address": repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.applies(page.shown("source-add", string(add)), http.StatusOK, "Added the marketplace garden")
+	home, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := home.Load("garden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(before.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(before.Dir, "snapshot.json")); err != nil {
+		t.Fatal(err)
+	}
+	const input = `{"source":"garden"}`
+	id := page.shown("source-update", input)
+	newer := page.shown("source-update", input)
+	page.applies(id, http.StatusOK, "Updated the marketplace garden")
+	after, err := home.Load("garden")
+	if err != nil || before.Dir == after.Dir {
+		t.Fatalf("repair did not publish a different generation: %v", err)
+	}
+	page.applies(newer, http.StatusUnprocessableEntity, "this preview is gone")
 }
 
 func TestOnlyThePageCanChange(t *testing.T) {

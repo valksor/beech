@@ -2,8 +2,8 @@
 package store
 
 import (
-	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -39,7 +39,9 @@ type Source struct {
 	Ref     string `json:"ref,omitempty"`
 	Active  string `json:"active"` // snapshot ID
 	// Previous is the snapshot that was active before, for a rollback.
-	Previous string `json:"previous,omitempty"`
+	Previous         string           `json:"previous,omitempty"`
+	ActiveApproval   snapshotApproval `json:"active_approval,omitzero"`
+	PreviousApproval snapshotApproval `json:"previous_approval,omitzero"`
 	// Chosen are the packages of other repositories that are read. It is nil without a choice.
 	Chosen []string `json:"chosen,omitzero"`
 	// Follow means that a check applies new commits, and Paused that a rollback stopped it for now.
@@ -121,11 +123,14 @@ func (s Store) Load(name string) (Snapshot, error) {
 
 // Snapshot returns the active snapshot of a source that Sources returned, without a second read of state.json.
 func (s Store) Snapshot(name string, source Source) (Snapshot, error) {
-	dir := filepath.Join(s.dir, "store", name, source.Active)
+	dir := filepath.Join(s.marketDir(name), source.SnapshotFolder())
 	file := filepath.Join(dir, snapshotFile)
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read %s: %w", file, err)
+	}
+	if wanted := source.ActiveApproval.Header; wanted != "" && headerDigest(data) != wanted {
+		return Snapshot{}, fmt.Errorf("the header of snapshot %s differs from the approved header", source.Active)
 	}
 	// Another format can have other keys and types, so only these values are read from it.
 	var old header
@@ -197,6 +202,8 @@ func (s Store) state() (state, error) {
 			return current, fmt.Errorf("%s: %q: not a snapshot ID", file, key+".active")
 		case source.Previous != "" && !idForm.MatchString(source.Previous):
 			return current, fmt.Errorf("%s: %q: not a snapshot ID", file, key+".previous")
+		case !source.ActiveApproval.valid(source.Active) || !source.PreviousApproval.valid(source.Previous):
+			return current, fmt.Errorf("%s: %q: invalid approval record", file, key)
 		case slices.ContainsFunc(source.Chosen, func(pkg string) bool { return !pkgformat.ValidName(pkg) }):
 			return current, fmt.Errorf("%s: %q: not a package name", file, key+".chosen")
 		}
@@ -231,6 +238,8 @@ type Candidate struct {
 	followed bool
 	// more means that the approval can turn on something in the same commit.
 	more bool
+	// ReviewAgain explains why the active snapshot cannot be used as evidence in a diff.
+	ReviewAgain string
 }
 
 func (c *Candidate) repo() string { return filepath.Join(c.temp, "repo") }
@@ -240,7 +249,7 @@ func (c *Candidate) Chosen() []string { return c.others.chosen }
 
 // SameChoice reports that an approval changes neither the snapshot, nor what of it can run, nor the choice.
 func (c *Candidate) SameChoice() bool {
-	return c.Before != nil && !c.more && c.Snapshot.ID == c.Before.Active &&
+	return c.Before != nil && c.ReviewAgain == "" && !c.more && c.Snapshot.ID == c.Before.Active &&
 		(Source{Chosen: c.Chosen()}).choice() == (Source{Chosen: c.Before.Chosen}).choice()
 }
 
@@ -277,18 +286,23 @@ func (s Store) PrepareNamed(
 
 // PrepareUpdate fetches the address and ref of an added marketplace again.
 func (s Store) PrepareUpdate(ctx context.Context, name string) (*Candidate, error) {
-	return s.prepareSource(ctx, name, selection{})
+	return s.prepareSource(ctx, name, selection{}, true)
 }
 
 // prepareSource fetches an added marketplace again, with the choice that change makes of its own one.
-func (s Store) prepareSource(ctx context.Context, name string, change selection) (*Candidate, error) {
+func (s Store) prepareSource(ctx context.Context, name string, change selection, repair bool) (*Candidate, error) {
 	source, err := s.Source(name)
 	if err != nil {
 		return nil, err
 	}
 	old, err := s.Snapshot(name, source)
-	if err != nil {
+	if err != nil && !repair {
 		return nil, fmt.Errorf("read the active snapshot: %w", err)
+	}
+	naming := s.keptName(name, source)
+	reviewAgain := recoveryReason(source, old, err)
+	if err != nil {
+		naming = func(string) (string, error) { return name, nil }
 	}
 	change.chosen, change.read = source.Chosen, readBefore(old)
 	for _, pkg := range change.remove {
@@ -298,8 +312,7 @@ func (s Store) prepareSource(ctx context.Context, name string, change selection)
 			return nil, fmt.Errorf("%q is in the marketplace's own repository, so it is always there", pkg)
 		}
 	}
-	candidate, err := s.fetchCandidate(ctx, source.Address, source.Ref, &remotes{selection: change},
-		s.keptName(name, source))
+	candidate, err := s.fetchCandidate(ctx, source.Address, source.Ref, &remotes{selection: change}, naming)
 	if err != nil {
 		return nil, err
 	}
@@ -314,8 +327,23 @@ func (s Store) prepareSource(ctx context.Context, name string, change selection)
 	if err := s.keeps(name, source, candidate); err != nil {
 		return nil, errors.Join(err, candidate.Close())
 	}
-	candidate.Before, candidate.more = &source, len(old.Waits()) > 0
+	candidate.Before, candidate.more = &source, len(old.Waits()) > 0 || old.Digest != candidate.Snapshot.Digest
+	candidate.ReviewAgain = reviewAgain
 	return candidate, nil
+}
+
+func recoveryReason(source Source, old Snapshot, readErr error) string {
+	if readErr != nil {
+		return "Beech cannot read or verify the active snapshot header."
+	}
+	switch err := checkSnapshotFiles(source, old); {
+	case errors.Is(err, errApprovalMissing):
+		return "The active snapshot has no separate approval record."
+	case err != nil:
+		return "Beech cannot verify the installed files of the active snapshot."
+	default:
+		return ""
+	}
 }
 
 // keeps refuses a new snapshot that loses a package only because its repository gave nothing.
@@ -420,7 +448,7 @@ var errChanged = errors.New("the source changed while you answered: nothing chan
 // unchanged returns the state, if it still has the source as a person saw it.
 func (s Store) unchanged(name string, seen Source) (state, error) {
 	current, err := s.state()
-	if err == nil && current.Marketplaces[name].choice() != seen.choice() {
+	if err == nil && !current.Marketplaces[name].sameState(seen) {
 		err = errChanged
 	}
 	return current, err
@@ -455,40 +483,51 @@ func (s Store) activate(ctx context.Context, current *state, candidate *Candidat
 			return err
 		}
 	}
-	if err := rebuild(ctx, candidate, dir); err != nil {
-		return err
-	}
 	// The state of now, which can have a newer check than the one that was seen.
 	next := current.Marketplaces[name]
 	if err := s.sameApproval(name, next, candidate); err != nil {
 		return err
 	}
+	approval, err := rebuild(ctx, candidate, dir, next)
+	if err != nil {
+		return err
+	}
 	next.Address, next.Ref, next.Active = approved.Source, approved.Ref, approved.ID
+	next.ActiveApproval = approval
 	next.Chosen = candidate.Chosen()
 	next.Waiting, next.LastError = nil, ""
-	kind := changeAdd
-	// A change of the choice alone can keep the snapshot, and then the previous one stays.
-	if before != nil && before.Active == approved.ID {
-		kind = changeUpdate
-	} else if before != nil {
-		next.Previous, kind = before.Active, changeUpdate
-		if candidate.followed {
-			kind = changeFollow
-		}
-		// Before the write: a snapshot that is no longer named must not look old.
-		if dropped := before.Previous; dropped != "" && dropped != approved.ID {
-			if err := stamp(filepath.Join(dir, dropped), now()); err != nil {
-				return err
-			}
-		}
-	}
-	next.record(kind, approved.Commits[0].Commit)
-	// A rollback must not go to a snapshot of another source.
-	if before != nil && before.Address != approved.Source {
-		next.Previous = ""
+	if err := next.remember(dir, candidate); err != nil {
+		return err
 	}
 	s.keepNames(current, name, approved)
 	current.Marketplaces[name] = next
+	return nil
+}
+
+// remember keeps the generation for rollback and dates the one that leaves source state.
+func (s *Source) remember(dir string, candidate *Candidate) error {
+	before := candidate.Before
+	commit := candidate.Snapshot.Commits[0].Commit
+	if before == nil {
+		s.record(changeAdd, commit)
+		return nil
+	}
+	kind, dropped := changeUpdate, before.SnapshotFolder()
+	switch {
+	case before.Address != s.Address:
+		// A rollback must not go to a snapshot of another source.
+		s.Previous, s.PreviousApproval = "", snapshotApproval{}
+	case before.Active != s.Active:
+		s.Previous, s.PreviousApproval = before.Active, before.ActiveApproval
+		dropped = before.PreviousApproval.folder(before.Previous)
+		if candidate.followed {
+			kind = changeFollow
+		}
+	}
+	s.record(kind, commit)
+	if dropped != "" && dropped != s.SnapshotFolder() {
+		return stamp(filepath.Join(dir, dropped), now())
+	}
 	return nil
 }
 
@@ -521,86 +560,74 @@ func (s Store) expected(name string, before *Source) (state, error) {
 }
 
 // rebuild builds the approved snapshot again in the folder of its marketplace, and refuses another result.
-func rebuild(ctx context.Context, candidate *Candidate, dir string) (err error) {
+func rebuild(ctx context.Context, candidate *Candidate, dir string, current Source) (_ snapshotApproval, err error) {
 	approved := candidate.Snapshot
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("make %s: %w", dir, err)
+		return snapshotApproval{}, fmt.Errorf("make %s: %w", dir, err)
 	}
 	temp, err := os.MkdirTemp(dir, tempMark+"*")
 	if err != nil {
-		return fmt.Errorf("make a folder in %s: %w", dir, err)
+		return snapshotApproval{}, fmt.Errorf("make a folder in %s: %w", dir, err)
 	}
 	defer func() { err = errors.Join(err, removeAll(temp)) }()
 
 	built, err := build(ctx, temp, candidate.repo(), approved.Commits[0], approved.Ref, candidate.others,
 		func() (string, error) { return approved.Marketplace.Name, nil })
 	if err != nil {
-		return err
+		return snapshotApproval{}, err
 	}
 	if built.ID != approved.ID || built.Digest != approved.Digest {
-		return errors.New("the second build differs from the one that you approved")
+		return snapshotApproval{}, errors.New("the second build differs from the one that you approved")
 	}
 	built.ScanWarnings = approved.ScanWarnings
 	if err := built.save(); err != nil {
-		return err
+		return snapshotApproval{}, err
 	}
-	if err := place(temp, filepath.Join(dir, built.ID), built.Digest); err != nil {
-		return fmt.Errorf("activate the snapshot: %w", err)
+	approval, err := publishSnapshot(built, approved, dir, current)
+	if err != nil {
+		return snapshotApproval{}, fmt.Errorf("activate the snapshot: %w", err)
 	}
-	return nil
+	return approval, nil
 }
 
-// place renames the built snapshot to its name. A stored one is kept if it is whole, and else set aside.
-func place(built, target, digest string) error {
-	aside := ""
-	switch _, err := os.Lstat(target); {
-	case err == nil:
-		sameFiles, sameHeader := whole(target, built, digest)
-		if sameFiles && sameHeader {
-			return nil
+// publishSnapshot leaves live directories intact until source state selects the sealed replacement.
+func publishSnapshot(built, approved Snapshot, dir string, current Source) (snapshotApproval, error) {
+	header, err := os.ReadFile(filepath.Join(built.Dir, snapshotFile))
+	if err != nil {
+		return snapshotApproval{}, err
+	}
+	reviewed, err := os.ReadFile(filepath.Join(approved.Dir, snapshotFile))
+	if err != nil {
+		return snapshotApproval{}, err
+	}
+	proof := snapshotApproval{Header: headerDigest(header)}
+	if headerDigest(reviewed) != proof.Header {
+		return snapshotApproval{}, errors.New("the rebuilt header differs from the one that you approved")
+	}
+	for _, previous := range []Source{current, current.swapSnapshots(), {Active: built.ID}} {
+		if previous.Active != built.ID {
+			continue
 		}
-		if sameFiles {
-			return replaceHeader(built, target)
+		target := filepath.Join(dir, previous.SnapshotFolder())
+		data, err := os.ReadFile(filepath.Join(target, snapshotFile))
+		if err == nil && headerDigest(data) == proof.Header {
+			if found, err := digest(target); err == nil && found == built.Digest {
+				proof.Generation = previous.ActiveApproval.Generation
+				return proof, nil
+			}
 		}
-		// A program can hold the changed folder, so the cleanup removes it, not this step.
-		aside = fmt.Sprintf("%s.changed-%d", target, now().UnixNano())
-		if err := os.Rename(target, aside); err != nil {
-			return err
-		}
-	case !errors.Is(err, fs.ErrNotExist):
-		return err
 	}
-	if err := os.Rename(built, target); err != nil {
-		if aside != "" {
-			err = errors.Join(err, os.Rename(aside, target))
-		}
-		return err
+	target := filepath.Join(dir, built.ID)
+	if _, err := os.Lstat(target); err == nil {
+		proof.Generation = built.ID + ".rev-" + rand.Text()
+		target = filepath.Join(dir, proof.folder(built.ID))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return snapshotApproval{}, err
 	}
-	if err := os.Chmod(target, 0o555); err != nil {
-		return fmt.Errorf("make the snapshot read-only: %w", err)
+	if err := os.Chmod(built.Dir, 0o555); err != nil {
+		return snapshotApproval{}, fmt.Errorf("make the snapshot read-only: %w", err)
 	}
-	return nil
-}
-
-// replaceHeader replaces only snapshot.json, so that no hook finds the active snapshot missing. A program that runs now
-// loses its lock, but a snapshot stays for days after its last use.
-func replaceHeader(built, target string) error {
-	if err := os.Chmod(target, 0o700); err != nil {
-		return fmt.Errorf("make the snapshot writable: %w", err)
-	}
-	err := os.Rename(filepath.Join(built, snapshotFile), filepath.Join(target, snapshotFile))
-	return errors.Join(err, os.Chmod(target, 0o555))
-}
-
-// whole reports whether the files and snapshot.json of a stored snapshot still are what a new build of it gives.
-func whole(stored, built, want string) (sameFiles, sameHeader bool) {
-	found, err := digest(stored)
-	if err != nil || found != want {
-		return false, false // reason: a folder that cannot be read is not whole
-	}
-	have, haveErr := os.ReadFile(filepath.Join(stored, snapshotFile))
-	fresh, freshErr := os.ReadFile(filepath.Join(built, snapshotFile))
-	return true, haveErr == nil && freshErr == nil && bytes.Equal(have, fresh)
+	return proof, os.Rename(built.Dir, target)
 }
 
 // Rollback makes the previous snapshot active and the active one previous. seen is the source that a person saw.
@@ -609,13 +636,12 @@ func (s Store) Rollback(ctx context.Context, name string, seen Source) error {
 		if source.Previous == "" {
 			return errNoPrevious(name)
 		}
-		earlier := *source
-		earlier.Active = source.Previous
+		earlier := source.swapSnapshots()
 		previous, err := s.Snapshot(name, earlier)
 		if err != nil {
 			return fmt.Errorf("read the previous snapshot: %w", err)
 		}
-		source.Active, source.Previous = source.Previous, source.Active
+		*source = earlier
 		// A followed source would apply the commit again. What waited was compared with the other snapshot.
 		source.Paused, source.Waiting = source.Follow, nil
 		source.record(changeRollback, previous.Commits[0].Commit)
@@ -633,13 +659,16 @@ func (s Store) Previous(name string) (Source, Snapshot, error) {
 	if err != nil {
 		return source, Snapshot{}, err
 	}
-	if source.Previous == "" {
-		return source, Snapshot{}, errNoPrevious(name)
-	}
-	earlier := source
-	earlier.Active = source.Previous
-	snapshot, err := s.Snapshot(name, earlier)
+	snapshot, err := s.PreviousSnapshot(name, source)
 	return source, snapshot, err
+}
+
+// PreviousSnapshot reads the previous generation associated with the given source state.
+func (s Store) PreviousSnapshot(name string, source Source) (Snapshot, error) {
+	if source.Previous == "" {
+		return Snapshot{}, errNoPrevious(name)
+	}
+	return s.Snapshot(name, source.swapSnapshots())
 }
 
 // RemoveSource forgets a marketplace and removes its data. The cleanup removes its snapshots.

@@ -94,7 +94,7 @@ func (s Store) PrepareChoice(ctx context.Context, name string, add, remove []str
 			return nil, fmt.Errorf("%q cannot be added and removed at the same time", pkg)
 		}
 	}
-	return s.prepareSource(ctx, name, selection{add: add, remove: remove})
+	return s.prepareSource(ctx, name, selection{add: add, remove: remove}, false)
 }
 
 // NotChosen are the packages of a snapshot that were not read.
