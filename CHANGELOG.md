@@ -2,6 +2,39 @@
 
 All releases of Beech, the newest first. The release workflow writes this file from the entries in the folder `changelog`. Do not change it by hand.
 
+## 0.2.0 - 2026-12-30
+
+### Security
+
+- [`4bdb944`](https://github.com/valksor/beech/commit/4bdb944209329b59cb53c669906c9fc93853ae50) - Project restore reviews confinement changes, protects linked worktrees, and publishes rules and source revisions together. Source follow and rollback verify prior approvals and installed files. Native MCP responses preserve supported replacement content and withhold credential bytes.
+
+### Features
+
+- [`f27fca6`](https://github.com/valksor/beech/commit/f27fca621ec67fbdd1da6c46103483f6ce92bfb4) - Beech and its bundled scanner are signed and notarized for macOS. Install stable releases on Apple Silicon with Homebrew.
+- [`85362e5`](https://github.com/valksor/beech/commit/85362e5413d506334a0f16b3af893da16e13d5d6) - Use `beech update` to install the latest stable Beech release from GitHub with its bundled scanner. Use `beech update --prerelease` to include prereleases.
+- [`a311de8`](https://github.com/valksor/beech/commit/a311de81afee210ece8c01be05d2c15140b457c4) - `beech doctor` reports client configuration, hook coverage, sandbox and scanner files, and saved server status. It reads local evidence by default and probes services only with `--probe`.
+- [`9a6d730`](https://github.com/valksor/beech/commit/9a6d730c7e8c54123d82496ea0033173caf57b77) - `beech history` can retain a private record of source reviews, hook outcomes, and upstream activity, with durations and without request or response values.
+- [`1992942`](https://github.com/valksor/beech/commit/1992942e5fa0a2f7240cb40f3c355ba0133a2389) - `beech migrate preview` inventories skills and MCP declarations for Claude Code, Codex, and OpenCode without changing either configuration or printing declaration values.
+- [`d4dda9e`](https://github.com/valksor/beech/commit/d4dda9e037e763b1fb0c81eb63579af3c03b6ac6) - `beech project lock` captures a portable setup. The frozen check verifies installed content offline, and restore reviews exact sources and project permissions before applying them.
+- [`4f1a72c`](https://github.com/valksor/beech/commit/4f1a72c5f8cd8af13ecfc347c4f659ffe41c75bd) - Prepared hosted pull request checks for the Linux sandbox, recorded client fixtures, generated notices, and the staged and packaged garden walkthrough.
+- [`61cd451`](https://github.com/valksor/beech/commit/61cd451ed8c85ec085261c8b9ae5c9c1e01de47a) - `beech source validate` stages and scans a source without activating it. The text and JSON reports use safe diagnostic codes and relative locations.
+
+### Fixes
+
+- [`4bdb944`](https://github.com/valksor/beech/commit/4bdb944209329b59cb53c669906c9fc93853ae50) - Doctor reports saved host sessions and unreadable OpenCode plugin settings. Migration preview shows both declarations when Claude Code reuses a server name, and source validation flags malformed component files. Local history records source import decisions and MCP content requests without delaying completed tool results.
+- [`7c21655`](https://github.com/valksor/beech/commit/7c21655582203b98520c98406361aa644457b24f) - The garden example includes a local almanac server, and the first setup explains how to prepare the scanner and client profile.
+- [`b567ec9`](https://github.com/valksor/beech/commit/b567ec9f26a41d64a0ced835ad25adb01f8fabea) - Native MCP prompts preserve message roles and descriptions. Native resources preserve binary content and its media type.
+- [`ad1bf71`](https://github.com/valksor/beech/commit/ad1bf71bff00de3fb757a1f1dbb401e987fb0e00) - Fixed Linux `beech run` so its caller can distinguish termination by a signal from a normal exit with the same shell status.
+- [`f46a4ca`](https://github.com/valksor/beech/commit/f46a4caf4ae1f19607274d4e9ebadebc08161f2f) - A hook that a rule turns off no longer turns on its package's dependencies through another name for the same hook. Required hooks still take precedence.
+- [`788fb24`](https://github.com/valksor/beech/commit/788fb2476b7892ff1eb90d3562e6db9eead7e367) - Beech shows when a project turns off the OpenCode hook bridge. A profile that uses only opencode.json also reports its MCP connection correctly.
+- [`7356777`](https://github.com/valksor/beech/commit/7356777ef05393d3b8a09fcd0dfe3f792bedddc1) - The third-party notices name the version of pprof that Beech uses.
+- [`effbe69`](https://github.com/valksor/beech/commit/effbe6974612ef6e4b0255ea37857c5548ffffba) - An update can repair a source whose installed files are missing or damaged. Beech shows a fresh review when it cannot verify what you approved, then makes the complete replacement active in one step.
+
+### Chores
+
+- [`06025d5`](https://github.com/valksor/beech/commit/06025d5e6071273c4f7ae22d73cb713c1c5db632) - Linux CI starts its longest test packages together. Each release run builds its archives once.
+- [`db18def`](https://github.com/valksor/beech/commit/db18def8cad1c5bc0bd675f4c6e2b6509dbce8ed) - Beech now tests macOS release archives and waits for Apple's notarization on its own Apple Silicon runner to avoid GitHub-hosted runner queues.
+
 ## 0.1.3 - 2026-12-29
 
 ### Improvements
