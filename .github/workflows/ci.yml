@@ -7,6 +7,11 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      skip_ci_archives:
+        description: Skip CI archives when the caller builds its own
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -57,7 +62,8 @@ jobs:
         run: docker exec "$TESTS" .github/scripts/sandbox-tests.sh
 
       - name: Test
-        run: docker exec "$TESTS" go test -race -p 2 -count=1 -timeout 30m ./...
+        # Give the two longest test packages the first slots. Go tests each package once.
+        run: docker exec "$TESTS" go test -race -p 2 -count=1 -timeout 30m ./cmd/beech ./internal/server ./...
 
       # On Linux, its memory limit cannot be tested with -race.
       - name: Test code mode without -race
@@ -65,6 +71,7 @@ jobs:
 
       # In a container in which no test ran, so that nothing of a test gets into the programs.
       - name: Build
+        if: ${{ !inputs.skip_ci_archives }}
         env:
           VERSION: 0.0.0-ci.${{ github.sha }}
         run: |
@@ -74,6 +81,7 @@ jobs:
 
       # Only plain files with these names, because the upload follows links.
       - name: Take the archives out
+        if: ${{ !inputs.skip_ci_archives }}
         env:
           VERSION: 0.0.0-ci.${{ github.sha }}
         run: |
@@ -87,6 +95,7 @@ jobs:
           sha256sum --check SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.skip_ci_archives }}
         with:
           name: beech
           path: dist/
@@ -96,8 +105,10 @@ jobs:
       - name: Remove the containers
         if: always()
         run: |
-          docker rm --force --volumes "$TESTS" "$BUILD" || true
-          test -z "$(docker ps --all --quiet --filter "name=$TESTS" --filter "name=$BUILD")"
+          containers=$(docker ps --all --quiet --filter "name=^/$TESTS$" --filter "name=^/$BUILD$")
+          if [ -n "$containers" ]; then
+            printf '%s\n' "$containers" | xargs docker rm --force --volumes
+          fi
 
   macos:
     if: github.ref == 'refs/heads/master'
