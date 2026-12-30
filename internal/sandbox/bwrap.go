@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/store"
 )
@@ -127,6 +129,9 @@ func (s *Started) bwrap(command Command, limits Limits, private private) error {
 	if s.received, s.signals, err = os.Pipe(); err != nil {
 		return fmt.Errorf("make the pipe for signals: %w", err)
 	}
+	if s.status, s.reported, err = os.Pipe(); err != nil {
+		return fmt.Errorf("make the pipe for the exit status: %w", err)
+	}
 	s.Path, s.check = path, append(slices.Clone(args), "/usr/bin/true")
 	s.Args = append(args, relayPath, RelayCommand)
 	if s.proxy != nil {
@@ -134,6 +139,23 @@ func (s *Started) bwrap(command Command, limits Limits, private private) error {
 	}
 	s.Args = append(append(s.Args, "--", command.Path), command.Args...)
 	return nil
+}
+
+// RelayedSignal returns the signal recorded by the relay. Call it after the wrapper exits.
+func (s *Started) RelayedSignal(code int) syscall.Signal {
+	if s == nil || s.status == nil || code <= 128 {
+		return 0
+	}
+	// The relay has already left. A missing record must never leave the caller waiting.
+	fds := []unix.PollFd{{Fd: int32(s.status.Fd()), Events: unix.POLLIN}}
+	if _, err := unix.Poll(fds, 0); err != nil || fds[0].Revents&unix.POLLIN == 0 {
+		return 0
+	}
+	var data [1]byte
+	if _, err := s.status.Read(data[:]); err != nil || data[0] == 0 || 128+int(data[0]) != code {
+		return 0
+	}
+	return syscall.Signal(data[0])
 }
 
 // systemMounts are the system folders, with their links as they are, and the files, each read-only.

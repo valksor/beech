@@ -68,6 +68,7 @@ type Started struct {
 	proxy     *proxy
 	// signals go to the program through this pipe on Linux, where it does not get those of the outside.
 	signals, received *os.File
+	status, reported  *os.File
 	system            string
 }
 
@@ -136,7 +137,7 @@ func (s *Started) Files() []*os.File {
 	if s == nil || s.received == nil {
 		return nil
 	}
-	return []*os.File{s.received}
+	return []*os.File{s.received, s.reported}
 }
 
 // Signal sends a signal to the program, or to its whole group, where one from outside cannot reach it, and reports
@@ -183,7 +184,7 @@ func (s *Started) Close() error {
 	if s.proxy != nil {
 		failed = append(failed, s.proxy.close())
 	}
-	for _, file := range []*os.File{s.signals, s.received} {
+	for _, file := range []*os.File{s.signals, s.received, s.status, s.reported} {
 		if file != nil {
 			failed = append(failed, file.Close())
 		}

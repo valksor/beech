@@ -34,15 +34,10 @@ func (e *Ended) Error() string {
 
 // Exit ends this process as the program ended.
 func (e *Ended) Exit() {
-	switch e.Signal {
-	case 0:
+	if e.Signal == 0 {
 		os.Exit(e.Code)
-	case syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGKILL:
-		signal.Reset(e.Signal)
-		// reason: without the signal, the exit code below says the same
-		_ = syscall.Kill(os.Getpid(), e.Signal)
-		time.Sleep(time.Second)
 	}
+	exitBySignal(e.Signal)
 	os.Exit(128 + int(e.Signal))
 }
 
@@ -115,7 +110,8 @@ func (c Command) supervise() (err error) {
 	if waitErr != nil && !errors.As(waitErr, &exit) {
 		return errors.Join(fmt.Errorf("wait for %q: %w", c.Path, waitErr), err)
 	}
-	ended := &Ended{Code: process.ProcessState.ExitCode()}
+	code := process.ProcessState.ExitCode()
+	ended := &Ended{Code: code, Signal: box.RelayedSignal(code)}
 	if status, ok := process.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		ended.Signal = status.Signal()
 	}

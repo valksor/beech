@@ -20,6 +20,7 @@ const (
 	relayFailed = 125
 	// controlFile is where the signals come from, one byte each, and toGroup marks one for the whole group.
 	controlFile = 3
+	statusFile  = 4
 	toGroup     = 0x80
 )
 
@@ -65,6 +66,7 @@ func relay(args []string) int {
 		go pipeTo(listener, socket)
 	}
 	syscall.CloseOnExec(controlFile)
+	syscall.CloseOnExec(statusFile)
 	program := &exec.Cmd{Path: args[1], Args: args[2:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	if err := program.Start(); err != nil {
 		return failed(fmt.Errorf("cannot start the program, which may be in a folder that is closed: %w", err))
@@ -76,6 +78,8 @@ func relay(args []string) int {
 		return failed(fmt.Errorf("wait for the program: %w", err))
 	}
 	if status, ok := program.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		// The wrapper can report only a numeric exit, so send the original cause separately.
+		_, _ = syscall.Write(statusFile, []byte{byte(status.Signal())})
 		return 128 + int(status.Signal())
 	}
 	return program.ProcessState.ExitCode()
