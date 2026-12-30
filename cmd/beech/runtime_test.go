@@ -156,7 +156,7 @@ func TestSourceAddWithABrokenConfiguration(t *testing.T) {
 		t.Errorf("nothing may change: %v", err)
 	}
 	// A marketplace that needs no runtime does not read the file.
-	if output, err := inTerminal(t, "yes\n", "source", "add", testrepo.Example(t)); err != nil {
+	if output, err := inTerminal(t, "yes\n", "source", "add", testrepo.New(t, testrepo.Market("plain"))); err != nil {
 		t.Errorf("%v: %s", err, output)
 	}
 }

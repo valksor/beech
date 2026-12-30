@@ -8,29 +8,28 @@ A rule and a role limit what Beech gives. They do not confine an agent that has 
 
 ## First setup
 
-This example installs the packages of [`testdata/example`](testdata/example), about a garden. [Build](#build) Beech first and put `beech` on your `PATH`. Then run this in the folder of this repository:
+This example installs the packages of [`testdata/example`](testdata/example), about a garden. It needs Git and Python 3.9 or newer. [Build](#build) Beech first and put `beech` on your `PATH`. Then run this in the folder of this repository:
 
 ```
 cp -R testdata/example ~/garden-packages
 git -C ~/garden-packages init -b main
 git -C ~/garden-packages add -A
-git -C ~/garden-packages commit -m garden
+git -C ~/garden-packages -c user.name='Garden example' -c user.email=garden@example.invalid commit -m garden
 mkdir -p ~/garden
 
 beech source add ~/garden-packages
 beech rule set garden --dir ~/garden --package tools@garden --package seeds@garden
-beech secret set seeds:almanac ALMANAC_KEY
-beech connect claude-code
+mkdir -p ~/.claude
+beech connect claude-code --tools direct
 beech show ~/garden
 ```
 
 1. `source add` shows everything that can run, and asks. A source is a Git repository.
 2. `rule set` turns the two packages on in `~/garden` and in the folders below it.
-3. `secret set` asks for the value and hides what you type. For the example, type any text.
-4. `connect` prints the entries for the client. Add them as the output says: Beech does not edit the files of a client. For Codex, use `beech connect codex`, and for OpenCode `beech connect opencode`. `beech connect other` prints the entry for any other client, for example Cursor, without hooks.
-5. `show` says what an agent gets in that folder, and why it does not get the rest.
+3. `connect` needs the client profile directory to exist. It prints the entries and the file or command for adding them; follow those instructions. Beech does not edit the client configuration. For Codex or OpenCode, create its profile directory first and use `beech connect codex` or `beech connect opencode`. Use `--profile <directory>` for a different profile.
+4. `show` says what an agent gets in that folder, and why it does not get the rest.
 
-The MCP server of the example needs a program `garden-almanac`, which the example does not have. So that server does not start. The skills, the commands and the hook work.
+The local almanac server uses Python and returns fixed data. Start the client in `~/garden`, ask it to load `tools:pruning`, and ask it to call `almanac__list_beds`. Both items require the garden rule.
 
 The client starts `beech mcp` itself. `beech disconnect claude-code` forgets the profile and says which entry to remove.
 
@@ -50,14 +49,11 @@ On macOS, the release becomes stable after Apple notarizes Beech and Ripwire. Ga
 
 ```
 go build -o beech ./cmd/beech
+scripts/stage-ripwire.sh "$(go env GOOS)/$(go env GOARCH)" .
 ./beech version
 ```
 
-The build needs the Go version of [`go.mod`](go.mod) or a newer one. Use the staging script to add the pinned scanner beside the executable.
-
-```
-scripts/stage-ripwire.sh "$(go env GOOS)/$(go env GOARCH)" .
-```
+The build needs the Go version of [`go.mod`](go.mod) or a newer one. The staging script downloads the pinned scanner and places it beside the executable. Keep the executable and `libexec/ripwire/` together when installing a source build.
 
 `scripts/build.sh 1.0.0` builds version 1.0.0 for macOS arm64, Linux arm64, and Linux amd64. It writes the archives and checksums to `dist/`. Each archive includes [the license](LICENSE) and [the notices](THIRD_PARTY_NOTICES.md). On Linux, the sandbox needs `bwrap`. The bundled scanner needs glibc 2.28 or newer; on Linux amd64 it also needs an x86-64-v3 CPU.
 

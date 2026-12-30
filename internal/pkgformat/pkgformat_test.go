@@ -96,7 +96,7 @@ func TestParseExample(t *testing.T) {
 						`"command":"sh \"${CLAUDE_PLUGIN_ROOT}/scripts/check-frost.sh\""}]}`)},
 				{Kind: "mcp-server", Name: "almanac", File: ".mcp.json",
 					Digest:      digestOf(t, "plugins/seeds/.mcp.json"),
-					Declaration: jsontext.Value(`{"command":"garden-almanac","args":["--data","${CLAUDE_PLUGIN_DATA}"]}`)},
+					Declaration: jsontext.Value(`{"command":"python3","args":["${CLAUDE_PLUGIN_ROOT}/scripts/almanac.py"]}`)},
 			},
 		}},
 	}

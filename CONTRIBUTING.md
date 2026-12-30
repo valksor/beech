@@ -6,6 +6,7 @@ You need the Go version of [`go.mod`](go.mod), and on Linux `bwrap`.
 
 ```
 go build -o beech ./cmd/beech
+scripts/stage-ripwire.sh "$(go env GOOS)/$(go env GOARCH)" .
 BEECH_HOME=/dev/null/none go test -race ./...
 .github/scripts/lint.sh
 ```
