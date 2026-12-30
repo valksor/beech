@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"slices"
@@ -20,16 +21,27 @@ func addContent(server *mcp.Server, folder, key string) {
 		if strings.HasSuffix(request.Params.URI, ".png") {
 			part = &mcp.ResourceContents{URI: request.Params.URI, MIMEType: "image/png", Blob: []byte("picture")}
 		}
+		if strings.HasSuffix(request.Params.URI, ".pdf") {
+			part = &mcp.ResourceContents{URI: request.Params.URI, MIMEType: "application/pdf", Blob: []byte{0, 1, 2, 255}, Meta: mcp.Meta{"private": "hidden"}}
+		}
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{part}}, nil
 	}
 	server.AddResource(&mcp.Resource{URI: "garden://plan", Name: "plan", Description: "The plan, with the key " + key}, read)
 	server.AddResource(&mcp.Resource{URI: "garden://photo.png", Name: "photo"}, read)
+	server.AddResource(&mcp.Resource{URI: "garden://sample.pdf", Name: "sample"}, read)
 	server.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: "garden://beds/{bed}", Name: "bed"}, read)
 	server.AddPrompt(&mcp.Prompt{
 		Name: "sow", Description: "Sow a bed", Arguments: []*mcp.PromptArgument{{Name: "bed", Required: true}, {Name: "when"}},
 	}, func(_ context.Context, request *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
-		return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
-			{Role: "user", Content: &mcp.TextContent{Text: "Sow the bed " + request.Params.Arguments["bed"]}},
+		if request.Params.Arguments["bed"] == "variants" {
+			return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
+				{Role: "user", Content: &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "garden://sample.pdf", MIMEType: "application/pdf", Blob: []byte{0, 1, 2, 255}, Meta: mcp.Meta{"private": "hidden"}}}},
+				{Role: "assistant", Content: &mcp.AudioContent{Data: []byte{3, 4, 5}, MIMEType: "audio/wav", Meta: mcp.Meta{"private": "hidden"}}},
+				{Role: "user", Content: &mcp.ResourceLink{URI: "garden://plan", Name: "plan", Meta: mcp.Meta{"private": "hidden"}}},
+			}}, nil
+		}
+		return &mcp.GetPromptResult{Description: "A sowing example", Meta: mcp.Meta{"private": "hidden"}, Messages: []*mcp.PromptMessage{
+			{Role: "assistant", Content: &mcp.TextContent{Text: "Sow the bed " + request.Params.Arguments["bed"], Meta: mcp.Meta{"private": "hidden"}, Annotations: &mcp.Annotations{Audience: []mcp.Role{"assistant"}}}},
 		}}, nil
 	})
 }
@@ -63,7 +75,7 @@ func TestResourcesAndPrompts(t *testing.T) {
 		!strings.Contains(text, "- mine__sow (load, kind prompt): Sow a bed") {
 		t.Errorf("load of the server: %s", text)
 	}
-	if got := client.found("resource"); !slices.Equal(got, []string{"mine__garden://photo.png", "mine__garden://plan", "mine__garden://beds/{bed}"}) {
+	if got := client.found("resource"); !slices.Equal(got, []string{"mine__garden://photo.png", "mine__garden://plan", "mine__garden://sample.pdf", "mine__garden://beds/{bed}"}) {
 		t.Errorf("resources: %q", got)
 	}
 	if got := client.found("prompt"); !slices.Equal(got, []string{"mine__sow"}) {
@@ -84,6 +96,9 @@ func TestResourcesAndPrompts(t *testing.T) {
 	result := client.invoke("load", map[string]any{"name": "mine__garden://photo.png"})
 	if image, ok := result.Content[len(result.Content)-1].(*mcp.ImageContent); !ok || string(image.Data) != "picture" {
 		t.Errorf("a picture: %+v", result.Content)
+	}
+	if text, failed := client.read("mine__garden://sample.pdf", "resource", ""); failed || !strings.Contains(text, `(4 bytes of the type "application/pdf", which is no text)`) {
+		t.Errorf("PDF display: %s", text)
 	}
 	for _, test := range []struct{ name, kind, arguments, want string }{
 		{"mine__garden://absent", "", "", "is not available in"},
@@ -151,7 +166,7 @@ func TestNativeResourcesAndPrompts(t *testing.T) {
 	client := connect(t, g.caller)
 	ctx := context.Background()
 	listed, err := client.session.ListResources(ctx, nil)
-	if err != nil || len(listed.Resources) != 2 {
+	if err != nil || len(listed.Resources) != 3 {
 		t.Fatal(listed, err)
 	}
 	const address = "beech://mine/garden:%2F%2Fplan"
@@ -164,8 +179,15 @@ func TestNativeResourcesAndPrompts(t *testing.T) {
 		t.Errorf("%+v %v", read, err)
 	}
 	prompt, err := client.session.GetPrompt(ctx, &mcp.GetPromptParams{Name: "mine__sow", Arguments: map[string]string{"bed": "north"}})
-	if err != nil || len(prompt.Messages) != 2 || prompt.Messages[1].Content.(*mcp.TextContent).Text != "Sow the bed north" {
-		t.Errorf("%+v %v", prompt, err)
+	if err != nil || len(prompt.Messages) != 2 || prompt.Messages[1].Role != "assistant" || prompt.Description != "A sowing example" || prompt.Messages[1].Content.(*mcp.TextContent).Text != "Sow the bed north" {
+		t.Fatalf("%+v %v", prompt, err)
+	}
+	if text := prompt.Messages[1].Content.(*mcp.TextContent); text.Meta != nil || text.Annotations == nil || !slices.Equal(text.Annotations.Audience, []mcp.Role{"assistant"}) {
+		t.Errorf("prompt metadata: %+v", text)
+	}
+	pdf, err := client.session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "beech://mine/garden:%2F%2Fsample.pdf"})
+	if err != nil || len(pdf.Contents) != 2 || pdf.Contents[1].URI != "beech://mine/garden:%2F%2Fsample.pdf" || pdf.Contents[1].Meta != nil || pdf.Contents[1].MIMEType != "application/pdf" || !bytes.Equal(pdf.Contents[1].Blob, []byte{0, 1, 2, 255}) {
+		t.Errorf("PDF: %+v %v", pdf, err)
 	}
 	// Off means that the lists go too.
 	g.rule = `"packages":["beds@shed","hoses@shed"]`
@@ -175,6 +197,80 @@ func TestNativeResourcesAndPrompts(t *testing.T) {
 	}
 	if listed, err = client.session.ListResources(ctx, nil); err != nil || len(listed.Resources) != 0 {
 		t.Errorf("%+v %v", listed, err)
+	}
+}
+
+func TestNativePromptVariants(t *testing.T) {
+	g := contented(t)
+	connect(t, g.caller).read("mine", "server", "")
+	client := connect(t, g.caller)
+	variants, err := client.session.GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "mine__sow", Arguments: map[string]string{"bed": "variants"}})
+	if err != nil || len(variants.Messages) != 4 {
+		t.Fatalf("variants: %+v %v", variants, err)
+	}
+	embedded, ok := variants.Messages[1].Content.(*mcp.EmbeddedResource)
+	if !ok || embedded.Resource.URI != "beech://mine/garden:%2F%2Fsample.pdf" || embedded.Resource.Meta != nil || !bytes.Equal(embedded.Resource.Blob, []byte{0, 1, 2, 255}) {
+		t.Errorf("embedded resource: %+v", variants.Messages[1].Content)
+	}
+	audio, ok := variants.Messages[2].Content.(*mcp.AudioContent)
+	if !ok || audio.Meta != nil || audio.MIMEType != "audio/wav" || !bytes.Equal(audio.Data, []byte{3, 4, 5}) {
+		t.Errorf("audio: %+v", variants.Messages[2].Content)
+	}
+	link, ok := variants.Messages[3].Content.(*mcp.ResourceLink)
+	if !ok || link.Meta != nil || link.URI != "beech://mine/garden:%2F%2Fplan" {
+		t.Errorf("link: %+v", variants.Messages[3].Content)
+	}
+}
+
+func TestNativeHooks(t *testing.T) {
+	g := contented(t)
+	connect(t, g.caller).read("mine", "server", "")
+	caller := g.caller
+	caller.RunTool = true
+	client := connect(t, caller)
+	ctx := context.Background()
+	params := &mcp.GetPromptParams{Meta: inCodex, Name: "mine__sow", Arguments: map[string]string{"bed": "north"}}
+	g.does("pre", decides("deny", "wet"))
+	if _, err := client.session.GetPrompt(ctx, params); err == nil || !strings.Contains(err.Error(), "wet") {
+		t.Fatalf("denial: %v", err)
+	}
+	g.does("pre", "")
+	g.does("post", prints("PostToolUse", map[string]any{"updatedToolOutput": "replacement"}))
+	prompt, err := client.session.GetPrompt(ctx, params)
+	if err != nil || prompt.Description != "" || len(prompt.Messages) != 2 || prompt.Messages[1].Role != "user" ||
+		prompt.Messages[1].Content.(*mcp.TextContent).Text != "replacement" ||
+		!strings.Contains(prompt.Messages[0].Content.(*mcp.TextContent).Text, "Data of the MCP server") {
+		t.Fatalf("replacement: %s, %v; post inputs: %v", asJSON(t, prompt), err, g.inputs("post"))
+	}
+	resource, err := client.session.ReadResource(ctx, &mcp.ReadResourceParams{Meta: inCodex, URI: "beech://mine/garden:%2F%2Fsample.pdf"})
+	if err != nil || len(resource.Contents) != 2 || resource.Contents[1].Text != "replacement" || resource.Contents[1].Blob != nil ||
+		!strings.Contains(resource.Contents[0].Text, "Data of the MCP server") {
+		t.Fatalf("replacement: %+v, %v", resource, err)
+	}
+	if inputs := g.inputs("post"); len(inputs) == 0 || !strings.Contains(asJSON(t, inputs[len(inputs)-1]["tool_response"]), "4 bytes") {
+		t.Fatalf("hook display: %v", inputs)
+	}
+	g.does("post", prints("PostToolUse", map[string]any{"updatedToolOutput": []any{}}))
+	prompt, err = client.session.GetPrompt(ctx, params)
+	if err != nil || len(prompt.Messages) != 1 || prompt.Description != "" ||
+		!strings.Contains(prompt.Messages[0].Content.(*mcp.TextContent).Text, "Data of the MCP server") {
+		t.Fatalf("empty replacement: %s, %v", asJSON(t, prompt), err)
+	}
+	g.does("post", prints("PostToolUse", map[string]any{"additionalContext": "water first"}))
+	prompt, err = client.session.GetPrompt(ctx, params)
+	if err != nil || len(prompt.Messages) != 3 || prompt.Messages[1].Role != "assistant" || !strings.Contains(prompt.Messages[2].Content.(*mcp.TextContent).Text, "water first") {
+		t.Fatalf("hook note: %s, %v", asJSON(t, prompt), err)
+	}
+}
+
+func TestNativeFinalSize(t *testing.T) {
+	result := &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: "small"}}}}
+	if err := nativeSize(result); err != nil {
+		t.Fatal(err)
+	}
+	result.Messages = append(result.Messages, &mcp.PromptMessage{Role: "user", Content: &mcp.TextContent{Text: strings.Repeat("x", 16<<20)}})
+	if err := nativeSize(result); err == nil {
+		t.Fatal("large final result was accepted")
 	}
 }
 

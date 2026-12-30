@@ -176,7 +176,7 @@ func first[T any](list iter.Seq2[*T, error]) ([]*T, error) {
 }
 
 // ReadResource gives the content of the address. The caller has checked that the server listed it.
-func (s *Session) ReadResource(ctx context.Context, address string) ([]*mcp.ResourceContents, error) {
+func (s *Session) ReadResource(ctx context.Context, address string) (*mcp.ReadResourceResult, error) {
 	var result *mcp.ReadResourceResult
 	err := s.ask(ctx, func(ctx context.Context) (err error) {
 		result, err = s.client.ReadResource(ctx, &mcp.ReadResourceParams{URI: address})
@@ -188,11 +188,19 @@ func (s *Session) ReadResource(ctx context.Context, address string) ([]*mcp.Reso
 	case result.InputRequests != nil || result.RequestState != "":
 		return nil, s.fail(Failed, "asked a question before it gives the resource, which Beech does not pass on")
 	}
-	return redactIn(s, result.Contents)
+	clean := &mcp.ReadResourceResult{}
+	for _, part := range result.Contents {
+		part, err := s.CleanResource(part)
+		if err != nil {
+			return nil, err
+		}
+		clean.Contents = append(clean.Contents, part)
+	}
+	return clean, nil
 }
 
 // GetPrompt gives the messages of the prompt.
-func (s *Session) GetPrompt(ctx context.Context, name string, arguments map[string]string) ([]*mcp.PromptMessage, error) {
+func (s *Session) GetPrompt(ctx context.Context, name string, arguments map[string]string) (*mcp.GetPromptResult, error) {
 	var result *mcp.GetPromptResult
 	err := s.ask(ctx, func(ctx context.Context) (err error) {
 		result, err = s.client.GetPrompt(ctx, &mcp.GetPromptParams{Name: name, Arguments: arguments})
@@ -204,7 +212,90 @@ func (s *Session) GetPrompt(ctx context.Context, name string, arguments map[stri
 	case result.InputRequests != nil || result.RequestState != "":
 		return nil, s.fail(Failed, "asked a question before it gives the prompt, which Beech does not pass on")
 	}
-	return redactIn(s, result.Messages)
+	clean := &mcp.GetPromptResult{Description: s.redact(result.Description)}
+	for _, message := range result.Messages {
+		if message == nil {
+			return nil, s.fail(Failed, "gave an invalid prompt message")
+		}
+		if message.Role != "user" && message.Role != "assistant" || s.redact(string(message.Role)) != string(message.Role) {
+			return nil, s.fail(Failed, "gave an invalid prompt role")
+		}
+		content, err := s.CleanContent(message.Content)
+		if err != nil {
+			return nil, err
+		}
+		clean.Messages = append(clean.Messages, &mcp.PromptMessage{Role: message.Role, Content: content})
+	}
+	return clean, nil
+}
+
+// CleanResource retains only protocol fields and checks decoded bytes for known secrets.
+func (s *Session) CleanResource(part *mcp.ResourceContents) (*mcp.ResourceContents, error) {
+	if part == nil {
+		return nil, s.fail(Failed, "gave invalid resource content")
+	}
+	if err := s.checkBlob(part.Blob); err != nil {
+		return nil, err
+	}
+	return &mcp.ResourceContents{URI: s.redact(part.URI), MIMEType: s.redact(part.MIMEType), Text: s.redact(part.Text), Blob: part.Blob}, nil
+}
+
+func (s *Session) checkBlob(data []byte) error {
+	for _, secret := range s.secretTexts() {
+		if bytes.Contains(data, []byte(secret)) {
+			return s.fail(Failed, "gave binary content containing a credential")
+		}
+	}
+	return nil
+}
+
+// CleanContent retains supported protocol fields and refuses uninspectable variants.
+func (s *Session) CleanContent(content mcp.Content) (mcp.Content, error) {
+	annotations := func(a *mcp.Annotations) *mcp.Annotations {
+		if a == nil {
+			return nil
+		}
+		copy := *a
+		copy.LastModified = s.redact(copy.LastModified)
+		copy.Audience = append([]mcp.Role(nil), copy.Audience...)
+		for i, role := range copy.Audience {
+			copy.Audience[i] = mcp.Role(s.redact(string(role)))
+		}
+		return &copy
+	}
+	switch c := content.(type) {
+	case *mcp.TextContent:
+		if c != nil {
+			return &mcp.TextContent{Text: s.redact(c.Text), Annotations: annotations(c.Annotations)}, nil
+		}
+	case *mcp.ImageContent:
+		if c != nil {
+			if err := s.checkBlob(c.Data); err != nil {
+				return nil, err
+			}
+			return &mcp.ImageContent{Data: c.Data, MIMEType: s.redact(c.MIMEType), Annotations: annotations(c.Annotations)}, nil
+		}
+	case *mcp.AudioContent:
+		if c != nil {
+			if err := s.checkBlob(c.Data); err != nil {
+				return nil, err
+			}
+			return &mcp.AudioContent{Data: c.Data, MIMEType: s.redact(c.MIMEType), Annotations: annotations(c.Annotations)}, nil
+		}
+	case *mcp.EmbeddedResource:
+		if c != nil {
+			part, err := s.CleanResource(c.Resource)
+			if err != nil {
+				return nil, err
+			}
+			return &mcp.EmbeddedResource{Resource: part, Annotations: annotations(c.Annotations)}, nil
+		}
+	case *mcp.ResourceLink:
+		if c != nil {
+			return &mcp.ResourceLink{URI: s.redact(c.URI), Name: s.redact(c.Name), Title: s.redact(c.Title), Description: s.redact(c.Description), MIMEType: s.redact(c.MIMEType), Size: c.Size, Annotations: annotations(c.Annotations)}, nil
+		}
+	}
+	return nil, s.fail(Failed, "gave unsupported content")
 }
 
 // ask makes a request that changes nothing, within the time of a call and until the connection ends.
