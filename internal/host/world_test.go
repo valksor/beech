@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 	sandbox.RunRelay()
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == hooks.WorkerCommand:
-		if err := hooks.Work(context.Background(), os.Args[2]); err != nil {
+		if err := hooks.Work(context.Background(), os.Args[2], false); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)

@@ -110,12 +110,13 @@ func runHookWorker(ctx context.Context, args []string) (err error) {
 			err = errors.New("beech hook-worker failed by a fault of its own")
 		}
 	}()
-	if len(args) != 1 {
+	bundleLock := len(args) == 2 && args[1] == hooks.WorkerBundleLock
+	if len(args) != 1 && !bundleLock {
 		return errors.New("unknown command\n" + usage)
 	}
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
-	return hooks.Work(ctx, args[0])
+	return hooks.Work(ctx, args[0], bundleLock)
 }
 
 func readEvent(ctx context.Context, from io.Reader) ([]byte, error) {

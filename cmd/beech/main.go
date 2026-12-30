@@ -156,6 +156,7 @@ const usage = `usage:
                                               logins, see docs/second-computer.md
   beech import <file>                         show what a file of "beech export" gives, ask, and apply it
   beech version                               the version, the commit and the platform
+  beech update [--prerelease]                  install a newer Beech archive from GitHub
 
 <p> is <package>@<marketplace>, <i> is <p>/<skill|command|agent|server|program|hook>/<name> or server/<name> for a
 server that you added, and <x> is <p> or <i>. <server> is the public name of a server, or <package>:<server>.
@@ -176,7 +177,7 @@ func runMain() {
 	if len(os.Args) < 2 || os.Args[1] != "run" {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
-	err := run(ctx, os.Args[1:])
+	err := runWithBundle(ctx, os.Args[1:])
 	stop()
 	var ended *launch.Ended
 	if errors.As(err, &ended) {
@@ -253,6 +254,8 @@ func run(ctx context.Context, args []string) error {
 			return runRuntime(ctx, args[1:])
 		case "version":
 			return runVersion(os.Stdout, args[1:])
+		case "update":
+			return runUpdate(ctx, os.Stdout, args[1:])
 		case "connect":
 			return runConnect(ctx, args[1:])
 		case "disconnect":

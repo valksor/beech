@@ -43,9 +43,20 @@ On Apple Silicon with macOS 14 or later, install Beech from the Valksor Homebrew
 brew install --cask valksor/tap/beech
 ```
 
-The tap follows stable notarized releases. You can also unpack an archive from [GitHub Releases](https://github.com/valksor/beech/releases). Keep `beech` and `libexec/ripwire/` together. Add a symbolic link to `beech` in a directory on your `PATH`. Client entries hold the path to Beech, so keep that link in one place.
+The tap follows stable notarized releases. Update the cask with `brew upgrade --cask valksor/tap/beech`.
+
+For an archive install, unpack the archive for your system from [GitHub Releases](https://github.com/valksor/beech/releases) into a dedicated directory such as `~/.local/share/beech`. Keep the whole bundle together. Add a symbolic link to `beech` in a directory on your `PATH`. Client entries use the path to Beech, so keep that link in one place.
 
 On macOS, the release becomes stable after Apple notarizes Beech and Ripwire. Gatekeeper can need an internet connection the first time each program runs.
+
+Stop Beech clients and run the update from outside the bundle directory. You must own the bundle and its parent directory. Only the owner can have write access to the parent.
+
+```sh
+beech update
+beech update --prerelease
+```
+
+The second command also considers prereleases, which may lack Apple notarization. Both commands keep a newer installed version. If your archive predates the update command, stop Beech clients and unpack a current archive. Keep the link at the same path when you point it to the new bundle.
 
 ## Build
 
