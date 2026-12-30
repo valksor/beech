@@ -106,12 +106,9 @@ func (s Store) ClaimCheck(ctx context.Context) (name string, claimed Source, err
 // PrepareCheck fetches a followed source as a check saw it. Another name is not refused here: a person decides it.
 // A repository of an entry is read only when the active snapshot has its address.
 func (s Store) PrepareCheck(ctx context.Context, name string, seen Source) (*Candidate, error) {
-	old, err := s.Snapshot(name, seen)
+	old, err := s.CheckSnapshot(name, seen)
 	if err != nil {
-		return nil, fmt.Errorf("read the active snapshot: %w", err)
-	}
-	if err := checkSnapshotFiles(seen, old); err != nil && !errors.Is(err, ErrSnapshotApprovalMissing) {
-		return nil, fmt.Errorf("verify the active snapshot: %w", err)
+		return nil, fmt.Errorf("verify the active snapshot before following; review it with beech source update %s: %w", name, err)
 	}
 	known := map[string]bool{}
 	for _, commit := range old.Commits {

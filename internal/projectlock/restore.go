@@ -2,14 +2,18 @@ package projectlock
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/config"
@@ -24,6 +28,9 @@ type RoleChange struct {
 	Enable    []string `json:"enable,omitempty"`
 	Disable   []string `json:"disable,omitempty"`
 	Write     string   `json:"write,omitempty"`
+	Confine   []string `json:"confine,omitempty"`
+	Unconfine []string `json:"unconfine,omitempty"`
+	Pending   bool     `json:"pending,omitempty"`
 }
 
 type Preview struct {
@@ -95,7 +102,11 @@ func PlanRestore(state State, root string, locked File, mappings map[string]stri
 	if err := r.next.Validate(); err != nil {
 		r.Conflicts = append(r.Conflicts, "the proposed configuration cannot be represented here")
 	}
-	if err := r.rolePreview(); err != nil {
+	var after *catalog.Files
+	if len(r.fetch) == 0 {
+		after = &catalog.Files{Home: state.Home, Config: r.next, Sources: state.Sources, Names: state.Names}
+	}
+	if err := r.rolePreview(after); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -137,9 +148,12 @@ func (r *Restore) planSources(mappings map[string]string) error {
 
 func (r *Restore) planSource(name, address string, want Source) bool {
 	existing := r.state.Sources[name]
-	if existing.Address == address {
+	sameAddress := existing.Address == address ||
+		want.Local != "" && filepath.IsAbs(existing.Address) && scope.SameDir(existing.Address, address)
+	if sameAddress {
 		if snapshot, err := r.state.snapshot(name); err == nil {
 			if have, err := portableSource(name, existing, snapshot); err == nil && reflect.DeepEqual(want, have) {
+				r.addresses[name] = existing.Address
 				if existing.Follow {
 					r.follow[name] = false
 					r.Changes = append(r.Changes, "stop following the shared source "+name)
@@ -229,13 +243,9 @@ func (r *Restore) planRules() error {
 			r.Conflicts = append(r.Conflicts, "the rule "+rule.Name+" already belongs to a different scope")
 			continue
 		}
-		dir, err := ResolvePath(r.root, rule.Directory)
+		next, err := restoreRule(r.root, rule)
 		if err != nil {
 			return err
-		}
-		next := config.Rule{Name: rule.Name, Directory: dir, Packages: rule.Packages, Items: rule.Items, Off: rule.Off, Sandbox: rule.Sandbox}
-		for _, required := range rule.Required {
-			next.Required = append(next.Required, requiredConfig(required))
 		}
 		if before, ok := old[rule.Name]; !ok || !reflect.DeepEqual(before, next) {
 			r.Changes = append(r.Changes, "set rule "+rule.Name+" in "+rule.Directory)
@@ -248,6 +258,22 @@ func (r *Restore) planRules() error {
 	}
 	r.next.Rules = result
 	return nil
+}
+
+func restoreRule(root string, rule Rule) (config.Rule, error) {
+	dir, err := ResolvePath(root, rule.Directory)
+	if err != nil {
+		return config.Rule{}, err
+	}
+	location, err := scope.Locate(dir)
+	if err != nil || location.MainDir != "" {
+		return config.Rule{}, errors.New("a project lock rule cannot target a linked worktree")
+	}
+	next := config.Rule{Name: rule.Name, Directory: dir, Packages: rule.Packages, Items: rule.Items, Off: rule.Off, Sandbox: rule.Sandbox}
+	for _, required := range rule.Required {
+		next.Required = append(next.Required, requiredConfig(required))
+	}
+	return next, nil
 }
 
 func requiredConfig(required Required) config.Required {
@@ -403,46 +429,100 @@ func (r *Restore) liveGrant(key string, locked Grant) (config.Grant, error) {
 }
 
 func linkedProjects(root string) bool {
-	for dir := root; ; dir = filepath.Dir(dir) {
+	hasEntry := func(dir string) bool {
 		path := filepath.Join(dir, ".git", "worktrees")
-		if entries, err := os.ReadDir(path); err == nil && len(entries) != 0 {
+		entries, err := os.ReadDir(path)
+		return len(entries) != 0 || err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR)
+	}
+	for dir := filepath.Dir(root); ; dir = filepath.Dir(dir) {
+		if hasEntry(dir) {
 			return true
 		}
 		if filepath.Dir(dir) == dir {
-			return false
+			break
 		}
 	}
+	linked := false
+	err := filepath.WalkDir(root, func(dir string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		if entry.Name() == ".git" {
+			return fs.SkipDir
+		}
+		if hasEntry(dir) {
+			linked = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return linked || err != nil
 }
 
-func (r *Restore) rolePreview() error {
+func (r *Restore) previewSubjects() ([]string, []string) {
+	dirs := slices.Collect(maps.Keys(r.lock.Views))
+	roles := slices.Collect(maps.Keys(r.lock.Roles))
+	for _, rule := range r.state.Config.Rules {
+		if dir, ok := relativeTo(r.root, rule.Directory); ok {
+			dirs = append(dirs, dir)
+		}
+	}
+	roles = append(roles, slices.Collect(maps.Keys(r.state.Config.Roles))...)
+	slices.Sort(dirs)
+	slices.Sort(roles)
+	return slices.Compact(dirs), slices.Compact(roles)
+}
+
+func (r *Restore) rolePreview(after *catalog.Files) error {
 	input := catalog.Files{Home: r.state.Home, Config: r.state.Config, Sources: r.state.Sources, Names: r.state.Names}
-	for _, dir := range slices.Sorted(maps.Keys(r.lock.Views)) {
+	dirs, roles := r.previewSubjects()
+	r.Roles = nil
+	for _, dir := range dirs {
 		local, err := ResolvePath(r.root, dir)
 		if err != nil {
 			return err
 		}
-		for _, name := range slices.Sorted(maps.Keys(r.lock.Views[dir])) {
-			want := r.lock.Views[dir][name]
-			view := portableView(catalog.ResolveFiles(catalog.Caller{Dir: local, Role: name}, input))
-			change := RoleChange{Directory: dir, Role: name}
-			change.Enable = accessDiff(want, view)
-			change.Disable = accessDiff(view, want)
-			if want.Write != view.Write {
-				change.Write = "off"
-				if want.Write {
-					change.Write = "on"
-				}
+		for _, name := range roles {
+			want, known := r.lock.Views[dir][name]
+			if after != nil {
+				want = portableView(catalog.ResolveFiles(catalog.Caller{Dir: local, Role: name}, *after))
+			} else if !known {
+				r.Roles = append(r.Roles, RoleChange{Directory: dir, Role: name, Pending: true})
+				continue
 			}
-			r.Roles = append(r.Roles, change)
+			view := portableView(catalog.ResolveFiles(catalog.Caller{Dir: local, Role: name}, input))
+			r.Roles = append(r.Roles, compareRole(dir, name, view, want))
 		}
 	}
 	return nil
 }
 
+func compareRole(dir, name string, before, after View) RoleChange {
+	unconfined := difference(before.Confined, after.Confined)
+	change := RoleChange{
+		Directory: dir, Role: name, Enable: accessDiff(after, before), Disable: accessDiff(before, after),
+		Confine:   difference(after.Confined, before.Confined),
+		Unconfine: slices.DeleteFunc(unconfined, func(key string) bool { return !slices.Contains(after.Packages, key) }),
+	}
+	if after.Write != before.Write {
+		change.Write = "off"
+		if after.Write {
+			change.Write = "on"
+		}
+	}
+	return change
+}
+
 func accessDiff(a, b View) []string {
 	list := func(view View) []string { return slices.Concat(view.Packages, view.Items, view.Servers, view.Hooks) }
-	other := list(b)
-	result := slices.DeleteFunc(list(a), func(value string) bool { return slices.Contains(other, value) })
+	return difference(list(a), list(b))
+}
+
+func difference(values, other []string) []string {
+	result := slices.DeleteFunc(slices.Clone(values), func(value string) bool { return slices.Contains(other, value) })
 	slices.Sort(result)
 	return slices.Compact(result)
 }
@@ -477,6 +557,16 @@ func (r *Restore) Stage(ctx context.Context) ([]store.Snapshot, error) {
 		predicted.Sources[name] = source
 	}
 	if err := Check(predicted, r.root, r.lock); err != nil {
+		return nil, err
+	}
+	after := catalog.Files{Home: predicted.Home, Config: predicted.Config, Sources: predicted.Sources, Names: predicted.Names,
+		Snapshot: func(name string, found store.Source) (store.Snapshot, error) {
+			if staged, ok := predicted.Staged[name]; ok {
+				return staged, nil
+			}
+			return predicted.Home.Snapshot(name, found)
+		}}
+	if err := r.rolePreview(&after); err != nil {
 		return nil, err
 	}
 	r.ready = true
@@ -514,22 +604,23 @@ func (r *Restore) Apply(ctx context.Context) error {
 	}
 	r.ready = false
 	return r.state.Home.Import(ctx, store.Import{Seen: r.state.Sources, Candidates: r.staged, Follow: r.follow,
+		SetupBefore: r.state.Before,
 		Before: func() error {
 			if len(r.Changes) != 0 && linkedProjects(r.root) {
 				return errors.New("a linked worktree can inherit changes to the selected project")
 			}
 			return config.Replace(r.state.Home, r.state.Before, nil)
 		},
-		Then: func() error {
-			installed, err := Read(r.state.Home)
-			if err != nil {
-				return err
+		Setup: func(sources map[string]store.Source, names map[string]store.ServerName) ([]byte, error) {
+			if len(r.Changes) != 0 && linkedProjects(r.root) {
+				return nil, errors.New("a linked worktree can inherit changes to the selected project")
 			}
-			installed.Config = r.next
+			installed := State{Home: r.state.Home, Config: r.next, Sources: sources, Names: names}
 			if err := Check(installed, r.root, r.lock); err != nil {
-				return err
+				return nil, err
 			}
-			return config.Replace(r.state.Home, r.state.Before, &r.next)
+			data, err := json.Marshal(r.next, json.Deterministic(true), jsontext.WithIndent("  "))
+			return append(data, '\n'), err
 		}})
 }
 

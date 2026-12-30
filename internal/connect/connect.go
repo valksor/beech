@@ -284,7 +284,7 @@ func clientDocument(client, path string, strict bool) (map[string]any, string, e
 	if err != nil {
 		// The error of the parser quotes the file, so it is dropped.
 		if strict && errors.Is(err, jsontext.ErrDuplicateName) {
-			return nil, "", duplicateMembers
+			return nil, "", errDuplicateMembers
 		}
 		return nil, "", errors.New("the file is not valid " + form)
 	}

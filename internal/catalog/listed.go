@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -64,7 +65,14 @@ func (r *resolution) someItem(key string) bool {
 		}
 	}
 	for ref := range r.items {
-		if strings.HasPrefix(ref, key+"/") && r.off[ref] == "" {
+		if !strings.HasPrefix(ref, key+"/") {
+			continue
+		}
+		parsed, err := config.ParseRef(ref)
+		if err == nil && parsed.Kind == config.KindHook && r.wantsItem(parsed) {
+			return true
+		}
+		if err == nil && parsed.Kind != config.KindHook && r.off[ref] == "" {
 			return true
 		}
 	}

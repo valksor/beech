@@ -80,7 +80,7 @@ func Executable() (string, error) {
 	case "darwin":
 		return Program, seatbeltAvailable()
 	default:
-		return "", errors.New("Beech confines programs only on macOS and Linux")
+		return "", errors.New("program confinement requires macOS or Linux")
 	}
 }
 

@@ -160,6 +160,11 @@ func fetchCommit(ctx context.Context, dir, address, ref, sha string) (string, er
 	if commit, err := fetch(ctx, dir, address, sha, true); err == nil && commit == sha {
 		return commit, nil
 	}
+	if _, restricted := restrictedFetch(ctx); restricted && strings.HasPrefix(address, "https://") {
+		// Git refuses the dumb HTTP transport when depth is set. Keep remote
+		// project fetches shallow so they cannot follow alternate object stores.
+		return "", errors.New("the approved HTTPS Git source did not serve the pinned commit over smart HTTP")
+	}
 	// A server can refuse to give a commit by its name, and then it is in the history of the ref.
 	if _, err := fetch(ctx, dir, address, ref, false); err != nil {
 		return "", err

@@ -124,3 +124,17 @@ func TestSourceValidateCommandReportsRelativeItem(t *testing.T) {
 		t.Fatalf("validation created the Beech home: %v", err)
 	}
 }
+
+func TestSourceValidateRejectsMalformedComponent(t *testing.T) {
+	testrepo.Isolate(t)
+	files := testrepo.Market("m")
+	files["a/.mcp.json"] = "{\"mcpServers\": [private-component"
+	repo := testrepo.New(t, files)
+	for _, args := range [][]string{{"source", "validate", repo}, {"source", "validate", repo, "--json"}} {
+		output, err := plain(t, "", args...)
+		if err == nil || !strings.Contains(output, "COMPONENT_INVALID") || !strings.Contains(output, "a/.mcp.json") ||
+			strings.Contains(output, "private-component") {
+			t.Fatalf("%v: %s", err, output)
+		}
+	}
+}

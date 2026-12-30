@@ -177,14 +177,21 @@ func (s Store) stateFile() string { return filepath.Join(s.dir, "state.json") }
 
 // state reads state.json. A broken file is an error: a default would drop sources at the next write.
 func (s Store) state() (state, error) {
+	data, err := os.ReadFile(s.stateFile())
+	return s.decodeState(data, err)
+}
+
+func (s Store) decodeState(data []byte, readErr error) (state, error) {
 	current := state{Version: stateVersion, Marketplaces: map[string]Source{}}
 	file := s.stateFile()
 	var read state
-	err := ReadJSON(file, &read)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(readErr, fs.ErrNotExist) {
 		return current, nil
 	}
-	if err != nil {
+	if readErr != nil {
+		return current, fmt.Errorf("read %s: %w", file, readErr)
+	}
+	if err := DecodeJSON(file, data, &read); err != nil {
 		return current, err
 	}
 	if read.Version != stateVersion {
@@ -643,9 +650,9 @@ func (s Store) Rollback(ctx context.Context, name string, seen Source) (err erro
 			return errNoPrevious(name)
 		}
 		earlier := source.swapSnapshots()
-		previous, err := s.Snapshot(name, earlier)
+		previous, err := s.CheckSnapshot(name, earlier)
 		if err != nil {
-			return fmt.Errorf("read the previous snapshot: %w", err)
+			return fmt.Errorf("verify the previous snapshot: %w", err)
 		}
 		*source = earlier
 		// A followed source would apply the commit again. What waited was compared with the other snapshot.
@@ -674,7 +681,11 @@ func (s Store) PreviousSnapshot(name string, source Source) (Snapshot, error) {
 	if source.Previous == "" {
 		return Snapshot{}, errNoPrevious(name)
 	}
-	return s.Snapshot(name, source.swapSnapshots())
+	snapshot, err := s.CheckSnapshot(name, source.swapSnapshots())
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("verify the previous snapshot: %w", err)
+	}
+	return snapshot, nil
 }
 
 // RemoveSource forgets a marketplace and removes its data. The cleanup removes its snapshots.
@@ -761,6 +772,9 @@ func (s Store) Lock(ctx context.Context) (func() error, error) {
 	unlock, err := Flock(ctx, filepath.Join(s.dir, "lock"))
 	if err != nil {
 		return nil, err
+	}
+	if err := s.recoverSetupLocked(ctx); err != nil {
+		return nil, errors.Join(err, unlock())
 	}
 	if err := s.removeLeftovers(); err != nil {
 		return nil, errors.Join(err, unlock())

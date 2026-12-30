@@ -25,7 +25,7 @@ const (
 )
 
 var (
-	invalid    = errors.New("invalid or unsupported project lock")
+	errInvalid = errors.New("invalid or unsupported project lock")
 	digestForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	commitForm = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 	refForm    = regexp.MustCompile(`^[0-9A-Za-z._/-]*$`)
@@ -105,6 +105,7 @@ type View struct {
 	Items    []string `json:"items,omitempty"`
 	Hooks    []string `json:"hooks,omitempty"`
 	Servers  []string `json:"servers,omitempty"`
+	Confined []string `json:"confined,omitempty"`
 	Write    bool     `json:"write"`
 }
 
@@ -112,7 +113,7 @@ type View struct {
 func Decode(data []byte) (File, error) {
 	var lock File
 	if len(data) == 0 || len(data) > MaxSize || json.Unmarshal(data, &lock, json.RejectUnknownMembers(true)) != nil {
-		return File{}, invalid
+		return File{}, errInvalid
 	}
 	return lock, lock.Validate()
 }
@@ -121,9 +122,10 @@ func (f File) Encode() ([]byte, error) {
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(f, json.Deterministic(true), jsontext.WithIndent("  "))
+	// A null selection uses the marketplace defaults. An empty array selects no remote packages.
+	data, err := json.Marshal(f, json.Deterministic(true), json.FormatNilSliceAsNull(true), jsontext.WithIndent("  "))
 	if err != nil || len(data) > MaxSize {
-		return nil, invalid
+		return nil, errInvalid
 	}
 	return append(data, '\n'), nil
 }
@@ -209,55 +211,58 @@ func allNames(names []string) bool {
 // Validate checks the schema independently of the files and paths of this computer.
 func (f File) Validate() error {
 	if f.Version != Version || f.Sources == nil || f.Roles == nil || f.Grants == nil || f.Views == nil || f.Rules == nil {
-		return invalid
+		return errInvalid
 	}
 	if _, ok := f.Roles["default"]; !ok {
-		return invalid
+		return errInvalid
 	}
 	seen := map[string]bool{}
 	for name, source := range f.Sources {
 		key := strings.ToLower(name)
 		if !validSource(name, source) || seen[key] {
-			return invalid
+			return errInvalid
 		}
 		seen[key] = true
 	}
 	clear(seen)
 	for _, rule := range f.Rules {
 		if _, ok := f.Views[rule.Directory]; !ok || seen[rule.Name] || !validRule(rule) {
-			return invalid
+			return errInvalid
 		}
 		seen[rule.Name] = true
 	}
 	for name, role := range f.Roles {
 		if !pkgformat.ValidName(name) || !references(role.Packages, false) || !references(role.Items, true) {
-			return invalid
+			return errInvalid
 		}
 	}
 	for key, grant := range f.Grants {
 		if !references([]string{key}, false) || !validGrant(grant) {
-			return invalid
+			return errInvalid
 		}
 	}
 	for key, marks := range f.Marks {
 		ref, err := config.ParseRef(key)
 		if err != nil || ref.Own() || ref.Kind != config.KindServer || !allNames(marks) {
-			return invalid
+			return errInvalid
 		}
 	}
 	for dir, views := range f.Views {
 		if !relative(dir) || len(views) != len(f.Roles) {
-			return invalid
+			return errInvalid
 		}
 		for role, view := range views {
 			if _, ok := f.Roles[role]; !ok || !references(view.Packages, false) ||
-				!references(view.Items, true) || !references(view.Hooks, true) || !references(view.Servers, true) {
-				return invalid
+				!references(view.Items, true) || !references(view.Hooks, true) || !references(view.Servers, true) ||
+				!references(view.Confined, false) || slices.ContainsFunc(view.Confined, func(key string) bool {
+				return !slices.Contains(view.Packages, key)
+			}) {
+				return errInvalid
 			}
 		}
 	}
 	if _, ok := f.Views["."]; !ok {
-		return invalid
+		return errInvalid
 	}
 	return nil
 }
@@ -303,14 +308,14 @@ func validGrant(grant Grant) bool {
 // ResolvePath rejects paths that leave the selected project, including through a symlink.
 func ResolvePath(root, name string) (string, error) {
 	if !relative(name) {
-		return "", invalid
+		return "", errInvalid
 	}
 	target, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(name)))
 	if err != nil {
-		return "", fmt.Errorf("%w: a project-relative path cannot be resolved", invalid)
+		return "", fmt.Errorf("%w: a project-relative path cannot be resolved", errInvalid)
 	}
 	if _, ok := relativeTo(root, target); !ok {
-		return "", fmt.Errorf("%w: a project-relative path leaves the selected root", invalid)
+		return "", fmt.Errorf("%w: a project-relative path leaves the selected root", errInvalid)
 	}
 	return target, nil
 }

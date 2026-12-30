@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -53,5 +54,31 @@ func TestNeeding(t *testing.T) {
 		if err != nil || !slices.Equal(got, test.want) {
 			t.Errorf("%s: %v %v, want %v", name, got, err, test.want)
 		}
+	}
+}
+
+func TestNeedingKeepsDependencyBelowLinkedWorktree(t *testing.T) {
+	testrepo.Isolate(t)
+	files := map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"m","plugins":[{"name":"base","source":"./base"},{"name":"top","source":"./top"}]}`,
+		"base/skills/s/SKILL.md":          "Text.\n",
+		"top/.claude-plugin/plugin.json":  `{"name":"top","dependencies":["base"]}`,
+		"top/hooks/hooks.json":            `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/guard.sh\""}]}]}}`,
+		"top/guard.sh":                    "#!/bin/sh\nexit 0\n",
+	}
+	install(t, testrepo.New(t, files))
+	home, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, linked := testrepo.New(t, map[string]string{"content": "main"}), filepath.Join(testrepo.Dir(t), "linked")
+	testrepo.Git(t, root, "", "worktree", "add", "--detach", linked)
+	settings := config.Config{Rules: []config.Rule{
+		{Name: "exclude in main", Directory: root, Off: []string{"top@m/hook/guard.sh"}},
+		{Name: "enable in linked", Directory: linked, Items: []string{"top@m/hook/PreToolUse:guard.sh"}},
+	}}
+	got, err := Needing(home, settings, "base@m")
+	if err != nil || !slices.Equal(got, []string{`the rule "enable in linked" turns on top@m, which needs it`}) {
+		t.Errorf("dependency reachable from a nested checkout: %v, %v", got, err)
 	}
 }

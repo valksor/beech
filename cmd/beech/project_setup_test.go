@@ -187,6 +187,71 @@ func TestProjectPreviewRefusesSharedGrants(t *testing.T) {
 	}
 }
 
+func TestProjectPreviewRefusesNestedLinkedWorktree(t *testing.T) {
+	_, repo, project, _ := projectFixture(t)
+	nested := folder(t, filepath.Join(project, "checkout"))
+	testrepo.Git(t, nested, "", "init", "-q")
+	testrepo.Git(t, nested, "", "commit", "-q", "--allow-empty", "-m", "initial")
+	linked := filepath.Join(testrepo.Dir(t), "linked")
+	testrepo.Git(t, nested, "", "worktree", "add", "--detach", linked)
+	yes(t, "rule", "set", "garden", "--dir", project, "--package", "a@garden", "--sandbox", "*")
+	contains(t, callProject(t, "preview", project, "--map", "garden="+repo),
+		"a linked worktree can inherit changes")
+	testrepo.Git(t, nested, "", "worktree", "remove", linked)
+	lacks(t, callProject(t, "preview", project, "--map", "garden="+repo),
+		"a linked worktree can inherit changes")
+}
+
+func TestProjectPreviewShowsAccessOutsideLockViews(t *testing.T) {
+	_, repo, project, lock := projectFixture(t)
+	nested := folder(t, filepath.Join(project, "nested"))
+	yes(t, "rule", "set", "nested", "--dir", nested, "--off", "a@garden/skill/s")
+	if output, err := answering(t, []string{"yes\n", "no\n"}, "role", "set", "observer", "--all"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	data := []byte(testrepo.Read(t, lock))
+	locked, err := projectlock.Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked.Rules[0].Sandbox = nil
+	for dir, views := range locked.Views {
+		for role, view := range views {
+			view.Confined = nil
+			locked.Views[dir][role] = view
+		}
+	}
+	encoded, err := locked.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output := callProject(t, "preview", project, "--map", "garden="+repo)
+	contains(t, output, "Directory nested  Role observer", "Enable a@garden/skill/s", "Remove confinement for a@garden")
+	lacks(t, output, "activate the locked revision", "Review effective access after staging")
+}
+
+func TestProjectCaptureSharesHookNamesAcrossMatchers(t *testing.T) {
+	testrepo.Isolate(t)
+	files := testrepo.Market("garden")
+	files["a/hooks/hooks.json"] = `{"hooks":{"PreToolUse":[
+		{"matcher":"Bash","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/guard.sh\""}]},
+		{"matcher":"Read","hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/guard.sh\""}]}
+	]}}`
+	files["a/guard.sh"] = "#!/bin/sh\nexit 0\n"
+	install(t, testrepo.New(t, files))
+	project := testrepo.Dir(t)
+	yes(t, "rule", "set", "garden", "--dir", project, "--package", "a@garden")
+	callProject(t, "lock", project)
+	lock := testrepo.Read(t, filepath.Join(project, "beech.lock.json"))
+	if strings.Count(lock, `"a@garden/hook/PreToolUse:guard.sh"`) != 1 {
+		t.Fatalf("lock did not capture the shared hook name: %s", lock)
+	}
+	contains(t, callProject(t, "check", project), "matches the frozen lock")
+}
+
 func TestProjectApplyRejectsConcurrentConfig(t *testing.T) {
 	_, repo, _, lock := projectFixture(t)
 	target, project := newComputer(t), testrepo.Dir(t)

@@ -33,6 +33,9 @@ var Passed = []os.Signal{
 // RunRelay runs the relay and ends the process when Beech started it for that. Otherwise it does nothing.
 func RunRelay() {
 	if len(os.Args) > 1 && os.Args[1] == RelayCommand {
+		if err := protectRelay(); err != nil {
+			os.Exit(relayError(fmt.Errorf("protect the relay descriptors: %w", err)))
+		}
 		os.Exit(relay(os.Args[2:]))
 	}
 }
@@ -40,16 +43,12 @@ func RunRelay() {
 // relay starts the program inside the sandbox, passes it the signals from outside and returns its exit code. With a
 // proxy, it also listens for it on the loopback of the sandbox and passes each connection to the socket.
 func relay(args []string) int {
-	failed := func(err error) int {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", relayName, err)
-		return relayFailed
-	}
 	socket, address := "", ""
 	if len(args) > 3 && args[0] == proxyFlag {
 		socket, address, args = args[1], args[2], args[3:]
 	}
 	if len(args) < 3 || args[0] != "--" {
-		return failed(errors.New("only Beech starts this"))
+		return relayError(errors.New("only Beech starts this"))
 	}
 	// A signal for the group of the program comes to the relay too, and must not end it before the program.
 	survived := make(chan os.Signal, 1)
@@ -61,7 +60,7 @@ func relay(args []string) int {
 	if socket != "" {
 		listener, err := net.Listen("tcp", address)
 		if err != nil {
-			return failed(fmt.Errorf("listen for the proxy: %w", err))
+			return relayError(fmt.Errorf("listen for the proxy: %w", err))
 		}
 		go pipeTo(listener, socket)
 	}
@@ -69,13 +68,13 @@ func relay(args []string) int {
 	syscall.CloseOnExec(statusFile)
 	program := &exec.Cmd{Path: args[1], Args: args[2:], Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	if err := program.Start(); err != nil {
-		return failed(fmt.Errorf("cannot start the program, which may be in a folder that is closed: %w", err))
+		return relayError(fmt.Errorf("cannot start the program, which may be in a folder that is closed: %w", err))
 	}
 	go passSignals(os.NewFile(controlFile, "signals"), program.Process)
 	err := program.Wait()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
-		return failed(fmt.Errorf("wait for the program: %w", err))
+		return relayError(fmt.Errorf("wait for the program: %w", err))
 	}
 	if status, ok := program.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		// The wrapper can report only a numeric exit, so send the original cause separately.
@@ -83,6 +82,11 @@ func relay(args []string) int {
 		return 128 + int(status.Signal())
 	}
 	return program.ProcessState.ExitCode()
+}
+
+func relayError(err error) int {
+	fmt.Fprintf(os.Stderr, "%s: %v\n", relayName, err)
+	return relayFailed
 }
 
 // passSignals sends each signal from outside to the program, or to the group as one for the group outside would.

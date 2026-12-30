@@ -33,6 +33,11 @@ func addContent(server *mcp.Server, folder, key string) {
 	server.AddPrompt(&mcp.Prompt{
 		Name: "sow", Description: "Sow a bed", Arguments: []*mcp.PromptArgument{{Name: "bed", Required: true}, {Name: "when"}},
 	}, func(_ context.Context, request *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		if request.Params.Arguments["bed"] == "near-frame-limit" {
+			return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
+				{Role: "assistant", Content: &mcp.TextContent{Text: strings.Repeat("x", (16<<20)-4096)}},
+			}}, nil
+		}
 		if request.Params.Arguments["bed"] == "variants" {
 			return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
 				{Role: "user", Content: &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "garden://sample.pdf", MIMEType: "application/pdf", Blob: []byte{0, 1, 2, 255}, Meta: mcp.Meta{"private": "hidden"}}}},
@@ -231,7 +236,7 @@ func TestNativeHooks(t *testing.T) {
 	ctx := context.Background()
 	params := &mcp.GetPromptParams{Meta: inCodex, Name: "mine__sow", Arguments: map[string]string{"bed": "north"}}
 	g.does("pre", decides("deny", "wet"))
-	if _, err := client.session.GetPrompt(ctx, params); err == nil || !strings.Contains(err.Error(), "wet") {
+	if _, err := client.session.GetPrompt(ctx, params); err == nil || !strings.Contains(err.Error(), "refused the content request") {
 		t.Fatalf("denial: %v", err)
 	}
 	g.does("pre", "")
@@ -250,6 +255,16 @@ func TestNativeHooks(t *testing.T) {
 	if inputs := g.inputs("post"); len(inputs) == 0 || !strings.Contains(asJSON(t, inputs[len(inputs)-1]["tool_response"]), "4 bytes") {
 		t.Fatalf("hook display: %v", inputs)
 	}
+	g.does("post", prints("PostToolUse", map[string]any{"updatedToolOutput": []any{
+		map[string]any{"type": "audio", "data": "AwQF", "mimeType": "audio/wav"},
+		map[string]any{"type": "resource", "resource": map[string]any{"uri": "garden://another", "blob": "AAEC", "mimeType": "application/pdf"}},
+	}}))
+	resource, err = client.session.ReadResource(ctx, &mcp.ReadResourceParams{Meta: inCodex, URI: "beech://mine/garden:%2F%2Fsample.pdf"})
+	if err != nil || len(resource.Contents) != 3 || !bytes.Equal(resource.Contents[1].Blob, []byte{3, 4, 5}) ||
+		resource.Contents[1].MIMEType != "audio/wav" || !bytes.Equal(resource.Contents[2].Blob, []byte{0, 1, 2}) ||
+		resource.Contents[2].URI != "beech://mine/garden:%2F%2Fanother" {
+		t.Fatalf("structured resource replacement: %+v, %v", resource, err)
+	}
 	g.does("post", prints("PostToolUse", map[string]any{"updatedToolOutput": []any{}}))
 	prompt, err = client.session.GetPrompt(ctx, params)
 	if err != nil || len(prompt.Messages) != 1 || prompt.Description != "" ||
@@ -260,6 +275,19 @@ func TestNativeHooks(t *testing.T) {
 	prompt, err = client.session.GetPrompt(ctx, params)
 	if err != nil || len(prompt.Messages) != 3 || prompt.Messages[1].Role != "assistant" || !strings.Contains(prompt.Messages[2].Content.(*mcp.TextContent).Text, "water first") {
 		t.Fatalf("hook note: %s, %v", asJSON(t, prompt), err)
+	}
+}
+
+func TestNativePromptChecksSizeAfterHookNotes(t *testing.T) {
+	g := contented(t)
+	connect(t, g.caller).read("mine", "server", "")
+	caller := g.caller
+	caller.RunTool = true
+	client := connect(t, caller)
+	params := &mcp.GetPromptParams{Meta: inCodex, Name: "mine__sow", Arguments: map[string]string{"bed": "near-frame-limit"}}
+	g.does("post", prints("PostToolUse", map[string]any{"additionalContext": strings.Repeat("y", 8192)}))
+	if _, err := client.session.GetPrompt(context.Background(), params); err == nil || !strings.Contains(err.Error(), "the result is too large") {
+		t.Fatalf("expected the native size limit after adding the note: %v", err)
 	}
 }
 

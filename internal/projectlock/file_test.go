@@ -38,3 +38,26 @@ func TestProjectLockPathCannotFollowSymlinkOutside(t *testing.T) {
 		t.Fatal("a symlink escaped the project")
 	}
 }
+
+func TestProjectLockPreservesDefaultAndEmptyPackageSelections(t *testing.T) {
+	for _, selection := range []string{"null", "[]"} {
+		input := `{"version":1,"sources":{"garden":{"local":"garden","digest":"` + strings.Repeat("a", 64) +
+			`","commits":[{"commit":"` + strings.Repeat("b", 40) + `"}],"chosen":` + selection +
+			`}},"rules":[],"roles":{"default":{"all":true,"write":true}},"grants":{},"views":{".":{"default":{"write":true}}}}`
+		before, err := Decode([]byte(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := before.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := Decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := after.Sources["garden"].Chosen; (got == nil) != (selection == "null") || len(got) != 0 {
+			t.Fatalf("selection %s changed to %#v", selection, got)
+		}
+	}
+}

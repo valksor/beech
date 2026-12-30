@@ -359,8 +359,12 @@ func parse(file string, data []byte) (Config, error) {
 
 // Read reads config.json and refuses a broken one. The bytes are nil when there is no file.
 func Read(dir string) (Config, []byte, error) {
+	data, err := store.ReadConfig(dir)
+	return readConfig(dir, data, err)
+}
+
+func readConfig(dir string, data []byte, err error) (Config, []byte, error) {
 	file := filepath.Join(dir, configFile)
-	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		valid := filepath.Join(dir, validFile)
 		// A file that has gone must not turn required hooks off, and a new one must not drop its rules unseen.
@@ -379,22 +383,19 @@ func Read(dir string) (Config, []byte, error) {
 // Load returns the configuration that applies. With an error, it is the last valid copy, or an empty one.
 func Load(dir string) (Config, error) {
 	read, data, err := Read(dir)
+	return effective(dir, read, data, err, true)
+}
+
+func effective(dir string, read Config, data []byte, err error, cache bool) (Config, error) {
 	if err != nil {
 		return lastValid(dir, err)
 	}
 	valid := filepath.Join(dir, validFile)
-	if kept, _ := os.ReadFile(valid); data != nil && !bytes.Equal(data, kept) {
-		// reason: a read-only sandbox cannot keep the copy, and the configuration applies without it
-		_ = store.WriteFile(valid, data)
-	}
-	return read, nil
-}
-
-// ReadEffective uses the same fallback as Load without refreshing the last valid copy.
-func ReadEffective(dir string) (Config, error) {
-	read, _, err := Read(dir)
-	if err != nil {
-		return lastValid(dir, err)
+	if cache && data != nil {
+		if kept, _ := os.ReadFile(valid); !bytes.Equal(data, kept) {
+			// reason: a read-only sandbox cannot keep the copy, and the configuration applies without it
+			_ = store.WriteFile(valid, data)
+		}
 	}
 	return read, nil
 }

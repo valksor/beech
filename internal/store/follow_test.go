@@ -1,12 +1,35 @@
 package store
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/valksor/beech/internal/testrepo"
 )
+
+func TestFollowRefusesLegacyApproval(t *testing.T) {
+	testrepo.Isolate(t)
+	home, repo := open(t), testrepo.New(t, testrepo.Market("m"))
+	add(t, home, repo)
+	current, err := home.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := current.Marketplaces["m"]
+	old.ActiveApproval = snapshotApproval{}
+	current.Marketplaces["m"] = old
+	if err := WriteJSON(home.stateFile(), current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := home.Load("m"); err != nil {
+		t.Fatalf("legacy snapshot should still be readable: %v", err)
+	}
+	if _, err := home.PrepareCheck(bg, "m", old); !errors.Is(err, ErrSnapshotApprovalMissing) {
+		t.Fatalf("background check accepted a legacy approval: %v", err)
+	}
+}
 
 func follow(t *testing.T, home Store, name string, on bool) {
 	t.Helper()

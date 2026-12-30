@@ -15,7 +15,7 @@ var (
 )
 
 // ErrSnapshotApprovalMissing means an older snapshot has no independent approval evidence.
-var ErrSnapshotApprovalMissing = errors.New("the active snapshot has no separate approval record")
+var ErrSnapshotApprovalMissing = errors.New("the snapshot has no separate approval record")
 
 // snapshotApproval belongs to the source state, independently of the files it verifies.
 type snapshotApproval struct {

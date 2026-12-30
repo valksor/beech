@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -20,6 +21,7 @@ import (
 	"github.com/valksor/beech/internal/ripscan"
 	"github.com/valksor/beech/internal/sandbox"
 	"github.com/valksor/beech/internal/secrets"
+	sessions "github.com/valksor/beech/internal/session"
 	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/upstream"
 )
@@ -88,13 +90,14 @@ func examine(ctx context.Context, caller catalog.Caller, probe bool) doctorRepor
 		return report
 	}
 	report.Home = home.Dir()
-	settings, configErr := config.ReadEffective(home.Dir())
+	setup := config.ReadSetup(home)
+	settings, configErr := setup.Effective(false)
 	report.configuration(settings, configErr)
-	sources, names, err := home.Installed()
+	err = setup.SourceErr
 	if err != nil {
 		report.add("sources", "invalid", "Beech could not read its installed source records.")
 	}
-	view := catalog.ResolveFiles(caller, catalog.Files{Home: home, Config: settings, Sources: sources, Names: names})
+	view := catalog.ResolveFiles(caller, catalog.Files{Home: home, Config: settings, Sources: setup.Sources, Names: setup.Names})
 	report.Directory = view.Directory
 	if len(view.Problems) > 0 {
 		report.add("catalog", "invalid", "Check the selected directory, role, and installed sources with beech show.")
@@ -104,6 +107,11 @@ func examine(ctx context.Context, caller catalog.Caller, probe bool) doctorRepor
 	}
 	if len(settings.Profiles) == 0 {
 		report.add("client", "missing", "Use beech connect to configure a client profile.")
+	}
+	if count, err := sessions.Open(home); err != nil {
+		report.add("host.sessions", "unknown", "Beech could not read all saved host sessions.")
+	} else {
+		report.add("host.sessions", "saved", fmt.Sprintf("Open host sessions: %d.", count))
 	}
 	report.executables(ctx, settings, view, probe && configErr == nil)
 	report.servers(ctx, home, view, probe && configErr == nil && err == nil)

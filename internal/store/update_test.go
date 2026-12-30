@@ -267,15 +267,60 @@ func TestRepairKeepsTheOldGenerationWhenPublicationFails(t *testing.T) {
 	if read(t, skill) != "damaged" {
 		t.Fatal("failed publication replaced the old path")
 	}
-	if err := home.Activate(bg, candidate); err != nil {
-		t.Fatal(err)
-	}
+	publishWithSnapshotReader(t, home, before, rel, candidate)
 	repaired, err := home.CheckSnapshot("m", source(t, home, "m"))
 	if err != nil || repaired.ID != old.ID || repaired.Dir == old.Dir || read(t, filepath.Join(repaired.Dir, rel)) != body {
 		t.Fatalf("repair did not publish new files with the same logical snapshot ID: %v", err)
 	}
 	if found, err := home.Snapshot("m", before); err != nil || found.Dir != old.Dir {
 		t.Fatalf("a reader of the previous state lost the old directory: %v", err)
+	}
+}
+
+func publishWithSnapshotReader(t *testing.T, home Store, before Source, rel string, candidate *Candidate) {
+	t.Helper()
+	release, reading := make(chan struct{}), make(chan struct{})
+	reader := make(chan error, 1)
+	go func() {
+		found, err := home.Snapshot("m", before)
+		close(reading)
+		<-release
+		if err == nil {
+			_, err = os.ReadFile(filepath.Join(found.Dir, rel))
+		}
+		reader <- err
+	}()
+	<-reading
+	published := home.Activate(bg, candidate)
+	close(release)
+	if err := errors.Join(published, <-reader); err != nil {
+		t.Fatalf("publish while an existing snapshot reader is active: %v", err)
+	}
+}
+
+func TestRollbackRefusesDamagedPreviousPayload(t *testing.T) {
+	testrepo.Isolate(t)
+	home, repo := open(t), testrepo.New(t, testrepo.Market("m"))
+	add(t, home, repo)
+	previous := loaded(t, home)
+	commit(t, repo, "second")
+	update(t, home, "m")
+	seen, _, err := home.Previous("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(PackageDir(previous.Dir, "m", "a", previous.Revision("a")[:12]), "skills", "s", "SKILL.md")
+	writable(t, file, "changed")
+	for _, action := range []func() error{
+		func() error { _, _, err := home.Previous("m"); return err },
+		func() error { return home.Rollback(bg, "m", seen) },
+	} {
+		if err := action(); err == nil || !strings.Contains(err.Error(), "differ from the approved files") {
+			t.Fatalf("damaged rollback accepted: %v", err)
+		}
+	}
+	if !source(t, home, "m").sameState(seen) {
+		t.Fatal("rollback changed the active snapshot")
 	}
 }
 

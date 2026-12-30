@@ -119,6 +119,9 @@ type Import struct {
 	Before func() error
 	// Then is the last step, under the same lock. When it fails, state.json is as before.
 	Then func() error
+	// Setup verifies the pending state and returns the configuration to commit with it.
+	Setup       func(map[string]Source, map[string]ServerName) ([]byte, error)
+	SetupBefore []byte
 }
 
 // Import applies all of the change or nothing of it.
@@ -146,20 +149,31 @@ func (s Store) Import(ctx context.Context, change Import) (err error) {
 			return err
 		}
 	}
-	if len(change.Candidates)+len(change.Follow)+len(change.Servers) == 0 {
+	if change.Setup == nil && len(change.Candidates)+len(change.Follow)+len(change.Servers) == 0 {
 		return change.Then()
-	}
-	before, err := os.ReadFile(s.stateFile())
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", s.stateFile(), err)
 	}
 	if err := s.apply(ctx, &current, change); err != nil {
 		return err
 	}
+	if change.Setup != nil {
+		settings, err := change.Setup(current.Marketplaces, current.Servers)
+		if err != nil {
+			return err
+		}
+		return s.publishSetup(ctx, current, change.SetupBefore, settings)
+	}
+	return s.finishImport(current, change.Then)
+}
+
+func (s Store) finishImport(current state, then func() error) error {
+	before, err := os.ReadFile(s.stateFile())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read %s: %w", s.stateFile(), err)
+	}
 	if err := WriteJSON(s.stateFile(), current); err != nil {
 		return err
 	}
-	if err := change.Then(); err != nil {
+	if err := then(); err != nil {
 		return errors.Join(err, s.putBack(before))
 	}
 	return nil

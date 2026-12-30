@@ -39,6 +39,14 @@ func TestProjectGitDestinations(t *testing.T) {
 	if got := fetched(); !slices.Equal(got, []string{origin.Address}) {
 		t.Fatalf("attempted destinations: %v", got)
 	}
+	ctx := restricted(Destination{origin.Address, GitDestination})
+	if _, err := fetchCommit(ctx, dir, origin.Address, "HEAD", strings.Repeat("a", 40)); err == nil ||
+		!strings.Contains(err.Error(), "smart HTTP") {
+		t.Fatalf("a restricted HTTPS fetch must stay shallow: %v", err)
+	}
+	if got := fetched(); !slices.Equal(got, []string{origin.Address}) {
+		t.Fatalf("a pinned fetch fell back from its shallow request: %v", got)
+	}
 }
 
 type projectRoundTrip func(*http.Request) (*http.Response, error)

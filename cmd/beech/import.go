@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/sandbox"
@@ -81,7 +82,7 @@ func runImport(ctx context.Context, args []string) (err error) {
 	if err := in.show(ctx, os.Stdout); err != nil {
 		return err
 	}
-	if err := confirm(ctx, "Type yes to apply all of this: "); err != nil {
+	if err := in.confirm(ctx); err != nil {
 		return err
 	}
 	if err := in.apply(ctx, changed); err != nil {
@@ -90,6 +91,19 @@ func runImport(ctx context.Context, args []string) (err error) {
 	line(os.Stdout, "Imported %s.", values[0])
 	printImportMissing(os.Stdout, in.home, in.file)
 	return nil
+}
+
+func (in *imported) confirm(ctx context.Context) error {
+	started := time.Now()
+	err := confirm(ctx, "Type yes to apply all of this: ")
+	if len(in.candidates) != 0 {
+		outcome := store.ActivityResult(err)
+		if errors.Is(err, errNotApproved) {
+			outcome = store.ActivityDeclined
+		}
+		in.home.RecordActivity(store.SourceApproval, outcome, started)
+	}
+	return err
 }
 
 func (in *imported) readHere() error {

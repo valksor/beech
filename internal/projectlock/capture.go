@@ -28,15 +28,14 @@ type State struct {
 }
 
 func Read(home store.Store) (State, error) {
-	settings, before, err := config.Read(home.Dir())
-	if err != nil {
-		return State{}, errors.New("Beech cannot read its current configuration")
+	setup := config.ReadSetup(home)
+	if setup.Err != nil {
+		return State{}, errors.New("cannot read the current Beech configuration")
 	}
-	sources, names, err := home.Installed()
-	if err != nil {
-		return State{}, errors.New("Beech cannot read its installed source records")
+	if setup.SourceErr != nil {
+		return State{}, errors.New("cannot read the installed Beech source records")
 	}
-	return State{Home: home, Config: settings, Before: before, Sources: sources, Names: names}, nil
+	return State{Home: home, Config: setup.Config, Before: setup.Bytes, Sources: setup.Sources, Names: setup.Names}, nil
 }
 
 func (s State) snapshot(market string) (store.Snapshot, error) {
@@ -317,6 +316,9 @@ func captureViews(file *File, dirs map[string]string, input catalog.Files) error
 			if len(view.Problems) != 0 {
 				return errors.New("cannot resolve a project role from the available files")
 			}
+			if slices.ContainsFunc(view.Programs, catalog.Program.Offered) {
+				return errors.New("custom program commands cannot be stored in a project lock")
+			}
 			union[role] = portableView(view)
 		}
 		file.Views[dir] = union
@@ -327,7 +329,11 @@ func captureViews(file *File, dirs map[string]string, input catalog.Files) error
 func portableView(view catalog.View) View {
 	result := View{Write: view.Write}
 	for _, pkg := range view.Listed() {
-		result.Packages = append(result.Packages, pkg.Name+"@"+pkg.Marketplace)
+		key := pkg.Name + "@" + pkg.Marketplace
+		result.Packages = append(result.Packages, key)
+		if view.Confine(catalog.Package{Key: key, Source: pkg.Source}).Confined {
+			result.Confined = append(result.Confined, key)
+		}
 	}
 	for _, item := range view.Items {
 		if item.Allowed {
@@ -347,7 +353,9 @@ func portableView(view catalog.View) View {
 	slices.Sort(result.Packages)
 	slices.Sort(result.Items)
 	slices.Sort(result.Hooks)
+	result.Hooks = slices.Compact(result.Hooks)
 	slices.Sort(result.Servers)
+	slices.Sort(result.Confined)
 	return result
 }
 

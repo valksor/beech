@@ -23,6 +23,7 @@ type MigrationEntry struct {
 	Name        string   `json:"name"`
 	File        string   `json:"file"`
 	Kind        string   `json:"kind"`
+	Scope       string   `json:"scope,omitempty"`
 	Transport   string   `json:"transport,omitempty"`
 	Status      string   `json:"status"`
 	Fields      []string `json:"fields,omitempty"`
@@ -52,7 +53,16 @@ func InspectMigration(profile config.Profile, project string, existing map[strin
 		entries, err := migrationServers(profile.Client, path, project)
 		result.Files = append(result.Files, MigrationFile{path, migrationStatus(err)})
 		for _, name := range slices.Sorted(maps.Keys(entries)) {
-			result.Entries = append(result.Entries, migrationEntry(profile.Client, path, name, entries[name]))
+			value := entries[name]
+			if duplicate, ok := value.(duplicateDeclaration); ok {
+				profileEntry := migrationEntry(profile.Client, path, name, duplicate.profile)
+				profileEntry.Scope = "profile"
+				projectEntry := migrationEntry(profile.Client, path, name, duplicate.project)
+				projectEntry.Scope = "project"
+				result.Entries = append(result.Entries, profileEntry, projectEntry)
+			} else {
+				result.Entries = append(result.Entries, migrationEntry(profile.Client, path, name, value))
+			}
 		}
 	}
 	for _, root := range slices.Compact(skills) {
@@ -100,8 +110,8 @@ func migrationPaths(profile config.Profile, project string) (paths, skills []str
 }
 
 var (
-	malformedDeclarations = errors.New("client declarations are not tables")
-	duplicateMembers      = errors.New("the file repeats a declaration field")
+	errMalformedDeclarations = errors.New("client declarations are not tables")
+	errDuplicateMembers      = errors.New("the file repeats a declaration field")
 )
 
 func migrationServers(client, path, project string) (map[string]any, error) {
@@ -135,8 +145,8 @@ func migrationServers(client, path, project string) (map[string]any, error) {
 		entries = map[string]any{}
 	}
 	for name, entry := range local {
-		if _, exists := entries[name]; exists {
-			entries[name] = duplicateDeclaration{entry}
+		if previous, exists := entries[name]; exists {
+			entries[name] = duplicateDeclaration{profile: previous, project: entry}
 		} else {
 			entries[name] = entry
 		}
@@ -144,7 +154,7 @@ func migrationServers(client, path, project string) (map[string]any, error) {
 	return entries, nil
 }
 
-type duplicateDeclaration struct{ any }
+type duplicateDeclaration struct{ profile, project any }
 
 func declarationTable(document map[string]any, key string) (map[string]any, error) {
 	value, present := document[key]
@@ -153,7 +163,7 @@ func declarationTable(document map[string]any, key string) (map[string]any, erro
 	}
 	table, ok := value.(map[string]any)
 	if !ok {
-		return nil, malformedDeclarations
+		return nil, errMalformedDeclarations
 	}
 	return table, nil
 }
@@ -164,7 +174,7 @@ func migrationStatus(err error) string {
 		return "read"
 	case errors.Is(err, fs.ErrNotExist):
 		return "missing"
-	case errors.Is(err, jsontext.ErrDuplicateName), errors.Is(err, duplicateMembers):
+	case errors.Is(err, jsontext.ErrDuplicateName), errors.Is(err, errDuplicateMembers):
 		return "duplicate"
 	default:
 		return "unreadable"
@@ -197,10 +207,6 @@ func migrationEntry(client, path, name string, value any) MigrationEntry {
 		entry.Name = name
 	} else {
 		entry.Status = "unsupported"
-	}
-	if duplicate, ok := value.(duplicateDeclaration); ok {
-		entry.Collision = true
-		value = duplicate.any
 	}
 	fields, ok := value.(map[string]any)
 	if !ok {

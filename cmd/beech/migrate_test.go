@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -106,5 +107,24 @@ func TestMigrationPreviewReportsDuplicateMembers(t *testing.T) {
 	output, err := plain(t, "", "migrate", "preview", "claude-code", "--profile", profile, "--project", project, "--json")
 	if err != nil || !strings.Contains(output, `"duplicate"`) || strings.Contains(output, "private-") {
 		t.Fatalf("duplicate declaration member: %v, %s", err, output)
+	}
+}
+
+func TestMigrationPreviewKeepsBothClaudeDeclarations(t *testing.T) {
+	testrepo.Isolate(t)
+	profile, project := testrepo.Dir(t), testrepo.Dir(t)
+	testrepo.Write(t, profile, map[string]string{".claude.json": fmt.Sprintf(`{
+		"mcpServers":{"calendar":{"url":"https://example.invalid","headers":{"Authorization":"private-header"}}},
+		"projects":{%q:{"mcpServers":{"calendar":{"command":"private-command","args":["private-argument"]}}}}
+	}`, project)})
+	output, err := plain(t, "", "migrate", "preview", "claude-code", "--profile", profile, "--project", project, "--json")
+	var got connect.Migration
+	if err != nil || strings.Contains(output, "private-") || json.Unmarshal([]byte(output), &got) != nil || len(got.Entries) != 2 {
+		t.Fatalf("%v: %s", err, output)
+	}
+	profileEntry, projectEntry := got.Entries[0], got.Entries[1]
+	if profileEntry.Scope != "profile" || profileEntry.Transport != "http" || !profileEntry.Collision ||
+		projectEntry.Scope != "project" || projectEntry.Transport != "stdio" || !projectEntry.Collision {
+		t.Fatalf("%+v", got.Entries)
 	}
 }

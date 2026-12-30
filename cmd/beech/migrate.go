@@ -54,11 +54,19 @@ func runMigrate(args []string) error {
 	if *asJSON {
 		return printJSON(os.Stdout, result)
 	}
+	printMigration(result)
+	return nil
+}
+
+func printMigration(result connect.Migration) {
 	for _, file := range result.Files {
 		line(os.Stdout, "%s  %s", file.Status, file.Path)
 	}
 	for _, entry := range result.Entries {
 		line(os.Stdout, "%s  %s  %s", entry.Kind, entry.Name, entry.Status)
+		if entry.Scope != "" {
+			line(os.Stdout, "  Scope %s", entry.Scope)
+		}
 		if entry.Transport != "" {
 			line(os.Stdout, "  Transport %s", entry.Transport)
 		}
@@ -73,7 +81,6 @@ func runMigrate(args []string) error {
 		}
 		line(os.Stdout, "  %s", entry.Next)
 	}
-	return nil
 }
 
 func migrationNames(directory string) map[string]bool {

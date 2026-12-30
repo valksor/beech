@@ -122,8 +122,6 @@ func (s *Session) Start(request Request, report func(*mcp.ProgressNotificationPa
 	}
 	s.running.Go(func() {
 		defer release()
-		defer close(c.done)
-		defer c.finish()
 		seen := &probe{}
 		started := time.Now()
 		result, err := s.client.CallTool(context.WithValue(limited, probeKey{}, seen), params)
@@ -132,6 +130,8 @@ func (s *Session) Start(request Request, report func(*mcp.ProgressNotificationPa
 		if c.result != nil && c.result.IsError {
 			outcome = store.ActivityFailed
 		}
+		c.finish()
+		close(c.done)
 		store.RecordActivityAt(s.home, store.UpstreamCall, outcome, started)
 	})
 	return c
@@ -184,6 +184,12 @@ func (c *Call) Next(ctx context.Context) (result *mcp.CallToolResult, waiting bo
 		case <-c.done:
 			ended = true // a question that came before the end is still asked
 		case <-ctx.Done():
+			select {
+			case <-c.done:
+				ended = true
+				continue
+			default:
+			}
 			c.Cancel()
 			return nil, false, ctx.Err()
 		}

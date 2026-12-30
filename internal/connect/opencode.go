@@ -161,7 +161,7 @@ func openCodeDocument(path string, strict bool) (map[string]any, error) {
 	if err := json.Unmarshal(withoutComments(data), &document, jsontext.AllowDuplicateNames(!strict),
 		jsontext.AllowInvalidUTF8(!strict)); err != nil {
 		if strict && errors.Is(err, jsontext.ErrDuplicateName) {
-			return nil, duplicateMembers
+			return nil, errDuplicateMembers
 		}
 		return nil, errors.New("the file is not valid JSON")
 	}
@@ -232,7 +232,11 @@ func inspectBridge(profile config.Profile, directory string) (HookState, error) 
 			state.HookFile = file
 			return none(Unreadable, file+": "+err.Error(), "the hook entries of the client cannot be read")
 		}
-		plugins, _ := document["plugins"].([]any)
+		plugins, valid := document["plugins"].([]any)
+		if _, present := document["plugins"]; present && !valid {
+			state.HookFile = file
+			return none(Unreadable, file+": plugins must be an array", "the hook entries of the client cannot be read")
+		}
 		for _, plugin := range plugins {
 			switch entry := plugin.(type) {
 			case string:

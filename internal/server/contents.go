@@ -225,23 +225,32 @@ func fetch(ctx context.Context, view catalog.View, connection *upstream.Session,
 		return nil, nil, nil, err
 	case !has(content):
 		return nil, nil, nil, view.Unavailable(toolName(want.server, want.name))
-	case want.kind == kindPrompt:
-		prompt, err := connection.GetPrompt(ctx, want.name, want.arguments)
+	}
+	target := upstream.ContentTarget{URI: want.name}
+	if want.kind == kindPrompt {
+		target = upstream.ContentTarget{Prompt: want.name, Arguments: want.arguments}
+	}
+	prompt, resource, err := connection.GetContent(ctx, target)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if prompt != nil {
+		messages, err := connection.DisplayMessages(prompt)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		var blocks []mcp.Content
-		for _, message := range prompt.Messages {
+		for _, message := range messages {
 			blocks = append(blocks, message.Content)
 		}
 		return blocks, prompt, nil, nil
 	}
-	resource, err := connection.ReadResource(ctx, want.name)
+	parts, err := connection.DisplayResources(resource)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	var blocks []mcp.Content
-	for _, part := range resource.Contents {
+	for _, part := range parts {
 		blocks = append(blocks, partOf(part))
 	}
 	return blocks, nil, resource, nil
@@ -364,6 +373,14 @@ func (s *session) nativeResource(ctx context.Context, want wantedContent, key st
 			part.Text = block.Text
 		case *mcp.ImageContent:
 			part.Blob, part.MIMEType = block.Data, block.MIMEType
+		case *mcp.AudioContent:
+			part.Blob, part.MIMEType = block.Data, block.MIMEType
+		case *mcp.EmbeddedResource:
+			*part = *block.Resource
+			part.URI = "beech://" + want.server.Name + "/" + url.PathEscape(part.URI)
+		case *mcp.ResourceLink:
+			part.URI = "beech://" + want.server.Name + "/" + url.PathEscape(block.URI)
+			part.Text, part.MIMEType = block.Name, block.MIMEType
 		}
 		result.Contents = append(result.Contents, part)
 	}
@@ -387,7 +404,27 @@ func (s *session) native(ctx context.Context, want wantedContent, client *mcp.Se
 	request := &mcp.CallToolRequest{Session: client, Params: &mcp.CallToolParamsRaw{Meta: meta}}
 	result, prompt, resource, source := s.loadContentNative(ctx, view, request, want)
 	if result.IsError {
-		return nil, nil, nil, refused(textOf(result.Content))
+		if source == nil {
+			return nil, nil, nil, refused("Beech refused the content request or could not open the server.")
+		}
+		errorText, err := source.CleanContent(&mcp.TextContent{Text: textOf(result.Content)})
+		if err != nil {
+			return nil, nil, nil, refused("Beech could not inspect the error response.")
+		}
+		response := refused(errorText.(*mcp.TextContent).Text)
+		if err := nativeSize(response); err != nil {
+			return nil, nil, nil, err
+		}
+		return nil, nil, nil, response
+	}
+	var err error
+	if prompt != nil {
+		prompt, err = source.CleanPrompt(prompt)
+	} else if resource != nil {
+		resource, err = source.CleanResources(resource)
+	}
+	if err != nil {
+		return nil, nil, nil, refused(err.Error())
 	}
 	blocks, err := nativeParts(result.Content, prompt, resource, source, want)
 	if err != nil {

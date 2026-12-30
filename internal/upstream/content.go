@@ -175,43 +175,113 @@ func first[T any](list iter.Seq2[*T, error]) ([]*T, error) {
 	return result, nil
 }
 
-// ReadResource gives the content of the address. The caller has checked that the server listed it.
-func (s *Session) ReadResource(ctx context.Context, address string) (*mcp.ReadResourceResult, error) {
-	var result *mcp.ReadResourceResult
+type ContentTarget struct {
+	URI       string
+	Prompt    string
+	Arguments map[string]string
+}
+
+// GetContent fetches one listed resource or prompt. Project the raw result
+// for display or native MCP before returning it to a client.
+func (s *Session) GetContent(ctx context.Context, target ContentTarget) (*mcp.GetPromptResult, *mcp.ReadResourceResult, error) {
+	var prompt *mcp.GetPromptResult
+	var resource *mcp.ReadResourceResult
+	kind := "resource"
+	if target.Prompt != "" {
+		kind = "prompt"
+	}
+
 	err := s.ask(ctx, func(ctx context.Context) (err error) {
-		result, err = s.client.ReadResource(ctx, &mcp.ReadResourceParams{URI: address})
+		if target.Prompt != "" {
+			prompt, err = s.client.GetPrompt(ctx, &mcp.GetPromptParams{Name: target.Prompt, Arguments: target.Arguments})
+		} else {
+			resource, err = s.client.ReadResource(ctx, &mcp.ReadResourceParams{URI: target.URI})
+		}
 		return err
 	})
 	switch {
 	case err != nil:
-		return nil, err
-	case result.InputRequests != nil || result.RequestState != "":
-		return nil, s.fail(Failed, "asked a question before it gives the resource, which Beech does not pass on")
+		return nil, nil, err
+	case prompt == nil && resource == nil:
+		return nil, nil, s.fail(Failed, "gave no %s result", kind)
+	case prompt != nil && (prompt.InputRequests != nil || prompt.RequestState != ""),
+		resource != nil && (resource.InputRequests != nil || resource.RequestState != ""):
+		return nil, nil, s.fail(Failed, "asked a question before it gives the %s, which Beech does not pass on", kind)
 	}
-	clean := &mcp.ReadResourceResult{}
-	for _, part := range result.Contents {
-		part, err := s.CleanResource(part)
-		if err != nil {
-			return nil, err
+	return prompt, resource, nil
+}
+
+// DisplayMessages preserves the load tool's existing redacted message format.
+func (s *Session) DisplayMessages(result *mcp.GetPromptResult) ([]*mcp.PromptMessage, error) {
+	messages := make([]*mcp.PromptMessage, 0, len(result.Messages))
+	blobs := make([][]byte, 0, len(result.Messages))
+	for _, message := range result.Messages {
+		if message == nil {
+			return nil, s.fail(Failed, "gave an invalid prompt message")
 		}
-		clean.Contents = append(clean.Contents, part)
+		display := *message
+		var blob []byte
+		switch content := display.Content.(type) {
+		case *mcp.ImageContent:
+			copy := *content
+			blob, copy.Data = copy.Data, nil
+			display.Content = &copy
+		case *mcp.AudioContent:
+			copy := *content
+			blob, copy.Data = copy.Data, nil
+			display.Content = &copy
+		case *mcp.EmbeddedResource:
+			if content.Resource != nil {
+				copy, part := *content, *content.Resource
+				blob, part.Blob = part.Blob, nil
+				copy.Resource = &part
+				display.Content = &copy
+			}
+		}
+		if s.checkBlob(blob) != nil {
+			display.Content = &mcp.TextContent{Text: "Beech withheld binary content containing a credential."}
+			blob = nil
+		}
+		messages = append(messages, &display)
+		blobs = append(blobs, blob)
+	}
+	clean, err := redactIn(s, messages)
+	if err != nil {
+		return nil, err
+	}
+	for i, blob := range blobs {
+		if blob == nil {
+			continue
+		}
+		switch content := clean[i].Content.(type) {
+		case *mcp.ImageContent:
+			content.Data = blob
+		case *mcp.AudioContent:
+			content.Data = blob
+		case *mcp.EmbeddedResource:
+			content.Resource.Blob = blob
+		}
 	}
 	return clean, nil
 }
 
-// GetPrompt gives the messages of the prompt.
-func (s *Session) GetPrompt(ctx context.Context, name string, arguments map[string]string) (*mcp.GetPromptResult, error) {
-	var result *mcp.GetPromptResult
-	err := s.ask(ctx, func(ctx context.Context) (err error) {
-		result, err = s.client.GetPrompt(ctx, &mcp.GetPromptParams{Name: name, Arguments: arguments})
-		return err
-	})
-	switch {
-	case err != nil:
-		return nil, err
-	case result.InputRequests != nil || result.RequestState != "":
-		return nil, s.fail(Failed, "asked a question before it gives the prompt, which Beech does not pass on")
+// DisplayResources retains the fields used by the load tool's display.
+func (s *Session) DisplayResources(result *mcp.ReadResourceResult) ([]*mcp.ResourceContents, error) {
+	parts := make([]*mcp.ResourceContents, 0, len(result.Contents))
+	for _, part := range result.Contents {
+		if part == nil {
+			return nil, s.fail(Failed, "gave invalid resource content")
+		}
+		copy := mcp.ResourceContents{Text: s.redact(part.Text), MIMEType: s.redact(part.MIMEType), Blob: part.Blob}
+		if strings.HasPrefix(copy.MIMEType, "image/") && s.checkBlob(copy.Blob) != nil {
+			copy.Text, copy.Blob = "Beech withheld binary content containing a credential.", nil
+		}
+		parts = append(parts, &copy)
 	}
+	return parts, nil
+}
+
+func (s *Session) CleanPrompt(result *mcp.GetPromptResult) (*mcp.GetPromptResult, error) {
 	clean := &mcp.GetPromptResult{Description: s.redact(result.Description)}
 	for _, message := range result.Messages {
 		if message == nil {
@@ -229,6 +299,18 @@ func (s *Session) GetPrompt(ctx context.Context, name string, arguments map[stri
 	return clean, nil
 }
 
+func (s *Session) CleanResources(result *mcp.ReadResourceResult) (*mcp.ReadResourceResult, error) {
+	clean := &mcp.ReadResourceResult{}
+	for _, part := range result.Contents {
+		part, err := s.CleanResource(part)
+		if err != nil {
+			return nil, err
+		}
+		clean.Contents = append(clean.Contents, part)
+	}
+	return clean, nil
+}
+
 // CleanResource retains only protocol fields and checks decoded bytes for known secrets.
 func (s *Session) CleanResource(part *mcp.ResourceContents) (*mcp.ResourceContents, error) {
 	if part == nil {
@@ -241,8 +323,11 @@ func (s *Session) CleanResource(part *mcp.ResourceContents) (*mcp.ResourceConten
 }
 
 func (s *Session) checkBlob(data []byte) error {
-	for _, secret := range s.secretTexts() {
-		if bytes.Contains(data, []byte(secret)) {
+	if len(data) == 0 {
+		return nil
+	}
+	for _, secret := range s.knownSecrets() {
+		if secret != "" && bytes.Contains(data, []byte(secret)) {
 			return s.fail(Failed, "gave binary content containing a credential")
 		}
 	}
@@ -299,7 +384,9 @@ func (s *Session) CleanContent(content mcp.Content) (mcp.Content, error) {
 }
 
 // ask makes a request that changes nothing, within the time of a call and until the connection ends.
-func (s *Session) ask(ctx context.Context, request func(context.Context) error) error {
+func (s *Session) ask(ctx context.Context, request func(context.Context) error) (err error) {
+	started := time.Now()
+	defer func() { store.TryRecordActivityAt(s.home, store.UpstreamCall, store.ActivityResult(err), started) }()
 	limit := s.server.Definition.ToolTimeout
 	if limit <= 0 {
 		limit = s.startupLimit()

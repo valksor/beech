@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/valksor/beech/internal/store"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -147,23 +150,7 @@ func TestReplacedHookStaysUntilTheApproval(t *testing.T) {
 	yes(t, "rule", "set", "beds", "--dir", dir, "--package", "bed@garden")
 	lacks(t, hookAnswer(t, dir), "deny")
 
-	// asBefore makes the approval one of a Beech before the rule.
-	asBefore := func() {
-		t.Helper()
-		found, err := filepath.Glob(filepath.Join(beech, "store", "garden", "*", "snapshot.json"))
-		if err != nil || len(found) != 1 {
-			t.Fatalf("%q %v", found, err)
-		}
-		data := testrepo.Read(t, found[0])
-		old := regexp.MustCompile(`"support":\s*\d+,?`).ReplaceAllString(data, "")
-		if old == data {
-			t.Fatal("the snapshot has no level")
-		}
-		if err := errors.Join(os.Chmod(found[0], 0o600), os.WriteFile(found[0], []byte(old), 0o600)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	asBefore()
+	useLegacyHookApproval(t, beech)
 	contains(t, hookAnswer(t, dir), "frost")
 	output, err := plain(t, "", "source", "list")
 	if err != nil {
@@ -175,10 +162,49 @@ func TestReplacedHookStaysUntilTheApproval(t *testing.T) {
 	lacks(t, hookAnswer(t, dir), "frost", "deny")
 
 	// A required hook that does not run any more still blocks.
-	asBefore()
+	useLegacyHookApproval(t, beech)
 	yes(t, "rule", "set", "beds", "--dir", dir, "--package", "bed@garden", "--required", "bed@garden/hook/guard.sh")
 	contains(t, hookAnswer(t, dir), "frost")
 	yes(t, "source", "update", "garden")
 	contains(t, hookAnswer(t, dir), "deny")
 	lacks(t, hookAnswer(t, dir), "frost")
+}
+
+// useLegacyHookApproval recreates the store and header from before approval records.
+func useLegacyHookApproval(t *testing.T, beech string) {
+	t.Helper()
+	state := filepath.Join(beech, "state.json")
+	var marketplaces map[string]map[string]jsontext.Value
+	var saved map[string]jsontext.Value
+	if err := store.ReadJSON(state, &saved); err != nil {
+		t.Fatal(err)
+	}
+	home, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := home.Source("garden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(saved["marketplaces"], &marketplaces); err != nil {
+		t.Fatal(err)
+	}
+	// The initial directory is retained when reapproval publishes a new generation.
+	found := filepath.Join(beech, "store", "garden", source.Active, "snapshot.json")
+	data := testrepo.Read(t, found)
+	old := regexp.MustCompile(`"support":\s*\d+,?`).ReplaceAllString(data, "")
+	if old != data {
+		if err := errors.Join(os.Chmod(found, 0o600), os.WriteFile(found, []byte(old), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(marketplaces["garden"], "active_approval")
+	saved["marketplaces"], err = json.Marshal(marketplaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteJSON(state, saved); err != nil {
+		t.Fatal(err)
+	}
 }

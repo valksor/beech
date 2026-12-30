@@ -14,10 +14,15 @@ sources or granting permissions. Use `--json` for structured output.
 `beech project apply <directory>` asks before fetching from the listed
 destinations. It shows the resulting source content for a second approval.
 Declining either question leaves the active setup unchanged.
+Before the final approval, Beech shows each affected role's effective
+capabilities and sandbox confinement. The source and permission changes become
+visible together.
 
 Use `--file <lock>` to read or write a different lock file. The lock includes
 project-relative paths. Project restores accept local Git mappings and pinned
-HTTPS destinations. They refuse network redirects and implicit SSH fallback.
+HTTPS destinations. An HTTPS Git server must serve the pinned commit over
+smart HTTP in a shallow fetch. Restores refuse network redirects and implicit
+SSH fallback.
 Resolve preview conflicts before applying. A global or ancestor rule, a
 linked worktree that can inherit changes, and bindings shared with another
 project can prevent restore. The lock has no fields for credentials, custom

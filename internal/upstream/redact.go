@@ -14,8 +14,7 @@ const (
 	stderrShown = 4 << 10
 )
 
-// secretTexts are what a server got and must not come back in a text of Beech, the longest first.
-func (s *Session) secretTexts() []string {
+func (s *Session) knownSecrets() []string {
 	var found []string
 	for _, value := range s.stored {
 		found = append(found, value)
@@ -27,7 +26,12 @@ func (s *Session) secretTexts() []string {
 			found = append(found, s.web.login.secrets()...)
 		}
 	}
-	found = slices.DeleteFunc(found, func(text string) bool { return len(text) < minSecret })
+	return found
+}
+
+// secretTexts are what a server got and must not come back in a text of Beech, the longest first.
+func (s *Session) secretTexts() []string {
+	found := slices.DeleteFunc(s.knownSecrets(), func(text string) bool { return len(text) < minSecret })
 	slices.SortFunc(found, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 	return found
 }

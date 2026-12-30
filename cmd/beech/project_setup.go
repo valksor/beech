@@ -163,8 +163,15 @@ func printProjectPreview(preview projectlock.Preview) {
 		}
 		line(os.Stdout, "Grant %s  Before %s  After %s", change.Package, projectGrantText(change.Before), projectGrantText(change.After))
 	}
-	for _, role := range preview.Roles {
+	printProjectRoles(preview.Roles)
+}
+
+func printProjectRoles(roles []projectlock.RoleChange) {
+	for _, role := range roles {
 		line(os.Stdout, "Directory %s  Role %s", role.Directory, role.Role)
+		if role.Pending {
+			line(os.Stdout, "  Review effective access after staging the pinned sources.")
+		}
 		if role.Write != "" {
 			line(os.Stdout, "  Write %s", role.Write)
 		}
@@ -173,6 +180,12 @@ func printProjectPreview(preview projectlock.Preview) {
 		}
 		for _, name := range role.Disable {
 			line(os.Stdout, "  Disable %s", name)
+		}
+		for _, name := range role.Confine {
+			line(os.Stdout, "  Confine %s", name)
+		}
+		for _, name := range role.Unconfine {
+			line(os.Stdout, "  Remove confinement for %s", name)
 		}
 	}
 }
@@ -210,6 +223,9 @@ func applyProject(ctx context.Context, home store.Store, restore *projectlock.Re
 	}
 	for _, snapshot := range snapshots {
 		show(os.Stdout, func(output *manage.Lines) { manage.Describe(output, snapshot) })
+	}
+	if len(snapshots) > 0 {
+		printProjectRoles(restore.Roles)
 	}
 	if err := confirm(ctx, "Type yes to approve the exact content and apply the project lock: "); err != nil {
 		if len(snapshots) > 0 && errors.Is(err, errNotApproved) {

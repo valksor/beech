@@ -136,7 +136,7 @@ type resolution struct {
 
 // Resolve reads the files again on each call, so a change applies at once.
 func Resolve(caller Caller) View {
-	return resolve(caller, nil)
+	return resolveWithFiles(caller, nil)
 }
 
 // Files supplies a fixed set of config and source inputs for offline inspection.
@@ -153,10 +153,10 @@ func ResolveFiles(caller Caller, files Files) View {
 	names := make(map[string]store.ServerName, len(files.Names))
 	maps.Copy(names, files.Names)
 	files.Names = names
-	return resolve(caller, &files)
+	return resolveWithFiles(caller, &files)
 }
 
-func resolve(caller Caller, files *Files) View {
+func resolveWithFiles(caller Caller, files *Files) View {
 	var session Session
 	if caller.Session != nil {
 		session = caller.Session()
@@ -189,11 +189,11 @@ func resolve(caller Caller, files *Files) View {
 			problem(err)
 			return view
 		}
-		settings, err := config.Load(home.Dir())
+		setup := config.ReadSetup(home)
+		settings, err := setup.Effective(true)
 		problem(err)
-		sources, kept, err := home.Installed()
-		problem(err)
-		files = &Files{Home: home, Config: settings, Sources: sources, Names: kept}
+		problem(setup.SourceErr)
+		files = &Files{Home: home, Config: settings, Sources: setup.Sources, Names: setup.Names}
 	}
 	return projectView(view, caller, location, *files)
 }

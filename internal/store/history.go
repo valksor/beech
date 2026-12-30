@@ -74,7 +74,7 @@ func (s Store) History() (ActivityHistory, error) {
 	}
 	var stored activityFile
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 128<<10 || ReadJSON(file, &stored) != nil {
-		return ActivityHistory{}, errors.New("Beech could not read the local activity history")
+		return ActivityHistory{}, errors.New("cannot read the local activity history")
 	}
 	result.Events = append(result.Events, stored.Events...)
 	if len(result.Events) > historyLimit {
@@ -143,12 +143,16 @@ func removeHistoryFile(path string) error {
 
 // RecordActivity records an event if the operator enabled history. An activity failure never changes the operation.
 func (s Store) RecordActivity(kind ActivityKind, outcome ActivityOutcome, start time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	s.recordActivity(ctx, kind, outcome, start)
+}
+
+func (s Store) recordActivity(ctx context.Context, kind ActivityKind, outcome ActivityOutcome, start time.Time) {
 	if s.dir == "" || !validActivity(kind, outcome) || !s.recording() {
 		return
 	}
 	event := Activity{Time: time.Now().UTC(), Kind: kind, Outcome: outcome, DurationMS: max(0, time.Since(start).Milliseconds())}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
 	_ = s.changeHistory(ctx, func() error {
 		report, err := s.History()
 		if err != nil || !report.Recording {
@@ -162,4 +166,11 @@ func (s Store) RecordActivity(kind ActivityKind, outcome ActivityOutcome, start 
 // RecordActivityAt records an event in the Beech home already captured by a session or catalog view.
 func RecordActivityAt(home string, kind ActivityKind, outcome ActivityOutcome, start time.Time) {
 	(Store{dir: home}).RecordActivity(kind, outcome, start)
+}
+
+// TryRecordActivityAt skips a contended history lock on a synchronous request path.
+func TryRecordActivityAt(home string, kind ActivityKind, outcome ActivityOutcome, start time.Time) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	(Store{dir: home}).recordActivity(ctx, kind, outcome, start)
 }

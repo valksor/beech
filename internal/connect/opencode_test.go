@@ -136,6 +136,8 @@ func TestWithoutComments(t *testing.T) {
 	}
 }
 
+// OpenCode 2.5.1 debug config --standalone reports the profile, then the
+// root project file, then the nested JSON and JSONC files in that order.
 func TestOpenCodeProjectHookStatus(t *testing.T) {
 	for _, profileFile := range []string{"opencode.json", "opencode.jsonc"} {
 		t.Run(profileFile, func(t *testing.T) {
@@ -173,6 +175,8 @@ func TestOpenCodeProjectHookStatus(t *testing.T) {
 			verify(sibling, filepath.Join(sibling, "opencode.json"), Present)
 
 			testrepo.Write(t, nested, map[string]string{"opencode.jsonc": `{broken`})
+			verify(nested, filepath.Join(nested, "opencode.jsonc"), Unreadable)
+			testrepo.Write(t, nested, map[string]string{"opencode.jsonc": `{"plugins":{"invalid":true}}`})
 			verify(nested, filepath.Join(nested, "opencode.jsonc"), Unreadable)
 			verify(sibling, filepath.Join(sibling, "opencode.json"), Present)
 

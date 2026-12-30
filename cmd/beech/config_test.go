@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json/v2"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,15 +181,17 @@ func TestRolesAndTheDefault(t *testing.T) {
 }
 
 func TestShow(t *testing.T) {
-	beech := testrepo.Isolate(t)
+	testrepo.Isolate(t)
 	repo := testrepo.Example(t)
 	if output, err := inTerminal(t, "yes\n", "source", "add", repo); err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
 	dir := testrepo.Dir(t)
-	testrepo.Write(t, beech, map[string]string{"config.json": fmt.Sprintf(`{"version":1,
-		"rules":[{"name":"garden","directory":%q,"packages":["seeds@garden"],"off":["tools@garden/skill/compost"]}],
-		"roles":{"sowing":{"packages":["seeds@garden"],"items":["tools@garden/command/water"]}}}`, dir)})
+	yes(t, "rule", "set", "garden", "--dir", dir, "--package", "seeds@garden", "--off", "tools@garden/skill/compost")
+	if output, err := answering(t, []string{"yes\n", "no\n"}, "role", "set", "sowing",
+		"--package", "seeds@garden", "--item", "tools@garden/command/water"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
 
 	want := strings.ReplaceAll(`{
   "directory": "DIR",

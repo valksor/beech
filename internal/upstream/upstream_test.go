@@ -452,6 +452,33 @@ func TestCall(t *testing.T) {
 	_ = checked(t, err, Ended, "beech server check almanac")
 }
 
+func TestCallCompletesWhileHistoryLockIsHeld(t *testing.T) {
+	view := shed(t, declarations{"almanac": program(t, nil, "serve")}, nil)
+	session := connect(t, view, "almanac")
+	home, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := home.SetRecording(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := store.Flock(context.Background(), filepath.Join(home.Dir(), "activity", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := unlock(); err != nil {
+			t.Error(err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+	defer cancel()
+	result, err := invoke(ctx, session, "dig", nil)
+	if err != nil || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != "dug" {
+		t.Fatalf("history lock delayed an already connected tool: %+v %v", result, err)
+	}
+}
+
 func TestToolsAndFilter(t *testing.T) {
 	view := shed(t, declarations{
 		"all": program(t, map[string]any{"env": map[string]any{"GARDEN_KEY": "${GARDEN_KEY}"}}, "serve"),

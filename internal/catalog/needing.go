@@ -45,6 +45,9 @@ func rulesAt(rule config.Rule, rules []config.Rule) []config.Rule {
 	var location scope.Location
 	if !rule.Global {
 		location, _ = scope.Locate(rule.Directory)
+		// A nested Git checkout stops inheritance from the main worktree.
+		// Only exclusions that also apply there can prove a dependency unused.
+		location.MainDir = ""
 	}
 	var matching []config.Rule
 	for _, other := range rules {
@@ -56,18 +59,19 @@ func rulesAt(rule config.Rule, rules []config.Rule) []config.Rule {
 }
 
 func neededByRule(r resolution, rule config.Rule) []string {
-	on := map[string]bool{}
+	owned := r
+	owned.on = map[string]bool{}
 	for _, key := range rule.Packages {
 		if r.on[key] {
-			on[key] = true
+			owned.turnOn(key)
 		}
 	}
 	for _, text := range slices.Concat(rule.Items, rule.RequiredHooks()) {
 		if ref, err := config.ParseRef(text); err == nil && r.wantsItem(ref) {
-			on[ref.PackageRef()] = true
+			owned.turnOn(ref.PackageRef())
 		}
 	}
-	return slices.Sorted(maps.Keys(on))
+	return slices.Sorted(maps.Keys(owned.on))
 }
 
 func newResolution(packages map[string]installed) resolution {

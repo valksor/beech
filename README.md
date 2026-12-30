@@ -29,9 +29,11 @@ beech show ~/garden
 3. `connect` needs the client profile directory to exist. It prints the entries and the file or command for adding them; follow those instructions. Beech does not edit the client configuration. For Codex or OpenCode, create its profile directory first and use `beech connect codex` or `beech connect opencode`. Use `--profile <directory>` for a different profile.
 4. `show` says what an agent gets in that folder, and why it does not get the rest.
 
-The local almanac server uses Python and returns fixed data. Start the client in `~/garden`, ask it to load `tools:pruning`, and ask it to call `almanac__list_beds`. Both items require the garden rule.
+The local almanac server uses Python and returns fixed data. Start the client in `~/garden` and ask it to load `tools:pruning`. Ask it to load the `almanac` server to discover its tools, then call `almanac__list_beds`. The skill and server require the garden rule.
 
 The client starts `beech mcp` itself. `beech disconnect claude-code` forgets the profile and says which entry to remove.
+
+For another MCP client, `beech connect other` prints an MCP entry. That connection has no client hook bridge.
 
 ## Install
 
