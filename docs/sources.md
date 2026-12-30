@@ -1,5 +1,11 @@
 # Sources and servers
 
+`beech source validate <address>` stages a Git source, parses its packages, and
+runs the bundled scanner. It removes its temporary files and leaves installed
+sources unchanged. Use `--ref` to choose a revision and `--json` for structured
+output. Diagnostics show a code and a relative location. A location of `.`
+means the source as a whole. Warnings can accompany a successful validation.
+
 A source is a Git repository with packages. You approve its content before anything of it runs.
 
 ## Example

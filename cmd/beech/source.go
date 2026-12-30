@@ -23,6 +23,9 @@ func runSource(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("unknown command\n" + usage)
 	}
+	if args[0] == "validate" {
+		return runSourceValidate(ctx, os.Stdout, args[1:])
+	}
 	flags := flag.NewFlagSet("source "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var ref, name string

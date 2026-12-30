@@ -48,6 +48,8 @@ const usage = `usage:
                                               show a marketplace, ask, and add it, with --name the name of a
                                               source that has only skills, and with --package the packages of
                                               other repositories to read
+  beech source validate <address> [--ref <ref>] [--json]
+                                              stage and scan a source without adding it
   beech source choose <marketplace> [--add <name>]... [--remove <name>]...
                                               change which packages of other repositories are read, as an update
   beech source list [--json]                  the added marketplaces

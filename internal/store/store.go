@@ -393,6 +393,8 @@ func (s Store) fetchFolder() (string, error) {
 
 func (s Store) fetches() string { return filepath.Join(s.dir, "fetch") }
 
+var errSourceScan = errors.New("scan the staged source")
+
 func (s Store) fetchCandidate(
 	ctx context.Context, address, ref string, others *remotes, naming Naming,
 ) (_ *Candidate, err error) {
@@ -424,11 +426,11 @@ func (s Store) fetchCandidate(
 		return nil, err
 	}
 	if sourcecheck.Scan == nil {
-		return nil, errors.New("the source scanner is not configured")
+		return nil, fmt.Errorf("%w: the source scanner is not configured", errSourceScan)
 	}
 	candidate.Snapshot.ScanWarnings, err = sourcecheck.Scan(ctx, dest)
 	if err != nil {
-		return nil, fmt.Errorf("scan the staged source: %w", err)
+		return nil, fmt.Errorf("%w: %w", errSourceScan, err)
 	}
 	checked, err := digest(dest)
 	if err != nil {
