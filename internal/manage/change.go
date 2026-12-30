@@ -10,6 +10,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/valksor/beech/internal/catalog"
 	"github.com/valksor/beech/internal/store"
@@ -87,6 +88,8 @@ type Change struct {
 	// again is the same change on the state of now.
 	again func(context.Context) (*Change, error)
 	close func() error
+	// historyHome marks changes that approve a source revision.
+	historyHome string
 }
 
 // ID is over all that the preview shows, and over what it stands on.
@@ -106,11 +109,20 @@ func (c *Change) ID() string {
 var ErrChanged = errors.New("what you saw is not the state any more, so nothing changed: look at it again")
 
 // Apply makes the change after the yes. Each change checks again, under its lock, what it replaces.
-func (c *Change) Apply(ctx context.Context, answer Answer) (Report, error) {
+func (c *Change) Apply(ctx context.Context, answer Answer) (_ Report, err error) {
 	if c.Nothing {
 		return Report{}, errors.New("there is nothing to change")
 	}
+	started := time.Now()
+	defer func() {
+		store.RecordActivityAt(c.historyHome, store.SourceApproval, store.ActivityResult(err), started)
+	}()
 	return c.apply(ctx, answer)
+}
+
+// Decline records an explicit refusal of a source review.
+func (c *Change) Decline(started time.Time) {
+	store.RecordActivityAt(c.historyHome, store.SourceApproval, store.ActivityDeclined, started)
 }
 
 // Confirm is Apply for a preview that was shown a while ago: it makes the preview again, and applies only if a person

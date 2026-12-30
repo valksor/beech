@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/valksor/beech/internal/catalog"
+	"github.com/valksor/beech/internal/store"
 )
 
 // AskText is all that the agent gets of an "ask" that is a deny.
@@ -30,7 +32,13 @@ type verdict struct {
 }
 
 // decide runs the hooks and combines their answers.
-func (r *runner) decide() (verdict, error) {
+func (r *runner) decide() (answer verdict, err error) {
+	started := time.Now()
+	defer func() {
+		if len(answer.ran) != 0 || err != nil {
+			store.RecordActivityAt(r.project.Home, store.HookActivity, hookOutcome(answer, err), started)
+		}
+	}()
 	jobs, later := apart(r.jobs(r.event))
 	// Before the other hooks, so that the queue has the order of the events.
 	unqueued := r.enqueue(later)
@@ -64,6 +72,19 @@ func (r *runner) decide() (verdict, error) {
 	r.combine(&result, jobs, missing)
 	result.ran = r.ranHooks(result, jobs, waiting, missing)
 	return result, nil
+}
+
+func hookOutcome(answer verdict, err error) store.ActivityOutcome {
+	switch {
+	case answer.decision == deny || answer.stop:
+		return store.ActivityDenied
+	case answer.decision == ask:
+		return store.ActivityAsk
+	case slices.ContainsFunc(answer.ran, func(one Ran) bool { return one.Result == failed }):
+		return store.ActivityFailed
+	default:
+		return store.ActivityResult(err)
+	}
 }
 
 // changing are the first job of each hook that changed the input.

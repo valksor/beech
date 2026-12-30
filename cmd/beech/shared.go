@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -42,7 +44,11 @@ func settle(ctx context.Context, change *manage.Change) error {
 	if change.Nothing {
 		return nil
 	}
+	started := time.Now()
 	if err := confirm(ctx, change.Question); err != nil {
+		if errors.Is(err, errNotApproved) {
+			change.Decline(started)
+		}
 		return err
 	}
 	return tell(change.Apply(ctx, manage.Answer{}))

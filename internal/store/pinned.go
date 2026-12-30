@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Pinned is a source as an export names it.
@@ -120,6 +121,10 @@ type Import struct {
 
 // Import applies all of the change or nothing of it.
 func (s Store) Import(ctx context.Context, change Import) (err error) {
+	if len(change.Candidates) != 0 {
+		started := time.Now()
+		defer func() { s.RecordActivity(SourceActivation, ActivityResult(err), started) }()
+	}
 	unlock, err := s.Lock(ctx)
 	if err != nil {
 		return err

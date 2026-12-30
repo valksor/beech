@@ -66,8 +66,9 @@ func (m Manager) added(ctx context.Context, candidate *store.Candidate, unchosen
 		return nil, err
 	}
 	return &Change{
-		Preview: Preview{Access: access, Lines: lines, Question: question},
-		basis:   []string{candidate.Snapshot.ID, candidate.Snapshot.Digest},
+		Preview:     Preview{Access: access, Lines: lines, Question: question},
+		historyHome: m.Home.Dir(),
+		basis:       []string{candidate.Snapshot.ID, candidate.Snapshot.Digest},
 		apply: func(ctx context.Context, _ Answer) (Report, error) {
 			var done Report
 			if err := m.Home.Activate(ctx, candidate); err != nil {
@@ -122,8 +123,9 @@ func (m Manager) switched(ctx context.Context, name string, candidate *store.Can
 		return nil, err
 	}
 	return &Change{
-		Preview: preview,
-		basis:   basis,
+		Preview:     preview,
+		historyHome: m.Home.Dir(),
+		basis:       basis,
 		apply: func(ctx context.Context, _ Answer) (Report, error) {
 			var done Report
 			if err := m.Home.Activate(ctx, candidate); err != nil {
@@ -207,7 +209,8 @@ func (m Manager) RollbackSource(ctx context.Context, name string) (*Change, erro
 			Preview: Preview{
 				Access: access, Diff: diff, Lines: lines, Question: "Type yes to go back to the previous snapshot: ",
 			},
-			basis: []string{sourceBasis(source)},
+			historyHome: m.Home.Dir(),
+			basis:       []string{sourceBasis(source)},
 			apply: func(ctx context.Context, _ Answer) (Report, error) {
 				var done Report
 				if err := m.Home.Rollback(ctx, name, source); err != nil {

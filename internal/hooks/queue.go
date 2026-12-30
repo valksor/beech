@@ -223,8 +223,13 @@ func (q queued) run(ctx context.Context, home string) {
 	watch.Go(func() { q.watch(ending, end, home, before) })
 	limited, cancel := context.WithTimeout(ending, timeout(q.Event, h.Timeout))
 	defer cancel()
-	// reason: nobody waits for an async hook, so its failure has no reader
-	_, _ = launch.RunHook(limited, ending, command, directory, string(q.Input))
+	started := time.Now()
+	out, err := launch.RunHook(limited, ending, command, directory, string(q.Input))
+	outcome := store.ActivityResult(err)
+	if out != nil && out.ExitCode != 0 {
+		outcome = store.ActivityFailed
+	}
+	store.RecordActivityAt(home, store.HookActivity, outcome, started)
 }
 
 // watch ends the running hook when a change of the configuration turns it off.

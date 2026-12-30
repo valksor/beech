@@ -112,7 +112,9 @@ func Connect(ctx context.Context, view catalog.View, server catalog.Server) (*Se
 	return dial(ctx, view, server, link{})
 }
 
-func dial(ctx context.Context, view catalog.View, server catalog.Server, with link) (*Session, error) {
+func dial(ctx context.Context, view catalog.View, server catalog.Server, with link) (_ *Session, err error) {
+	started := time.Now()
+	defer func() { store.RecordActivityAt(view.Home, store.UpstreamConnect, store.ActivityResult(err), started) }()
 	s := &Session{server: server, link: with, opened: make(chan struct{})}
 	s.life, s.end = context.WithCancel(context.Background())
 	ready := false

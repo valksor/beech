@@ -11,3 +11,14 @@ The report marks checks that need execution as unverified.
 `beech doctor --probe` checks configured runtimes, the sandbox, and the bundled
 scanner. It also contacts servers offered to the selected directory and role.
 A successful server probe refreshes that server's saved tool list.
+
+## Local history
+
+Use `beech history on` to record source reviews, hook outcomes, upstream
+activity, and call durations. The private file keeps up to 200 events and
+contains no arguments, results, credential values, or raw errors.
+
+`beech history` shows the events. Add `--json` for structured output.
+`beech history off` stops recording and keeps the existing events.
+`beech history clear` removes the retained events. Events recorded after a
+clear can appear in the next list.

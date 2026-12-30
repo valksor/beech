@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/valksor/beech/internal/store"
 )
 
 // A test shortens this. It is how long a server has to end a question of a call that is cancelled or expired.
@@ -123,8 +125,14 @@ func (s *Session) Start(request Request, report func(*mcp.ProgressNotificationPa
 		defer close(c.done)
 		defer c.finish()
 		seen := &probe{}
+		started := time.Now()
 		result, err := s.client.CallTool(context.WithValue(limited, probeKey{}, seen), params)
 		c.result, c.err = s.outcome(ctx, limited, c, seen, result, err)
+		outcome := store.ActivityResult(c.err)
+		if c.result != nil && c.result.IsError {
+			outcome = store.ActivityFailed
+		}
+		store.RecordActivityAt(s.home, store.UpstreamCall, outcome, started)
 	})
 	return c
 }

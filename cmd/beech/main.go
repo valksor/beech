@@ -33,6 +33,7 @@ const usage = `usage:
                                               hosts agents, see docs/hosts.md
   beech doctor [<directory>] [--role <name>] [--json] [--probe]
                                               inspect local configuration and saved status, with optional active probes
+  beech history [list|on|off|clear] [--json]   manage the optional local activity history
   beech ui                                    the page of Beech in your browser, for 30 minutes after its last use
   beech connect <claude-code|codex|opencode> [--profile <path>] [--role <name>] [--run-tool]
                 [--tools <search|direct>] [--mcp-from-host] [--ask]
@@ -217,6 +218,8 @@ func run(ctx context.Context, args []string) error {
 			return runShow(args[1:])
 		case "doctor":
 			return runDoctor(ctx, args[1:])
+		case "history":
+			return runHistory(ctx, args[1:])
 		case "migrate":
 			return runMigrate(args[1:])
 		case "export":

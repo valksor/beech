@@ -458,6 +458,8 @@ func (s Store) unchanged(name string, seen Source) (state, error) {
 
 // Activate puts an approved candidate into the store and makes it the active snapshot.
 func (s Store) Activate(ctx context.Context, candidate *Candidate) (err error) {
+	started := time.Now()
+	defer func() { s.RecordActivity(SourceActivation, ActivityResult(err), started) }()
 	unlock, err := s.Lock(ctx)
 	if err != nil {
 		return err
@@ -633,7 +635,9 @@ func publishSnapshot(built, approved Snapshot, dir string, current Source) (snap
 }
 
 // Rollback makes the previous snapshot active and the active one previous. seen is the source that a person saw.
-func (s Store) Rollback(ctx context.Context, name string, seen Source) error {
+func (s Store) Rollback(ctx context.Context, name string, seen Source) (err error) {
+	started := time.Now()
+	defer func() { s.RecordActivity(SourceActivation, ActivityResult(err), started) }()
 	return s.change(ctx, name, seen, func(source *Source) error {
 		if source.Previous == "" {
 			return errNoPrevious(name)
