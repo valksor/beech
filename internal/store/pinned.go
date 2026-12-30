@@ -115,6 +115,8 @@ type Import struct {
 	Follow     map[string]bool
 	// Servers are servers that a person adds, whose names are reserved.
 	Servers []string
+	// Before rechecks caller-owned state under the store lock, before publishing any source.
+	Before func() error
 	// Then is the last step, under the same lock. When it fails, state.json is as before.
 	Then func() error
 }
@@ -138,6 +140,11 @@ func (s Store) Import(ctx context.Context, change Import) (err error) {
 	same := Source.sameState
 	if !maps.EqualFunc(current.Marketplaces, change.Seen, same) {
 		return errors.New("the sources changed while you answered: nothing changed. Run the command again")
+	}
+	if change.Before != nil {
+		if err := change.Before(); err != nil {
+			return err
+		}
 	}
 	if len(change.Candidates)+len(change.Follow)+len(change.Servers) == 0 {
 		return change.Then()

@@ -514,6 +514,12 @@ func (r *Restore) Apply(ctx context.Context) error {
 	}
 	r.ready = false
 	return r.state.Home.Import(ctx, store.Import{Seen: r.state.Sources, Candidates: r.staged, Follow: r.follow,
+		Before: func() error {
+			if len(r.Changes) != 0 && linkedProjects(r.root) {
+				return errors.New("a linked worktree can inherit changes to the selected project")
+			}
+			return config.Replace(r.state.Home, r.state.Before, nil)
+		},
 		Then: func() error {
 			installed, err := Read(r.state.Home)
 			if err != nil {
