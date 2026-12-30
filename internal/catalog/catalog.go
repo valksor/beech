@@ -199,8 +199,7 @@ func Resolve(caller Caller) View {
 	var matching []config.Rule
 	if location.Dir != "" {
 		for _, rule := range settings.Rules {
-			if rule.Global || Contains(rule.Directory, location.Dir) ||
-				(location.MainDir != "" && Contains(rule.Directory, location.MainDir)) {
+			if matchesRule(rule, location) {
 				matching = append(matching, rule)
 				view.Rules = append(view.Rules, rule.Name)
 			}
@@ -295,6 +294,11 @@ func (r *resolution) byRules(key, ref string) string {
 	return ""
 }
 
+func matchesRule(rule config.Rule, location scope.Location) bool {
+	return rule.Global || location.Dir != "" && Contains(rule.Directory, location.Dir) ||
+		location.MainDir != "" && Contains(rule.Directory, location.MainDir)
+}
+
 // Contains compares each parent as a folder and not as text, so links and letter case cannot mislead.
 func Contains(dir, path string) bool {
 	for {
@@ -379,14 +383,29 @@ func (r *resolution) require(rules []config.Rule) []config.Ref {
 
 func (r *resolution) turnOnDependencies(ref config.Ref) {
 	key := ref.PackageRef()
-	text := key + "/" + ref.Kind + "/" + ref.Name
-	// Required wins over "off" of another rule.
-	wanted := r.required[text] != "" || r.off[key] == "" && r.off[text] == ""
-	if r.has(ref) && wanted && r.broken(key) == "" {
+	if r.wantsItem(ref) && r.broken(key) == "" {
 		for _, dependency := range r.packages[key].pkg.Dependencies {
 			r.turnOn(dependencyKey(dependency))
 		}
 	}
+}
+
+// wantsItem applies the same hook reference matching used to decide whether a handler runs.
+func (r *resolution) wantsItem(ref config.Ref) bool {
+	key := ref.PackageRef()
+	if ref.Kind == config.KindHook {
+		for _, handler := range pkgformat.Handlers(r.packages[key].pkg) {
+			if handler.Fits(ref.Name) {
+				named, reason := r.hook(key, handler)
+				if named && reason == "" {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	text := key + "/" + ref.Kind + "/" + ref.Name
+	return r.off[key] == "" && r.off[text] == "" && r.has(ref)
 }
 
 func (r *resolution) name(key string) {

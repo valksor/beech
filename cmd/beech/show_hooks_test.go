@@ -82,6 +82,61 @@ func showJSON(t *testing.T, dir string) shown {
 	return result
 }
 
+func TestHookReferencesAgreeWithDependencyRemoval(t *testing.T) {
+	beech := testrepo.Isolate(t)
+	dir := testrepo.Dir(t)
+	repo := testrepo.New(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"m","plugins":[{"name":"top","source":"./top"},{"name":"base","source":"./base"}]}`,
+		"top/.claude-plugin/plugin.json":  `{"name":"top","dependencies":["base"]}`,
+		"top/hooks/hooks.json":            `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/gate.sh\""}]}],"PostToolUse":[{"hooks":[{"type":"command","command":"sh \"${CLAUDE_PLUGIN_ROOT}/gate.sh\""}]}]}}`,
+		"top/gate.sh":                     "exit 0\n",
+		"base/skills/s/SKILL.md":          "Base skill.\n",
+	})
+	install(t, repo)
+	testrepo.Write(t, beech, map[string]string{
+		"config.json": `{"version":1,"roles":{"base":{"packages":["base@m"]}}}`,
+	})
+	const (
+		file = "top@m/hook/gate.sh"
+		pre  = "top@m/hook/PreToolUse:gate.sh"
+		post = "top@m/hook/PostToolUse:gate.sh"
+	)
+	for _, step := range []struct {
+		name string
+		args []string
+		off  []string
+		on   int
+	}{
+		{"event selected by name", []string{"--item", pre}, []string{"--off", file}, 0},
+		{"file selected with both events off", []string{"--item", file}, []string{"--off", pre, "--off", post}, 0},
+		{"one event still runs", []string{"--item", file}, []string{"--off", pre}, 1},
+		{"a required event still runs", []string{"--required", pre}, []string{"--off", file}, 1},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			yes(t, append([]string{"rule", "set", "hooks", "--dir", dir}, step.args...)...)
+			yes(t, append([]string{"rule", "set", "exclusions", "--dir", dir}, step.off...)...)
+			view := showJSON(t, dir)
+			on := 0
+			for _, hook := range view.Hooks {
+				if hook.Package == "top@m" && hook.State == "on" {
+					on++
+				}
+			}
+			base := slices.ContainsFunc(view.Offered, func(i shownItem) bool { return i.Package == "base@m" })
+			if on != step.on || base != (step.on > 0) {
+				t.Fatalf("active hooks or dependency differ from the rule: %d, base %t", on, base)
+			}
+			out, err := inTerminal(t, "no\n", "package", "remove", "base@m")
+			if err == nil || strings.Contains(out, "which needs it") != (step.on > 0) {
+				t.Fatalf("unexpected package removal response: %v\n%s", err, out)
+			}
+			if step.on == 0 {
+				contains(t, out, "not approved")
+			}
+		})
+	}
+}
+
 func TestShowHooks(t *testing.T) {
 	_, dir, claude, codex := shownMarket(t)
 	result := showJSON(t, dir)

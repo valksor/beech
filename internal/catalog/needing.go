@@ -8,6 +8,7 @@ import (
 
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/pkgformat"
+	"github.com/valksor/beech/internal/scope"
 	"github.com/valksor/beech/internal/store"
 )
 
@@ -23,34 +24,50 @@ func Needing(home store.Store, settings config.Config, target string) ([]string,
 	if len(failed) > 0 {
 		return nil, errors.Join(failed...)
 	}
-	// What a global rule turns off is off in each directory.
-	var everywhere []string
-	for _, rule := range rules {
-		if rule.Global {
-			everywhere = append(everywhere, rule.Off...)
-		}
-	}
 	var result []string
 	for _, rule := range rules {
-		rule.Off = slices.Concat(rule.Off, everywhere)
 		r := newResolution(packages)
 		r.programs = settings.Programs
-		r.apply([]config.Rule{rule})
-		on := maps.Clone(r.on)
-		for _, text := range slices.Concat(slices.Collect(maps.Keys(r.items)), rule.RequiredHooks()) {
-			if ref, err := config.ParseRef(text); err == nil && (r.off[text] == "" || r.required[text] != "") && r.has(ref) {
-				on[ref.PackageRef()] = true
-			}
-		}
-		for _, key := range slices.Sorted(maps.Keys(on)) {
+		r.apply(rulesAt(rule, rules))
+		for _, key := range neededByRule(r, rule) {
 			entry := packages[key]
-			if key != target && entry.pkg.Unavailable == "" && r.off[key] == "" && r.broken(key) == "" &&
+			if key != target && entry.pkg.Unavailable == "" && r.broken(key) == "" &&
 				r.dependsOn(key, target) {
 				result = append(result, fmt.Sprintf("the rule %q turns on %s, which needs it", rule.Name, key))
 			}
 		}
 	}
 	return result, nil
+}
+
+// rulesAt includes exclusions from rules that apply everywhere this rule applies.
+func rulesAt(rule config.Rule, rules []config.Rule) []config.Rule {
+	var location scope.Location
+	if !rule.Global {
+		location, _ = scope.Locate(rule.Directory)
+	}
+	var matching []config.Rule
+	for _, other := range rules {
+		if other.Name == rule.Name || matchesRule(other, location) {
+			matching = append(matching, other)
+		}
+	}
+	return matching
+}
+
+func neededByRule(r resolution, rule config.Rule) []string {
+	on := map[string]bool{}
+	for _, key := range rule.Packages {
+		if r.on[key] {
+			on[key] = true
+		}
+	}
+	for _, text := range slices.Concat(rule.Items, rule.RequiredHooks()) {
+		if ref, err := config.ParseRef(text); err == nil && r.wantsItem(ref) {
+			on[ref.PackageRef()] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(on))
 }
 
 func newResolution(packages map[string]installed) resolution {
