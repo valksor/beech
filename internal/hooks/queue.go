@@ -17,12 +17,16 @@ import (
 	"github.com/valksor/beech/internal/config"
 	"github.com/valksor/beech/internal/launch"
 	"github.com/valksor/beech/internal/scope"
+	"github.com/valksor/beech/internal/selfupdate"
 	"github.com/valksor/beech/internal/session"
 	"github.com/valksor/beech/internal/store"
 )
 
 // WorkerCommand is the argument of Beech that runs the hooks of one queue.
 const WorkerCommand = "hook-worker"
+
+// WorkerBundleLock tells the worker that it also inherited a bundle lock.
+const WorkerBundleLock = "--bundle-lock"
 
 const (
 	// queueLimit is how many hooks of one package and session can wait.
@@ -118,7 +122,7 @@ func (r *runner) add(j job) error {
 	queue := home.Queue(owner + "\x00" + r.event.session)
 	worker, full, err := queue.Add(r.ending, data, queueLimit)
 	if worker != nil {
-		err = errors.Join(err, startWorker(queue.Folder(), worker))
+		err = errors.Join(err, startWorker(queue.Folder(), worker, selfupdate.HeldLock(r.ending)))
 	}
 	if err != nil {
 		return fmt.Errorf("it cannot be queued: %w", err)
@@ -130,7 +134,7 @@ func (r *runner) add(j job) error {
 }
 
 // startWorker starts the worker of a queue apart from this process, its terminal and its pipes, and gives it the lock.
-func startWorker(folder string, lock *os.File) (err error) {
+func startWorker(folder string, lock, bundle *os.File) (err error) {
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	program, err := os.Executable()
 	if err != nil {
@@ -139,6 +143,10 @@ func startWorker(folder string, lock *os.File) (err error) {
 	worker := exec.Command(program, WorkerCommand, folder)
 	worker.Dir = string(filepath.Separator)
 	worker.ExtraFiles = []*os.File{lock}
+	if bundle != nil {
+		worker.Args = append(worker.Args, WorkerBundleLock)
+		worker.ExtraFiles = append(worker.ExtraFiles, bundle)
+	}
 	worker.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := worker.Start(); err != nil {
 		return fmt.Errorf("start the worker: %w", err)
@@ -149,7 +157,14 @@ func startWorker(folder string, lock *os.File) (err error) {
 }
 
 // Work runs the hooks of one queue, one after the other, until it is empty or ctx ends.
-func Work(ctx context.Context, folder string) error {
+func Work(ctx context.Context, folder string, bundleLock bool) (err error) {
+	if bundleLock {
+		bundle, err := selfupdate.InheritLock(workerDescriptor + 1)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, bundle.Close()) }()
+	}
 	home, err := store.Open()
 	if err != nil {
 		return err

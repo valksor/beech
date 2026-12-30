@@ -118,8 +118,9 @@ func newWorld(t *testing.T, plugins map[string]plugin) *world {
 func TestMain(m *testing.M) {
 	// The sandbox of Linux starts the test binary as its relay.
 	sandbox.RunRelay()
-	if len(os.Args) == 3 && os.Args[1] == WorkerCommand {
-		if err := Work(context.Background(), os.Args[2]); err != nil {
+	if len(os.Args) >= 3 && os.Args[1] == WorkerCommand {
+		bundleLock := len(os.Args) == 4 && os.Args[3] == WorkerBundleLock
+		if err := Work(context.Background(), os.Args[2], bundleLock); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)

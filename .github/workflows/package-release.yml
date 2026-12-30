@@ -85,7 +85,8 @@ jobs:
           bundle = work / 'bundle'
           bundle.mkdir()
           archive = temp / 'beech-sign-input' / f'beech-v{version}-darwin-arm64.tar.gz'
-          expected_files = {'beech', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'libexec/ripwire/ripwire', 'libexec/ripwire/LICENSE'}
+          inventory = 'libexec/ripwire/NOTICE-INVENTORY'
+          expected_files = {'beech', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'libexec/ripwire/ripwire', 'libexec/ripwire/LICENSE', inventory}
           notices = 'libexec/ripwire/notices/'
           source_notices = pathlib.Path(os.environ['GITHUB_WORKSPACE'], 'scripts/ripwire-notices')
           if not source_notices.is_dir() or source_notices.is_symlink():
@@ -127,6 +128,9 @@ jobs:
                   with tar.extractfile(member) as source, target.open('xb') as dest:
                       shutil.copyfileobj(source, dest)
                   target.chmod(0o755 if name in ('beech', 'libexec/ripwire/ripwire') else 0o644)
+          notice_names = sorted(name.removeprefix(notices) for name in expected_files if name.startswith(notices))
+          if (bundle / inventory).read_bytes() != ('\n'.join(notice_names) + '\n').encode():
+              raise ValueError('Ripwire notice inventory does not match the archived files')
           name = f'ripwire-{rv}-macos-arm64'
           url = f'https://github.com/redhat-et/ripwire/releases/download/v{rv}/{name}.tar.gz'
           upstream = work / 'upstream.tar.gz'
