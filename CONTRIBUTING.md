@@ -26,6 +26,11 @@ Each change adds an entry in the same push. [changelog/README.md](changelog/READ
 
 ## Releases
 
+The hosted pull request workflow is ready for local validation. Before
+publishing it, verify that the repository cannot schedule PR-authored workflows
+on shared or signing runners. Restrict those runner groups to trusted workflows
+and refs, or remove the repository's access to unrestricted runners.
+
 Each push to `master` becomes a pre-release when the macOS and Linux tests pass. It becomes a stable release after Apple notarizes the macOS programs. The first line of the last commit message selects the version:
 
 | First line | Step |

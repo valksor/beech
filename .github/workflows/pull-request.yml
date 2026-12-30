@@ -1,0 +1,87 @@
+# Before publishing this workflow, verify that PR-authored workflows cannot select
+# any of the shared or signing runners that the repository can access.
+name: Pull request checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      BEECH_HOME: /dev/null/none
+      GOFLAGS: -p=2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+
+      - name: Prepare the hosted sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap shellcheck
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          mkdir "$RUNNER_TEMP/beech-home"
+          echo "HOME=$RUNNER_TEMP/beech-home" >> "$GITHUB_ENV"
+
+      - name: Lint and check generated files
+        env:
+          CHANGELOG_SINCE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          .github/scripts/lint.sh
+          go test -count=1 ./internal/tools/notices
+
+      - name: Check confined execution
+        run: |
+          .github/scripts/sandbox-tests.sh
+          go test -race -v -count=1 -timeout 30m ./cmd/beech -run '^TestConfinedRunWaitStatus$' | tee "$RUNNER_TEMP/signal-test"
+          grep -q '^--- PASS: TestConfinedRunWaitStatus ' "$RUNNER_TEMP/signal-test"
+
+      - name: Replay client fixtures
+        run: |
+          test "$(node --version)" = v24.21.0
+          go test -v -count=1 -timeout 30m ./internal/hooks ./internal/server ./internal/connect \
+            -run '^(TestRecordedEvents|TestRecordedStartup|TestBridgeOfOpenCode)$' | tee "$RUNNER_TEMP/client-tests"
+          for test in TestRecordedEvents TestRecordedStartup TestBridgeOfOpenCode; do
+            grep -q "^--- PASS: $test " "$RUNNER_TEMP/client-tests"
+          done
+
+      - name: Test
+        run: |
+          go test -race -count=1 -timeout 30m ./...
+          go test -count=1 -timeout 30m ./internal/codemode
+
+      - name: Build and verify the unsigned garden setup
+        run: |
+          build="$RUNNER_TEMP/beech-source"
+          mkdir "$build"
+          go build -o "$build/beech" ./cmd/beech
+          scripts/stage-ripwire.sh "$(go env GOOS)/$(go env GOARCH)" "$build"
+          python3 .github/scripts/smoke-garden.py "$build/beech"
+          scripts/build.sh 0.0.0-pr
+          (cd dist && sha256sum --check SHA256SUMS)
+          python3 .github/scripts/smoke-garden.py dist/beech-v0.0.0-pr-linux-amd64.tar.gz
