@@ -31,6 +31,8 @@ const usage = `usage:
                                               with --tools direct each tool of an MCP server as its own tool
   beech host                                  JSON lines on standard input and output, for a program that
                                               hosts agents, see docs/hosts.md
+  beech doctor [<directory>] [--role <name>] [--json] [--probe]
+                                              inspect local configuration and saved status, with optional active probes
   beech ui                                    the page of Beech in your browser, for 30 minutes after its last use
   beech connect <claude-code|codex|opencode> [--profile <path>] [--role <name>] [--run-tool]
                 [--tools <search|direct>] [--mcp-from-host] [--ask]
@@ -209,6 +211,8 @@ func run(ctx context.Context, args []string) error {
 			return runRole(ctx, args[1:])
 		case "show":
 			return runShow(args[1:])
+		case "doctor":
+			return runDoctor(ctx, args[1:])
 		case "export":
 			return runExport(ctx, args[1:])
 		case "import":

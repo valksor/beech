@@ -20,7 +20,7 @@ func Needing(home store.Store, settings config.Config, target string) ([]string,
 		return nil, err
 	}
 	var failed []error
-	packages, _, _, _ := installedPackages(home, sources, func(err error) { failed = append(failed, err) })
+	packages, _, _, _ := installedPackages(home.Snapshot, sources, func(err error) { failed = append(failed, err) })
 	if len(failed) > 0 {
 		return nil, errors.Join(failed...)
 	}
@@ -80,14 +80,14 @@ func newResolution(packages map[string]installed) resolution {
 // installedPackages keeps the order too, because the server names depend on it. marketOnly are the components that
 // belong to no package, by marketplace.
 func installedPackages(
-	home store.Store, sources map[string]store.Source, problem func(error),
+	read func(string, store.Source) (store.Snapshot, error), sources map[string]store.Source, problem func(error),
 ) (
 	packages map[string]installed, order []string, marketOnly map[string][]pkgformat.Component, waits map[string][]string,
 ) {
 	packages, marketOnly = map[string]installed{}, map[string][]pkgformat.Component{}
 	waits = map[string][]string{}
 	for _, market := range slices.Sorted(maps.Keys(sources)) {
-		snapshot, err := home.Snapshot(market, sources[market])
+		snapshot, err := read(market, sources[market])
 		if err != nil {
 			problem(err)
 			continue

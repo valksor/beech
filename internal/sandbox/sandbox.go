@@ -72,6 +72,18 @@ type Started struct {
 	system            string
 }
 
+// Executable checks the sandbox program on disk without running it.
+func Executable() (string, error) {
+	switch system {
+	case "linux":
+		return bwrapExecutable()
+	case "darwin":
+		return Program, seatbeltAvailable()
+	default:
+		return "", errors.New("Beech confines programs only on macOS and Linux")
+	}
+}
+
 // Available says why this computer cannot confine a program.
 func Available() error {
 	switch system {

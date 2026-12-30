@@ -136,6 +136,24 @@ type resolution struct {
 
 // Resolve reads the files again on each call, so a change applies at once.
 func Resolve(caller Caller) View {
+	return resolve(caller, nil)
+}
+
+// Files supplies a fixed set of config and source inputs for offline inspection.
+type Files struct {
+	Home     store.Store
+	Config   config.Config
+	Sources  map[string]store.Source
+	Names    map[string]store.ServerName
+	Snapshot func(string, store.Source) (store.Snapshot, error)
+}
+
+// ResolveFiles applies the normal catalog rules without loading or caching config.json.
+func ResolveFiles(caller Caller, files Files) View {
+	return resolve(caller, &files)
+}
+
+func resolve(caller Caller, files *Files) View {
 	var session Session
 	if caller.Session != nil {
 		session = caller.Session()
@@ -162,21 +180,37 @@ func Resolve(caller Caller) View {
 			view.Directory, view.MainDirectory = location.Dir, location.MainDir
 		}
 	}
-	blocked := caller.RoleErr != nil || location.Dir == "" || session.Err != nil
-
-	home, err := store.Open()
-	if err != nil {
+	if files == nil {
+		home, err := store.Open()
+		if err != nil {
+			problem(err)
+			return view
+		}
+		settings, err := config.Load(home.Dir())
 		problem(err)
-		return view
+		sources, kept, err := home.Installed()
+		problem(err)
+		files = &Files{Home: home, Config: settings, Sources: sources, Names: kept}
 	}
-	view.Home = home.Dir()
-	settings, err := config.Load(home.Dir())
-	problem(err)
-	view.RuntimeProblems = settings.RuntimeProblems(home.Dir())
-	sources, kept, err := home.Installed()
-	problem(err)
+	return projectView(view, caller, location, *files)
+}
 
-	packages, order, marketOnly, waits := installedPackages(home, sources, problem)
+func projectView(view View, caller Caller, location scope.Location, files Files) View {
+	problem := func(err error) {
+		if err != nil {
+			view.Problems = append(view.Problems, err.Error())
+		}
+	}
+	session := view.Session
+	blocked := caller.RoleErr != nil || location.Dir == "" || session.Err != nil
+	home, settings, sources, kept := files.Home, files.Config, files.Sources, files.Names
+	view.Home = home.Dir()
+	view.RuntimeProblems = settings.RuntimeProblems(home.Dir())
+	snapshot := files.Snapshot
+	if snapshot == nil {
+		snapshot = home.Snapshot
+	}
+	packages, order, marketOnly, waits := installedPackages(snapshot, sources, problem)
 	view.marketOnly = marketOnly
 	readOptions(packages, settings, home, problem)
 	r := newResolution(packages)

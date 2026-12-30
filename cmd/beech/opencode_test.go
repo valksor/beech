@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -82,4 +83,16 @@ func TestShowOpenCodeProjectOverride(t *testing.T) {
 	}
 	check(project, filepath.Join(profileDir, "opencode.json"), connect.Present)
 	check(nested, filepath.Join(nested, "opencode.jsonc"), connect.Different)
+	output, err := plain(t, "", "doctor", nested, "--json")
+	var report doctorReport
+	if err != nil || json.Unmarshal([]byte(output), &report) != nil {
+		t.Fatalf("doctor: %v, %s", err, output)
+	}
+	for _, check := range report.Checks {
+		if check.ID == "client.hooks" && check.Status == connect.Different &&
+			check.File == filepath.Join(nested, "opencode.jsonc") {
+			return
+		}
+	}
+	t.Error("doctor did not report the project hook override")
 }

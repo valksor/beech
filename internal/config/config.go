@@ -379,15 +379,29 @@ func Read(dir string) (Config, []byte, error) {
 // Load returns the configuration that applies. With an error, it is the last valid copy, or an empty one.
 func Load(dir string) (Config, error) {
 	read, data, err := Read(dir)
+	if err != nil {
+		return lastValid(dir, err)
+	}
+	valid := filepath.Join(dir, validFile)
+	if kept, _ := os.ReadFile(valid); data != nil && !bytes.Equal(data, kept) {
+		// reason: a read-only sandbox cannot keep the copy, and the configuration applies without it
+		_ = store.WriteFile(valid, data)
+	}
+	return read, nil
+}
+
+// ReadEffective uses the same fallback as Load without refreshing the last valid copy.
+func ReadEffective(dir string) (Config, error) {
+	read, _, err := Read(dir)
+	if err != nil {
+		return lastValid(dir, err)
+	}
+	return read, nil
+}
+
+func lastValid(dir string, err error) (Config, error) {
 	valid := filepath.Join(dir, validFile)
 	kept, keptErr := os.ReadFile(valid)
-	if err == nil {
-		if data != nil && !bytes.Equal(data, kept) {
-			// reason: a read-only sandbox cannot keep the copy, and the configuration applies without it
-			_ = store.WriteFile(valid, data)
-		}
-		return read, nil
-	}
 	if keptErr == nil {
 		if copied, copyErr := parse(valid, kept); copyErr == nil {
 			return copied, fmt.Errorf("%w: Beech uses the last valid copy", err)

@@ -47,6 +47,14 @@ var (
 
 // findBwrap returns the bwrap that can make a sandbox, or says why there is none.
 func findBwrap() (string, error) {
+	path, err := bwrapExecutable()
+	if err != nil {
+		return "", err
+	}
+	return path, tryBwrap(path)
+}
+
+func bwrapExecutable() (string, error) {
 	for _, folder := range bwrapFolders {
 		info, err := os.Stat(folder)
 		if err != nil {
@@ -59,7 +67,7 @@ func findBwrap() (string, error) {
 		if found, err := os.Stat(path); err != nil || !found.Mode().IsRegular() || found.Mode()&0o111 == 0 {
 			continue
 		}
-		return path, tryBwrap(path)
+		return path, nil
 	}
 	return "", errors.New("the sandbox of the system is missing: install bwrap, which many systems name bubblewrap")
 }

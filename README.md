@@ -68,6 +68,7 @@ Each push to `master` becomes a release. [CONTRIBUTING.md](CONTRIBUTING.md) has 
 - [Language servers](docs/language-servers.md)
 - [The sandbox](docs/sandbox.md)
 - [Clients](docs/clients.md)
+- [Diagnostics](docs/doctor.md)
 - [Connect a host](docs/hosts.md)
 - [A second computer](docs/second-computer.md)
 - [Code mode](docs/code-mode.md)

@@ -29,21 +29,43 @@ var digests = map[string]string{
 	"darwin/arm64": "f2bb57e3db774963ae19f93d2010de628bd5c7b85fa357ae30c990e8a32fa520",
 }
 
-// Check scans a staged snapshot. It refuses to activate a snapshot it cannot check.
-func Check(ctx context.Context, root string) ([]string, error) {
+// Executable locates the bundled scanner without running it or checking its signature.
+func Executable() (string, error) {
 	expected, ok := digests[runtime.GOOS+"/"+runtime.GOARCH]
-	if !ok {
-		return nil, fmt.Errorf("the bundled Ripwire 0.7.3 does not support %s/%s", runtime.GOOS, runtime.GOARCH)
+	if !ok || expected == "" {
+		return "", fmt.Errorf("the bundled Ripwire 0.7.3 does not support %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("find Beech executable: %w", err)
+		return "", fmt.Errorf("find Beech executable: %w", err)
 	}
 	self, err = filepath.EvalSymlinks(self)
 	if err != nil {
-		return nil, fmt.Errorf("resolve Beech executable: %w", err)
+		return "", fmt.Errorf("resolve Beech executable: %w", err)
 	}
 	program := filepath.Join(filepath.Dir(self), "libexec", "ripwire", "ripwire")
+	if err := executableFile(program); err != nil {
+		return "", err
+	}
+	return program, nil
+}
+
+// Verify checks that the installed scanner matches the pinned distribution.
+func Verify(ctx context.Context) error {
+	program, err := Executable()
+	if err != nil {
+		return err
+	}
+	return verify(ctx, program, digests[runtime.GOOS+"/"+runtime.GOARCH], verifySignature)
+}
+
+// Check scans a staged snapshot. It refuses to activate a snapshot it cannot check.
+func Check(ctx context.Context, root string) ([]string, error) {
+	program, err := Executable()
+	if err != nil {
+		return nil, err
+	}
+	expected := digests[runtime.GOOS+"/"+runtime.GOARCH]
 	return check(ctx, program, root, expected, verifySignature, scan)
 }
 
@@ -68,10 +90,17 @@ func check(ctx context.Context, program, root, expected string, signature func(c
 	return startScan(ctx, program, root)
 }
 
+func executableFile(program string) error {
+	info, _ := os.Lstat(program)
+	if info != nil && info.Mode()&os.ModeType == 0 && info.Mode().Perm()&0o111 != 0 {
+		return nil
+	}
+	return errors.New("bundled Ripwire is missing or not executable; reinstall the complete Beech bundle")
+}
+
 func verify(ctx context.Context, program, expected string, signature func(context.Context, string) error) error {
-	info, err := os.Lstat(program)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
-		return fmt.Errorf("bundled Ripwire is missing or not executable; reinstall the complete Beech bundle")
+	if err := executableFile(program); err != nil {
+		return err
 	}
 	file, err := os.Open(program)
 	if err != nil {
@@ -85,8 +114,10 @@ func verify(ctx context.Context, program, expected string, signature func(contex
 	if hex.EncodeToString(h.Sum(nil)) == expected {
 		return nil
 	}
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && signedCodeDigest(file, info.Size()) == signedCodeSHA256 {
-		return signature(ctx, program)
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		if info, err := file.Stat(); err == nil && signedCodeDigest(file, info.Size()) == signedCodeSHA256 {
+			return signature(ctx, program)
+		}
 	}
 	return errors.New("bundled Ripwire checksum does not match version 0.7.3; reinstall the complete Beech bundle")
 }
