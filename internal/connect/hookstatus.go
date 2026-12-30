@@ -208,9 +208,9 @@ func commandDiffers(words []string, profile config.Profile, own string) []string
 }
 
 // inspectHooks reads the files of the client and compares their hook entries with that of the profile.
-func inspectHooks(profile config.Profile) (HookState, error) {
+func inspectHooks(profile config.Profile, directory string) (HookState, error) {
 	if profile.Client == config.ClientOpenCode {
-		return inspectBridge(profile)
+		return inspectBridge(profile, directory)
 	}
 	files := hookFiles(profile)
 	state := HookState{HookFile: files[0], unenforced: map[string]string{}}

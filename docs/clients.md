@@ -65,6 +65,13 @@ host closes the connection, Claude Code refuses the call.
 
 Recorded with OpenCode 2.5.1 on macOS, in a temporary home with the scripted model.
 
+`beech show <directory>` inspects the remembered profile and the project files
+`opencode.json` and `opencode.jsonc`. It reads ancestors before descendants and
+checks the `.opencode` directories after the project files. A later plugin entry
+can disable or re-enable the bridge. An unreadable project file leaves hook
+coverage unknown. The check cannot see configuration loaded by a running service,
+managed settings, or environment overrides.
+
 | | OpenCode |
 |---|---|
 | MCP entry | `mcp.servers` in `opencode.json` or `opencode.jsonc`. If both exist, both count, and the second wins |

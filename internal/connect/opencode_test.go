@@ -136,6 +136,53 @@ func TestWithoutComments(t *testing.T) {
 	}
 }
 
+func TestOpenCodeProjectHookStatus(t *testing.T) {
+	for _, profileFile := range []string{"opencode.json", "opencode.jsonc"} {
+		t.Run(profileFile, func(t *testing.T) {
+			beech := testrepo.Isolate(t)
+			profile, server, plugin := openCodeProfile(t, beech)
+			garden := testrepo.Dir(t)
+			nested, sibling := filepath.Join(garden, "nested"), filepath.Join(garden, "sibling")
+			if err := os.MkdirAll(sibling, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			settings := both(server, plugin)
+			if profileFile == "opencode.json" {
+				settings = string(withoutComments([]byte(settings)))
+			}
+			testrepo.Write(t, profile.Directory, map[string]string{profileFile: settings})
+			testrepo.Write(t, garden, map[string]string{
+				"opencode.json":         `{"plugins":["-beech"]}`,
+				"nested/opencode.json":  plugin,
+				"nested/opencode.jsonc": `{/* disable the bridge */"plugins":["-beech"],}`,
+				"sibling/opencode.json": plugin,
+			})
+			verify := func(dir, file, want string) {
+				t.Helper()
+				state, err := InspectIn(beech, profile, dir)
+				if err != nil || state.Status != Present || state.HookStatus != want || state.HookFile != file {
+					t.Fatalf("%s: %+v, %v", dir, state, err)
+				}
+				if (state.NotEnforced("PreToolUse") == "") != (want == Present) {
+					t.Errorf("%s: hook status and enforcement disagree", dir)
+				}
+			}
+			verify("", filepath.Join(profile.Directory, profileFile), Present)
+			verify(garden, filepath.Join(garden, "opencode.json"), Different)
+			verify(nested, filepath.Join(nested, "opencode.jsonc"), Different)
+			verify(sibling, filepath.Join(sibling, "opencode.json"), Present)
+
+			testrepo.Write(t, nested, map[string]string{"opencode.jsonc": `{broken`})
+			verify(nested, filepath.Join(nested, "opencode.jsonc"), Unreadable)
+			verify(sibling, filepath.Join(sibling, "opencode.json"), Present)
+
+			// A root .opencode file has higher precedence than a direct file in a child.
+			testrepo.Write(t, garden, map[string]string{".opencode/opencode.json": `{"plugins":["-beech"]}`})
+			verify(sibling, filepath.Join(garden, ".opencode", "opencode.json"), Different)
+		})
+	}
+}
+
 // harness is OpenCode as far as the bridge uses it. It prints what the bridge did.
 const harness = `import bridge from "./index.js"
 const [home, program, seconds, step] = process.argv.slice(2)

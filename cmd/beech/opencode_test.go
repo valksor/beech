@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/valksor/beech/internal/config"
+	"github.com/valksor/beech/internal/connect"
 	"github.com/valksor/beech/internal/testrepo"
 )
 
@@ -48,4 +51,35 @@ func TestConnectOther(t *testing.T) {
 	if got := testrepo.Read(t, filepath.Join(beech, "config.json")); got != settings {
 		t.Errorf("changed: %s", got)
 	}
+}
+
+func TestShowOpenCodeProjectOverride(t *testing.T) {
+	_, home := isolate(t)
+	profileDir := folder(t, filepath.Join(home, ".config", "opencode"))
+	yes(t, "connect", "opencode")
+	profile := config.Profile{Client: config.ClientOpenCode, Directory: profileDir}
+	entry, err := connect.Prepare(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := connect.PrepareHooks(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip := func(s string) string { return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "{"), "}") }
+	testrepo.Write(t, profileDir, map[string]string{
+		"opencode.json": fmt.Sprintf("{%s,%s}", strip(entry.Entry), strip(hook.Entry)),
+	})
+	project := testrepo.Dir(t)
+	nested := filepath.Join(project, "nested")
+	testrepo.Write(t, project, map[string]string{"nested/opencode.jsonc": `{"plugins":["-beech"]}`})
+	check := func(dir, file, want string) {
+		t.Helper()
+		view := showJSON(t, dir)
+		if len(view.Profiles) != 1 || view.Profiles[0].HookStatus != want || view.Profiles[0].HookFile != file {
+			t.Fatalf("%s: %+v", dir, view.Profiles)
+		}
+	}
+	check(project, filepath.Join(profileDir, "opencode.json"), connect.Present)
+	check(nested, filepath.Join(nested, "opencode.jsonc"), connect.Different)
 }

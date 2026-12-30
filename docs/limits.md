@@ -30,7 +30,7 @@ What Beech does not do, or does not protect against.
 
 ## OpenCode
 
-- OpenCode goes on without the bridge when its file is gone or broken, or when the settings of a project turn the plugin `beech` off. Then no hook runs there, also no required one. `beech show` sees this for the user settings, but not for a project.
+- OpenCode goes on without the bridge when its file is gone or broken, or when a setting turns the plugin `beech` off. Then no hook runs there, including required hooks. `beech show <directory>` checks the remembered profile and the project configuration files. It cannot confirm what a running service loaded or what managed settings or environment overrides apply.
 - A person sees only an error, and not the reason, when a hook refuses a prompt.
 - A message of a hook for the person is not shown. An `ask` is a deny.
 - A `Stop` hook can make the agent go on at most 8 times in a row. `opencode run` ends before such a hook has answered, unless it uses a running server.

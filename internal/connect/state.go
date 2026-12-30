@@ -126,6 +126,11 @@ func PersonPrompts(home, id string) (hooked, entry bool) {
 // Inspect reads the files of the client, the last start and the last hook run. It changes nothing.
 // With an error, the state has all that could be read.
 func Inspect(home string, profile config.Profile) (State, error) {
+	return InspectIn(home, profile, "")
+}
+
+// InspectIn also checks the OpenCode configuration files used in directory.
+func InspectIn(home string, profile config.Profile, directory string) (State, error) {
 	state := State{Client: profile.Client, Folder: profile.Directory, ID: profile.ID()}
 	var err error
 	if state.File, err = file(profile); err != nil {
@@ -134,7 +139,7 @@ func Inspect(home string, profile config.Profile) (State, error) {
 	if state.Status, state.Detail, err = check(profile, state.File); err != nil {
 		return state, err
 	}
-	if state.HookState, err = inspectHooks(profile); err != nil {
+	if state.HookState, err = inspectHooks(profile, directory); err != nil {
 		return state, err
 	}
 	if state.WrapperState, err = inspectWrapper(home, profile); err != nil {

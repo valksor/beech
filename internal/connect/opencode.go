@@ -58,7 +58,29 @@ func bridgeProblem(home string) (string, error) {
 
 // openCodeFiles are the files of a profile of OpenCode that can have its entries. The last one counts.
 func openCodeFiles(profile config.Profile) []string {
-	return []string{filepath.Join(profile.Directory, "opencode.json"), filepath.Join(profile.Directory, "opencode.jsonc")}
+	return openCodeConfig(profile.Directory)
+}
+
+func openCodeConfig(directory string) []string {
+	return []string{filepath.Join(directory, "opencode.json"), filepath.Join(directory, "opencode.jsonc")}
+}
+
+// openCodeProjectFiles follows OpenCode's two passes from the filesystem root to the working directory.
+func openCodeProjectFiles(directory string) []string {
+	var ancestors []string
+	for dir := directory; dir != ""; dir = filepath.Dir(dir) {
+		ancestors = append(ancestors, dir)
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	var files []string
+	for _, inside := range []string{"", ".opencode"} {
+		for _, dir := range slices.Backward(ancestors) {
+			files = append(files, openCodeConfig(filepath.Join(dir, inside))...)
+		}
+	}
+	return files
 }
 
 func openCodeFile(profile config.Profile) string {
@@ -147,9 +169,8 @@ func openCodeServers(profile config.Profile) (map[string]any, error) {
 	for _, file := range files {
 		document, err := readOpenCode(file)
 		if errors.Is(err, fs.ErrNotExist) {
-			if missing++; missing < len(files) {
-				continue
-			}
+			missing++
+			continue
 		}
 		if err != nil {
 			return nil, err
@@ -169,6 +190,9 @@ func openCodeServers(profile config.Profile) (map[string]any, error) {
 			}
 		}
 	}
+	if missing == len(files) {
+		return nil, fs.ErrNotExist
+	}
 	return result, nil
 }
 
@@ -176,7 +200,7 @@ func openCodeServers(profile config.Profile) (map[string]any, error) {
 const codeMode = "codemode"
 
 // inspectBridge compares the plugins of the profile with the bridge. One entry has the hooks of all events.
-func inspectBridge(profile config.Profile) (HookState, error) {
+func inspectBridge(profile config.Profile, directory string) (HookState, error) {
 	state := HookState{HookFile: openCodeFile(profile), unenforced: map[string]string{}}
 	want, err := bridgeEntry(profile)
 	if err != nil {
@@ -191,12 +215,14 @@ func inspectBridge(profile config.Profile) (HookState, error) {
 	}
 	var found []any
 	off := false
-	for _, file := range openCodeFiles(profile) {
+	files := append(openCodeFiles(profile), openCodeProjectFiles(directory)...)
+	for _, file := range files {
 		document, err := readOpenCode(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
+			state.HookFile = file
 			return none(Unreadable, file+": "+err.Error(), "the hook entries of the client cannot be read")
 		}
 		plugins, _ := document["plugins"].([]any)
@@ -205,19 +231,25 @@ func inspectBridge(profile config.Profile) (HookState, error) {
 			case string:
 				if entry == want.Package {
 					found, off = append(found, map[string]any{}), false
+					state.HookFile = file
+				} else if entry == bridgeID && len(found) > 0 {
+					off = false
+					state.HookFile = file
 				}
 				if pattern, ok := strings.CutPrefix(entry, "-"); ok && (pattern == "*" || pattern == bridgeID) {
 					off = true
+					state.HookFile = file
 				}
 			case map[string]any:
 				if entry["package"] == want.Package {
 					found, off = append(found, entry["options"]), false
+					state.HookFile = file
 				}
 			}
 		}
 	}
 	if len(found) == 0 {
-		return none(Missing, "no user-level plugin entry names the bridge of Beech", "no hook entry")
+		return none(Missing, "no plugin entry names the bridge of Beech", "no hook entry")
 	}
 	problem, err := bridgeProblem(want.Options.Home)
 	if err != nil {

@@ -258,7 +258,7 @@ func addProfiles(out *shown, home string) {
 	// reason: the view has already reported a broken file, and the same copy applies here
 	settings, _ := config.Load(home)
 	for _, profile := range settings.Profiles {
-		state, err := connect.Inspect(home, profile)
+		state, err := connect.InspectIn(home, profile, out.Directory)
 		if err != nil {
 			out.Problems = append(out.Problems, err.Error())
 		}
