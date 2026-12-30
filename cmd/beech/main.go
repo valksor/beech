@@ -101,6 +101,11 @@ const usage = `usage:
                                               with --sandbox in the sandbox with that grant. In
                                               Claude Code, the shell wrapper of "beech connect"
                                               gives them the packages of Beech
+  beech project lock [<directory>] [--file <lock>]
+  beech project check [<directory>] [--file <lock>]
+  beech project preview [<directory>] [--file <lock>] [--map <source>=<directory>]... [--json]
+  beech project apply [<directory>] [--file <lock>] [--map <source>=<directory>]...
+                                              capture, check, preview or restore a portable project setup
   beech project approve <directory>           show what changed, ask, and approve it
   beech project list [--json]                 the projects whose hooks Beech runs
   beech project remove <directory>            run them no longer

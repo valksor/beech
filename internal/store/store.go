@@ -337,7 +337,7 @@ func recoveryReason(source Source, old Snapshot, readErr error) string {
 		return "Beech cannot read or verify the active snapshot header."
 	}
 	switch err := checkSnapshotFiles(source, old); {
-	case errors.Is(err, errApprovalMissing):
+	case errors.Is(err, ErrSnapshotApprovalMissing):
 		return "The active snapshot has no separate approval record."
 	case err != nil:
 		return "Beech cannot verify the installed files of the active snapshot."

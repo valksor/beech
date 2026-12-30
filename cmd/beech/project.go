@@ -18,6 +18,10 @@ func runProject(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("unknown command\n" + usage)
 	}
+	switch args[0] {
+	case "lock", "check", "preview", "apply":
+		return runProjectSetup(ctx, args[0], args[1:])
+	}
 	flags := flag.NewFlagSet("project "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var choice projectChoice

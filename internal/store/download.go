@@ -54,8 +54,10 @@ func (guarded) RoundTrip(request *http.Request) (*http.Response, error) {
 	if err := checkHost(request.URL.Hostname()); err != nil {
 		return nil, err
 	}
-	if proxy, err := http.ProxyFromEnvironment(request); err != nil || proxy != nil {
-		return http.DefaultTransport.RoundTrip(request)
+	if _, restricted := restrictedFetch(request.Context()); !restricted {
+		if proxy, err := http.ProxyFromEnvironment(request); err != nil || proxy != nil {
+			return http.DefaultTransport.RoundTrip(request)
+		}
 	}
 	return direct.RoundTrip(request)
 }
@@ -102,6 +104,9 @@ func checkDownload(address string) error {
 
 // save writes what an address gives to a new file. No request has a login.
 func save(ctx context.Context, address, name string) (sum string, err error) {
+	if err := requireDestination(ctx, address, DownloadDestination); err != nil {
+		return "", err
+	}
 	if err := checkDownload(address); err != nil {
 		return "", err
 	}
@@ -114,6 +119,9 @@ func save(ctx context.Context, address, name string) (sum string, err error) {
 	// Else Go unpacks what a server marks as packed, and the SHA-256 is not the one of the file.
 	request.Header.Set("Accept-Encoding", "identity")
 	client := http.Client{Transport: transport, CheckRedirect: func(next *http.Request, before []*http.Request) error {
+		if _, restricted := restrictedFetch(ctx); restricted {
+			return errors.New("project restore does not follow redirects")
+		}
 		switch {
 		case next.URL.Scheme != "https":
 			return errors.New("it redirects to an address without https")

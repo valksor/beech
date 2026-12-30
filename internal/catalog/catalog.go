@@ -150,6 +150,9 @@ type Files struct {
 
 // ResolveFiles applies the normal catalog rules without loading or caching config.json.
 func ResolveFiles(caller Caller, files Files) View {
+	names := make(map[string]store.ServerName, len(files.Names))
+	maps.Copy(names, files.Names)
+	files.Names = names
 	return resolve(caller, &files)
 }
 

@@ -14,8 +14,8 @@ import tempfile
 import time
 
 
-def allow(args, env):
-    """Approve a review only after Beech prints its question."""
+def allow(args, env, questions=1):
+    """Approve each review only after Beech prints its question."""
     read, terminal = os.openpty()
     try:
         with subprocess.Popen(args, env=env, stdin=terminal, stdout=terminal,
@@ -23,7 +23,7 @@ def allow(args, env):
             os.close(terminal)
             terminal = None
             deadline = time.monotonic() + 120
-            output, approved = bytearray(), False
+            output, approved, answered = bytearray(), 0, 0
             try:
                 while select.select([read], [], [], max(0, deadline - time.monotonic()))[0]:
                     try:
@@ -35,15 +35,17 @@ def allow(args, env):
                     if not chunk:
                         break
                     output.extend(chunk)
-                    if not approved and b"Type yes" in output:
+                    position = output.find(b"Type yes", answered)
+                    if approved < questions and position >= 0:
                         os.write(read, b"yes\n")
-                        approved = True
+                        approved += 1
+                        answered = position + len(b"Type yes")
                 child.wait(timeout=5)
             except BaseException:
                 child.kill()
                 raise
             text = output.decode(errors="replace")
-            if not approved or child.returncode != 0:
+            if approved != questions or child.returncode != 0:
                 raise RuntimeError(text)
             return text
     finally:
@@ -159,6 +161,22 @@ def garden(beech, work):
     subprocess.run([beech, "show", enabled], env=env, check=True, stdout=subprocess.DEVNULL)
     tool = exercise(entry, enabled, env)
     exercise(entry, outside, env, tool)
+    restore(beech, work, env, repo, enabled)
+
+
+def restore(beech, work, env, source, directory):
+    home = work / "second-home"
+    moved_source, moved_project = home / "moved-source", home / "moved-garden"
+    moved_project.mkdir(parents=True)
+    subprocess.run([beech, "project", "lock", directory], env=env, check=True,
+                   stdout=subprocess.DEVNULL)
+    shutil.copyfile(directory / "beech.lock.json", moved_project / "beech.lock.json")
+    second_env = {**env, "HOME": str(home)}
+    subprocess.run(["git", "clone", "--quiet", source, moved_source], env=second_env, check=True)
+    allow([beech, "project", "apply", moved_project, "--map", f"garden={moved_source}"],
+          second_env, questions=2)
+    subprocess.run([beech, "project", "check", moved_project], env=second_env, check=True,
+                   stdout=subprocess.DEVNULL)
 
 
 def main(path):
@@ -173,6 +191,7 @@ def main(path):
                 path = bundle / "beech"
             garden(path, work)
             print("Garden skill and almanac passed inside the rule and were refused outside it.")
+            print("The frozen garden setup passed in a second home with a relocated Git source.")
         finally:
             for root, dirs, _ in os.walk(work):
                 for name in dirs:

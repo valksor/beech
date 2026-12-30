@@ -10,10 +10,12 @@ import (
 )
 
 var (
-	approvalHash       = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	generationID       = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
-	errApprovalMissing = errors.New("the active snapshot has no separate approval record")
+	approvalHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	generationID = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
 )
+
+// ErrSnapshotApprovalMissing means an older snapshot has no independent approval evidence.
+var ErrSnapshotApprovalMissing = errors.New("the active snapshot has no separate approval record")
 
 // snapshotApproval belongs to the source state, independently of the files it verifies.
 type snapshotApproval struct {
@@ -53,7 +55,7 @@ func (s Store) CheckSnapshot(name string, source Source) (Snapshot, error) {
 
 func checkSnapshotFiles(source Source, snapshot Snapshot) error {
 	if source.ActiveApproval.Header == "" {
-		return errApprovalMissing
+		return ErrSnapshotApprovalMissing
 	}
 	found, err := digest(snapshot.Dir)
 	if err != nil {

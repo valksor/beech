@@ -41,9 +41,16 @@ func (u unattended) silence(command *exec.Cmd) {
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	program := "git"
 	how, unwatched := ctx.Value(unattendedKey{}).(unattended)
+	_, restricted := restrictedFetch(ctx)
 	if unwatched {
 		program = how.git
 		args = append([]string{"-c", "credential.interactive=false"}, args...)
+	}
+	if restricted {
+		args = append([]string{
+			"-c", "protocol.ssh.allow=never", "-c", "http.followRedirects=false",
+			"-c", "http.proxy=", "-c", "credential.helper=", "-c", "core.askPass=",
+		}, args...)
 	}
 	command := exec.CommandContext(ctx, program, append([]string{
 		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
@@ -51,17 +58,31 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 		"-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
 	}, args...)...)
 	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "GIT_") {
+		if !strings.HasPrefix(value, "GIT_") && (!restricted || !gitProxy(value)) {
 			command.Env = append(command.Env, value)
 		}
 	}
 	// The list also wins over a protocol setting in the user's configuration.
 	command.Env = append(command.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh:file")
+	if restricted {
+		command.Env = append(command.Env, "GIT_ALLOW_PROTOCOL=https:file",
+			"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ASKPASS=")
+	}
 	command.WaitDelay = 5 * time.Second
 	if unwatched {
 		how.silence(command)
 	}
 	return command
+}
+
+func gitProxy(setting string) bool {
+	key, _, _ := strings.Cut(setting, "=")
+	switch strings.ToLower(key) {
+	case "http_proxy", "https_proxy", "all_proxy", "no_proxy":
+		return true
+	default:
+		return false
+	}
 }
 
 func runGit(ctx context.Context, args ...string) (string, error) {
@@ -79,6 +100,9 @@ func output(command *exec.Cmd) (string, error) {
 
 // fetch gets a ref into a bare repository in dir and returns its commit. shallow leaves the history out.
 func fetch(ctx context.Context, dir, address, ref string, shallow bool) (string, error) {
+	if err := requireDestination(ctx, address, GitDestination); err != nil {
+		return "", err
+	}
 	if ref == "" {
 		ref = "HEAD"
 	}

@@ -110,7 +110,7 @@ func (s Store) PrepareCheck(ctx context.Context, name string, seen Source) (*Can
 	if err != nil {
 		return nil, fmt.Errorf("read the active snapshot: %w", err)
 	}
-	if err := checkSnapshotFiles(seen, old); err != nil && !errors.Is(err, errApprovalMissing) {
+	if err := checkSnapshotFiles(seen, old); err != nil && !errors.Is(err, ErrSnapshotApprovalMissing) {
 		return nil, fmt.Errorf("verify the active snapshot: %w", err)
 	}
 	known := map[string]bool{}

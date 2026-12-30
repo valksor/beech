@@ -24,7 +24,12 @@ func fetchDownload(ctx context.Context, name string, origin *pkgformat.Origin) (
 	address = origin.Address
 	integrity := ""
 	if origin.Kind == pkgformat.KindNPM && origin.Ref != "" {
-		if address, integrity, err = npmTarball(ctx, name+".json", origin); err != nil {
+		if policy, restricted := restrictedFetch(ctx); restricted {
+			address = policy.archives[[2]string{origin.Address, origin.Ref}]
+			if address == "" {
+				return "", "", errFetchDestination
+			}
+		} else if address, integrity, err = npmTarball(ctx, name+".json", origin); err != nil {
 			return "", "", err
 		}
 	}

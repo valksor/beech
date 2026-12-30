@@ -134,7 +134,11 @@ func fetchEntry(
 		return "", "", err
 	}
 	var failed []error
-	for _, address := range addresses(origin) {
+	addresses := addresses(origin)
+	if _, restricted := restrictedFetch(ctx); restricted {
+		addresses = addresses[:1]
+	}
+	for _, address := range addresses {
 		commit, err := limitedFetch(ctx, dir, address, origin.Ref, origin.SHA)
 		if err == nil {
 			return address, commit, nil
