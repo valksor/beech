@@ -42,6 +42,8 @@ const usage = `usage:
                                               the MCP entry for any other client, without hooks
   beech disconnect <claude-code|codex|opencode> [--profile <path>]
                                               forget a profile, and say which entry to remove
+  beech migrate preview <claude-code|codex|opencode> [--profile <path>] [--project <path>] [--json]
+                                              list what to review before moving a client setup into Beech
   beech source add <address> [--ref <ref>] [--name <name>] [--package <name>]...
                                               show a marketplace, ask, and add it, with --name the name of a
                                               source that has only skills, and with --package the packages of
@@ -213,6 +215,8 @@ func run(ctx context.Context, args []string) error {
 			return runShow(args[1:])
 		case "doctor":
 			return runDoctor(ctx, args[1:])
+		case "migrate":
+			return runMigrate(args[1:])
 		case "export":
 			return runExport(ctx, args[1:])
 		case "import":

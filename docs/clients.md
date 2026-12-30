@@ -61,6 +61,23 @@ A host that uses Claude Code's stream connection gets its hook callback and the 
 same call at the same time, with the same `tool_use_id`. `PermissionRequest` has no call ID in the hook entry. If the
 host closes the connection, Claude Code refuses the call.
 
+## Preview a migration
+
+Run `beech migrate preview <claude-code|codex|opencode>`. It lists skills,
+server declaration types and field names, and name collisions. Use
+`--profile <path>` for another profile or `--project <path>` to inspect another
+project. The preview reads local files and leaves both setups unchanged.
+
+| Client | Profile files | Project files |
+|---|---|---|
+| Claude Code | User MCP configuration and `skills/` | `.mcp.json`, local declarations in the user profile, and `.claude/skills/` |
+| Codex | `config.toml` and `skills/` | `.codex/config.toml` and `.agents/skills/` |
+| OpenCode | `opencode.json`, `opencode.jsonc`, and `skills/` | Direct and `.opencode/` configuration files in each ancestor, and `.opencode/skills/` |
+
+Review server declarations with `beech server add`. Store credentials with
+`beech secret set`. The preview omits declaration values, including environment
+variables, arguments, URLs, and headers.
+
 ## OpenCode
 
 Recorded with OpenCode 2.5.1 on macOS, in a temporary home with the scripted model.

@@ -256,9 +256,21 @@ func check(profile config.Profile, path string) (status, detail string, err erro
 
 // servers reads the entries of a client file. An error has no text of the file, because it can hold secrets.
 func servers(client, path string) (map[string]any, error) {
+	document, key, err := clientDocument(client, path, false)
+	if err != nil {
+		return nil, err
+	}
+	found, ok := document[key].(map[string]any)
+	if !ok && document[key] != nil {
+		return nil, fmt.Errorf("%q in the file is not a table", key)
+	}
+	return found, nil
+}
+
+func clientDocument(client, path string, strict bool) (map[string]any, string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("the file cannot be read: %w", err)
+		return nil, "", fmt.Errorf("the file cannot be read: %w", err)
 	}
 	key, form := "mcpServers", "JSON"
 	var document map[string]any
@@ -267,17 +279,16 @@ func servers(client, path string) (map[string]any, error) {
 		err = toml.Unmarshal(data, &document)
 	} else {
 		// Claude Code itself accepts both, so they must not make its file unreadable here.
-		err = json.Unmarshal(data, &document, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+		err = json.Unmarshal(data, &document, jsontext.AllowDuplicateNames(!strict), jsontext.AllowInvalidUTF8(!strict))
 	}
 	if err != nil {
 		// The error of the parser quotes the file, so it is dropped.
-		return nil, errors.New("the file is not valid " + form)
+		if strict && errors.Is(err, jsontext.ErrDuplicateName) {
+			return nil, "", duplicateMembers
+		}
+		return nil, "", errors.New("the file is not valid " + form)
 	}
-	found, ok := document[key].(map[string]any)
-	if !ok && document[key] != nil {
-		return nil, fmt.Errorf("%q in the file is not a table", key)
-	}
-	return found, nil
+	return document, key, nil
 }
 
 // differences names what an entry of Beech does not have as the profile says.

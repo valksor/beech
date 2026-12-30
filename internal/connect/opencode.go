@@ -149,13 +149,20 @@ func printed(value any) (string, error) {
 
 // readOpenCode reads a file of OpenCode. An error has no text of the file, because it can hold secrets.
 func readOpenCode(path string) (map[string]any, error) {
+	return openCodeDocument(path, false)
+}
+
+func openCodeDocument(path string, strict bool) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("the file cannot be read: %w", err)
 	}
 	var document map[string]any
-	if json.Unmarshal(withoutComments(data), &document, jsontext.AllowDuplicateNames(true),
-		jsontext.AllowInvalidUTF8(true)) != nil {
+	if err := json.Unmarshal(withoutComments(data), &document, jsontext.AllowDuplicateNames(!strict),
+		jsontext.AllowInvalidUTF8(!strict)); err != nil {
+		if strict && errors.Is(err, jsontext.ErrDuplicateName) {
+			return nil, duplicateMembers
+		}
 		return nil, errors.New("the file is not valid JSON")
 	}
 	return document, nil
