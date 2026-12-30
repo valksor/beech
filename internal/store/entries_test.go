@@ -330,6 +330,7 @@ func TestUpdateAndRollbackOfBothRepositories(t *testing.T) {
 // rewrite changes snapshot.json of the active snapshot as an earlier Beech could have left it.
 func rewrite(t *testing.T, snapshot Snapshot, edit func(map[string]any)) {
 	t.Helper()
+	legacySnapshot(t, open(t), snapshot)
 	file := filepath.Join(snapshot.Dir, snapshotFile)
 	var stored map[string]any
 	if err := json.Unmarshal([]byte(read(t, file)), &stored); err != nil {
@@ -339,6 +340,29 @@ func rewrite(t *testing.T, snapshot Snapshot, edit func(map[string]any)) {
 	data, err := json.Marshal(stored, jsontext.WithIndent("  "))
 	if err := errors.Join(err, os.Chmod(snapshot.Dir, 0o700), os.Chmod(file, 0o600),
 		os.WriteFile(file, data, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// legacySnapshot removes the approval record that an older Beech would not have written.
+func legacySnapshot(t *testing.T, home Store, snapshot Snapshot) {
+	t.Helper()
+	current, err := home.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	market, folder := filepath.Base(filepath.Dir(snapshot.Dir)), filepath.Base(snapshot.Dir)
+	seen := current.Marketplaces[market]
+	switch folder {
+	case seen.Active:
+		seen.ActiveApproval = snapshotApproval{}
+	case seen.Previous:
+		seen.PreviousApproval = snapshotApproval{}
+	default:
+		t.Fatalf("%s is not a legacy snapshot path for %s", folder, market)
+	}
+	current.Marketplaces[market] = seen
+	if err := WriteJSON(home.stateFile(), current); err != nil {
 		t.Fatal(err)
 	}
 }

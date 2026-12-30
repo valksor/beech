@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -126,8 +127,18 @@ func TestCheckKeepsTheApproval(t *testing.T) {
 	testrepo.Commit(t, repo)
 	late := prepare()
 	active := loaded(t, home)
-	rewrite(t, active, func(m map[string]any) { m["support"] = pkgformat.Support() })
-	if err := home.Activate(bg, late); err == nil || !strings.Contains(err.Error(), "approved the marketplace again") {
+	seen := source(t, home, "m")
+	approved, err := home.PreparePinned(bg, Pinned{
+		Name: "m", Address: seen.Address, Ref: seen.Ref, Digest: active.Digest,
+		Chosen: seen.Chosen, Commits: active.Commits,
+	}, &seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(home.Activate(bg, approved), approved.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := home.Activate(bg, late); !errors.Is(err, errChanged) {
 		t.Errorf("%v", err)
 	}
 	if got := loaded(t, home); got.ID != active.ID || len(on(got)) != 2 {

@@ -24,6 +24,7 @@ func TestOtherFormatIsParsedAgain(t *testing.T) {
 	if built.Format != snapshotFormat || built.Marketplace.Unsupported[0].Kind != "submodule" {
 		t.Fatalf("%+v", built)
 	}
+	legacySnapshot(t, home, Snapshot{Dir: filepath.Dir(file)})
 
 	var stored map[string]any
 	if err := json.Unmarshal([]byte(read(t, file)), &stored); err != nil {
